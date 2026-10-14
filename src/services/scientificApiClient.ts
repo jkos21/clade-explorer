@@ -1,9 +1,13 @@
-import type { PaleoLocality, ProvenanceRecord } from '../types/lineage.ts';
+import { CANONICAL_CLADES } from '../data/canonicalSplits.ts';
+import type { CladeNode, PaleoLocality, ProvenanceRecord, TaxonomicRank } from '../types/lineage.ts';
 
 /**
  * Audited, Privacy-Hardened Scientific API Gateway
- * Enforces an explicit domain allowlist, request timeouts, deterministic local caching,
- * and a transparent provenance log for effortless troubleshooting.
+ * - Strict hostname allowlist (PBDB, OpenTreeOfLife, GPlates, PhyloPic, Macrostrat, GBIF, Wikimedia)
+ * - Vernacular & Common-Name Synonym Resolver ("Denisovans", "T-rex", "Hobbit", "Woolly Mammoth", "Megalodon", etc.)
+ * - Multi-source live taxon grafting (PBDB + GBIF Backbone fallback) with localStorage persistence across reloads
+ * - Live GPlates GeoJSON -> 2D Equirectangular SVG path converter
+ * - Live PhyloPic v2 organism silhouette resolver
  */
 
 export const ALLOWED_SCIENTIFIC_HOSTS = new Set<string>([
@@ -18,8 +22,40 @@ export const ALLOWED_SCIENTIFIC_HOSTS = new Set<string>([
   'upload.wikimedia.org',
 ]);
 
+export const VERNACULAR_SYNONYM_MAP: Record<string, string> = {
+  't-rex': 'Tyrannosaurus rex',
+  trex: 'Tyrannosaurus rex',
+  't. rex': 'Tyrannosaurus rex',
+  denisovan: 'Homo denisova',
+  denisovans: 'Homo denisova',
+  'dragon man': 'Homo denisova',
+  neanderthal: 'Homo neanderthalensis',
+  neanderthals: 'Homo neanderthalensis',
+  hobbit: 'Homo floresiensis',
+  lucy: 'Australopithecus afarensis',
+  human: 'Homo sapiens',
+  humans: 'Homo sapiens',
+  chimp: 'Pan',
+  chimpanzee: 'Pan',
+  gorilla: 'Gorilla',
+  mammoth: 'Mammuthus primigenius',
+  'woolly mammoth': 'Mammuthus primigenius',
+  megalodon: 'Otodus megalodon',
+  trilobite: 'Paradoxides',
+  trilobites: 'Paradoxides',
+  raptor: 'Velociraptor mongoliensis',
+  sabertooth: 'Smilodon fatalis',
+  'saber-toothed cat': 'Smilodon fatalis',
+  alligator: 'Alligator mississippiensis',
+  falcon: 'Falco peregrinus',
+  coelacanth: 'Latimeria chalumnae',
+  tuatara: 'Sphenodon punctatus',
+};
+
+const STORAGE_KEY_GRAFTED = 'clade_explorer_grafted_nodes_v1';
 const provenanceLedger: ProvenanceRecord[] = [];
 const memoryResponseCache = new Map<string, unknown>();
+const silhouetteCache = new Map<string, { imageUrl: string; attribution: string } | null>();
 
 export function getProvenanceLedger(): readonly ProvenanceRecord[] {
   return provenanceLedger;
@@ -27,6 +63,55 @@ export function getProvenanceLedger(): readonly ProvenanceRecord[] {
 
 export function clearScientificCache(): void {
   memoryResponseCache.clear();
+  silhouetteCache.clear();
+  try {
+    localStorage.removeItem(STORAGE_KEY_GRAFTED);
+  } catch {
+    // Ignore storage errors in non-browser contexts
+  }
+}
+
+/**
+ * Restores previously live-grafted nodes from localStorage on startup
+ * so user discoveries persist across browser reloads.
+ */
+export function restorePersistedGraftedNodes(): number {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_GRAFTED);
+    if (!raw) return 0;
+    const savedNodes = JSON.parse(raw) as CladeNode[];
+    let count = 0;
+    for (const node of savedNodes) {
+      if (!CANONICAL_CLADES[node.id]) {
+        CANONICAL_CLADES[node.id] = node;
+        const parent = node.parentId ? CANONICAL_CLADES[node.parentId] : undefined;
+        if (parent && !parent.childIds.includes(node.id)) {
+          parent.childIds.push(node.id);
+          for (const chId of parent.childIds) {
+            if (CANONICAL_CLADES[chId]) {
+              CANONICAL_CLADES[chId].sisterCladeIds = parent.childIds.filter((id) => id !== chId);
+            }
+          }
+        }
+        count += 1;
+      }
+    }
+    return count;
+  } catch {
+    return 0;
+  }
+}
+
+function persistGraftedNode(node: CladeNode): void {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_GRAFTED);
+    const list: CladeNode[] = raw ? (JSON.parse(raw) as CladeNode[]) : [];
+    const filtered = list.filter((n) => n.id !== node.id);
+    filtered.push(node);
+    localStorage.setItem(STORAGE_KEY_GRAFTED, JSON.stringify(filtered.slice(-60)));
+  } catch {
+    // Ignore storage quota errors
+  }
 }
 
 function assertAllowedUrl(rawUrl: string): URL {
@@ -108,10 +193,300 @@ export async function auditedScientificFetch<T>(
   }
 }
 
-/**
- * Fetches fossil occurrences with plate-reconstructed paleocoordinates (`paleolat`, `paleolng`)
- * from the Paleobiology Database (PBDB) Data Service v1.2.
- */
+async function resolveScientificNameViaGbif(rawQuery: string): Promise<{
+  scientificName: string;
+  commonName?: string;
+  rank?: string;
+  family?: string;
+  order?: string;
+  class?: string;
+} | null> {
+  const lower = rawQuery.trim().toLowerCase();
+  if (VERNACULAR_SYNONYM_MAP[lower]) {
+    return { scientificName: VERNACULAR_SYNONYM_MAP[lower], commonName: rawQuery.trim() };
+  }
+  try {
+    const params = new URLSearchParams({ q: rawQuery.trim(), limit: '5' });
+    const url = `https://api.gbif.org/v1/species/search?${params.toString()}`;
+    interface GbifItem {
+      canonicalName?: string;
+      vernacularNames?: { vernacularName: string }[];
+      rank?: string;
+      family?: string;
+      order?: string;
+      class?: string;
+    }
+    const { data } = await auditedScientificFetch<{ results?: GbifItem[] }>(
+      'OpenTreeOfLife',
+      url,
+      'CC0 1.0 (GBIF Backbone Taxonomy)',
+    );
+    const hit = data.results?.find((r) => Boolean(r.canonicalName));
+    if (!hit || !hit.canonicalName) return null;
+    return {
+      scientificName: hit.canonicalName,
+      commonName: hit.vernacularNames?.[0]?.vernacularName,
+      rank: hit.rank?.toLowerCase(),
+      family: hit.family,
+      order: hit.order,
+      class: hit.class,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchAndGraftPbdbTaxon(taxonQuery: string): Promise<CladeNode | null> {
+  const rawClean = taxonQuery.trim();
+  if (!rawClean) return null;
+
+  const mappedQuery = VERNACULAR_SYNONYM_MAP[rawClean.toLowerCase()] ?? rawClean;
+
+  const existingLocal = Object.values(CANONICAL_CLADES).find(
+    (c) =>
+      c.scientificName.toLowerCase() === mappedQuery.toLowerCase() ||
+      c.scientificName.toLowerCase().includes(mappedQuery.toLowerCase()) ||
+      c.commonName.toLowerCase().includes(rawClean.toLowerCase()),
+  );
+  if (existingLocal) {
+    return existingLocal;
+  }
+
+  interface PbdbTaxonRecord {
+    taxon_no: number;
+    taxon_name: string;
+    taxon_rank?: string;
+    common_name?: string;
+    parent_no?: number;
+    firstapp_max_ma?: number;
+    lastapp_min_ma?: number;
+    is_extant?: string;
+    diet?: string;
+    class?: string;
+    order?: string;
+    family?: string;
+  }
+
+  let searchName = mappedQuery;
+  let gbifHint: Awaited<ReturnType<typeof resolveScientificNameViaGbif>> = null;
+
+  const selfParams = new URLSearchParams({
+    name: searchName,
+    show: 'attr,app,class,ecotaph',
+    vocab: 'pbdb',
+  });
+  const selfUrl = `https://paleobiodb.org/data1.2/taxa/list.json?${selfParams.toString()}`;
+
+  let primary: PbdbTaxonRecord | undefined;
+  try {
+    const { data: selfData } = await auditedScientificFetch<{ records: PbdbTaxonRecord[] }>(
+      'PBDB',
+      selfUrl,
+      'CC BY 4.0 (Paleobiology Database)',
+    );
+    primary = selfData.records?.[0];
+  } catch {
+    primary = undefined;
+  }
+
+  if (!primary) {
+    gbifHint = await resolveScientificNameViaGbif(rawClean);
+    if (gbifHint?.scientificName) {
+      searchName = gbifHint.scientificName;
+      try {
+        const retryParams = new URLSearchParams({
+          name: searchName,
+          show: 'attr,app,class,ecotaph',
+          vocab: 'pbdb',
+        });
+        const retryUrl = `https://paleobiodb.org/data1.2/taxa/list.json?${retryParams.toString()}`;
+        const { data: retryData } = await auditedScientificFetch<{ records: PbdbTaxonRecord[] }>(
+          'PBDB',
+          retryUrl,
+          'CC BY 4.0 (Paleobiology Database)',
+        );
+        primary = retryData.records?.[0];
+      } catch {
+        primary = undefined;
+      }
+    }
+  }
+
+  if (!primary && gbifHint) {
+    const candidateNames = [gbifHint.family, gbifHint.order, gbifHint.class].filter(Boolean);
+    let matchedParentId = 'clade_bilateria';
+    for (const cand of candidateNames) {
+      const match = Object.values(CANONICAL_CLADES).find((c) =>
+        c.scientificName.toLowerCase().includes((cand ?? '').toLowerCase()),
+      );
+      if (match) {
+        matchedParentId = match.id;
+        break;
+      }
+    }
+    const nodeId = `gbif_${gbifHint.scientificName.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`;
+    const gbifNode: CladeNode = {
+      id: nodeId,
+      scientificName: gbifHint.scientificName,
+      commonName: gbifHint.commonName || `${rawClean} (GBIF Resolved)`,
+      rank: (gbifHint.rank as TaxonomicRank) || 'species',
+      parentId: matchedParentId,
+      sisterCladeIds: [],
+      childIds: [],
+      extinct: false,
+      diagnosticTraits: [
+        `Resolved via GBIF Backbone Taxonomy (${[gbifHint.class, gbifHint.order, gbifHint.family].filter(Boolean).join(' → ')})`,
+      ],
+      diet: 'varied',
+      stratigraphy: {
+        era: 'Cenozoic',
+        period: 'Quaternary-Modern',
+        epoch: 'Pleistocene–Holocene',
+        stage: 'Modern',
+        earlyAgeMa: 2.5,
+        lateAgeMa: 0.0,
+        icsColorHex: '#34d399',
+      },
+      paleogeographySummary: 'Resolved live via GBIF Backbone Taxonomy.',
+    };
+    CANONICAL_CLADES[nodeId] = gbifNode;
+    const parentNode = CANONICAL_CLADES[matchedParentId];
+    if (parentNode && !parentNode.childIds.includes(nodeId)) {
+      parentNode.childIds.push(nodeId);
+      for (const childId of parentNode.childIds) {
+        CANONICAL_CLADES[childId].sisterCladeIds = parentNode.childIds.filter((id) => id !== childId);
+      }
+    }
+    persistGraftedNode(gbifNode);
+    return gbifNode;
+  }
+
+  if (!primary) return null;
+
+  const validRanks = new Set<TaxonomicRank>([
+    'domain', 'kingdom', 'phylum', 'subphylum', 'superclass', 'class', 'clade',
+    'superorder', 'order', 'suborder', 'infraorder', 'superfamily', 'family',
+    'subfamily', 'tribe', 'genus', 'species',
+  ]);
+  const mappedRank: TaxonomicRank =
+    primary.taxon_rank && validRanks.has(primary.taxon_rank as TaxonomicRank)
+      ? (primary.taxon_rank as TaxonomicRank)
+      : 'genus';
+
+  const earlyMa = Number((primary.firstapp_max_ma ?? 66.0).toFixed(1));
+  const lateMa = Number((primary.lastapp_min_ma ?? 0.0).toFixed(1));
+  const era =
+    earlyMa > 541 ? 'Precambrian' : earlyMa > 252 ? 'Paleozoic' : earlyMa > 66 ? 'Mesozoic' : 'Cenozoic';
+
+  const candidateNames = [primary.family, primary.order, primary.class].filter(Boolean);
+  let matchedParentId = 'clade_bilateria';
+  for (const cand of candidateNames) {
+    const match = Object.values(CANONICAL_CLADES).find((c) =>
+      c.scientificName.toLowerCase().includes((cand ?? '').toLowerCase()),
+    );
+    if (match) {
+      matchedParentId = match.id;
+      break;
+    }
+  }
+
+  const nodeId = `pbdb_${primary.taxon_no}`;
+  const graftedNode: CladeNode = {
+    id: nodeId,
+    scientificName: primary.taxon_name,
+    commonName:
+      primary.common_name ||
+      gbifHint?.commonName ||
+      `${primary.taxon_rank ?? 'Taxon'} (${primary.family ?? primary.order ?? 'PBDB Live'})`,
+    rank: mappedRank,
+    parentId: matchedParentId,
+    sisterCladeIds: [],
+    childIds: [],
+    extinct: primary.is_extant !== 'extant',
+    diagnosticTraits: [
+      `Live-resolved from Paleobiology Database (Taxon #${primary.taxon_no})`,
+      `Classification: ${[primary.class, primary.order, primary.family].filter(Boolean).join(' → ') || 'Bilateria'}`,
+    ],
+    diet: (primary.diet as CladeNode['diet']) || 'varied',
+    stratigraphy: {
+      era,
+      period: earlyMa > 252 ? 'Paleozoic' : earlyMa > 145 ? 'Jurassic/Triassic' : earlyMa > 66 ? 'Cretaceous' : 'Cenozoic',
+      epoch: `${earlyMa}–${lateMa} Ma`,
+      stage: 'PBDB Stratigraphic Range',
+      earlyAgeMa: earlyMa,
+      lateAgeMa: lateMa,
+      icsColorHex: '#38bdf8',
+    },
+    paleogeographySummary: `Dynamically fetched from Paleobiology Database (${earlyMa}–${lateMa} Ma).`,
+    pbdbTaxonNo: primary.taxon_no,
+  };
+
+  CANONICAL_CLADES[nodeId] = graftedNode;
+  const parentNode = CANONICAL_CLADES[matchedParentId];
+  if (parentNode && !parentNode.childIds.includes(nodeId)) {
+    parentNode.childIds.push(nodeId);
+    for (const childId of parentNode.childIds) {
+      CANONICAL_CLADES[childId].sisterCladeIds = parentNode.childIds.filter((id) => id !== childId);
+    }
+  }
+  persistGraftedNode(graftedNode);
+
+  try {
+    const childParams = new URLSearchParams({
+      name: primary.taxon_name,
+      rel: 'children',
+      show: 'attr,app,ecotaph',
+      limit: '12',
+      vocab: 'pbdb',
+    });
+    const childUrl = `https://paleobiodb.org/data1.2/taxa/list.json?${childParams.toString()}`;
+    const { data: childData } = await auditedScientificFetch<{ records: PbdbTaxonRecord[] }>(
+      'PBDB',
+      childUrl,
+      'CC BY 4.0 (Paleobiology Database)',
+    );
+    for (const ch of (childData.records ?? []).slice(0, 10)) {
+      if (ch.taxon_no === primary.taxon_no) continue;
+      const chId = `pbdb_${ch.taxon_no}`;
+      if (!CANONICAL_CLADES[chId]) {
+        const chEarly = Number((ch.firstapp_max_ma ?? earlyMa).toFixed(1));
+        const chLate = Number((ch.lastapp_min_ma ?? lateMa).toFixed(1));
+        const childNode: CladeNode = {
+          id: chId,
+          scientificName: ch.taxon_name,
+          commonName: ch.common_name || `${ch.taxon_rank ?? 'Member'} of ${primary.taxon_name}`,
+          rank: (ch.taxon_rank && validRanks.has(ch.taxon_rank as TaxonomicRank)
+            ? ch.taxon_rank
+            : 'species') as TaxonomicRank,
+          parentId: nodeId,
+          sisterCladeIds: [],
+          childIds: [],
+          extinct: ch.is_extant !== 'extant',
+          diagnosticTraits: [`Child taxon of ${primary.taxon_name} (PBDB #${ch.taxon_no})`],
+          diet: (ch.diet as CladeNode['diet']) || graftedNode.diet,
+          stratigraphy: {
+            ...graftedNode.stratigraphy,
+            earlyAgeMa: chEarly,
+            lateAgeMa: chLate,
+          },
+          paleogeographySummary: `Recorded in PBDB (${chEarly}–${chLate} Ma).`,
+          pbdbTaxonNo: ch.taxon_no,
+        };
+        CANONICAL_CLADES[chId] = childNode;
+        graftedNode.childIds.push(chId);
+        persistGraftedNode(childNode);
+      }
+    }
+    for (const chId of graftedNode.childIds) {
+      CANONICAL_CLADES[chId].sisterCladeIds = graftedNode.childIds.filter((id) => id !== chId);
+    }
+  } catch {
+    // Non-fatal if child fetch fails
+  }
+
+  return graftedNode;
+}
+
 export async function fetchPbdbPaleoLocalities(taxonName: string): Promise<PaleoLocality[]> {
   const params = new URLSearchParams({
     base_name: taxonName,
@@ -154,15 +529,122 @@ export async function fetchPbdbPaleoLocalities(taxonName: string): Promise<Paleo
 }
 
 /**
- * Fetches reconstructed continental coastlines (GeoJSON) at `ageMa` from GPlates Web Service.
+ * Fetches reconstructed continental coastlines (GeoJSON) at `ageMa` from GPlates Web Service
+ * and converts them into 2D Equirectangular SVG `<path d="...">` strings for [0..720, 0..360].
  */
-export async function fetchGplatesCoastlinesGeoJson(ageMa: number): Promise<unknown> {
+export async function fetchGplatesCoastlinesSvgPaths(ageMa: number): Promise<string[]> {
   const clampedAge = Math.max(0, Math.min(750, Math.round(ageMa)));
   const url = `https://gws.gplates.org/reconstruct/coastlines/?time=${clampedAge}&model=MERDITH2021`;
-  const { data } = await auditedScientificFetch<unknown>(
+
+  interface GeoJsonFeature {
+    geometry?: {
+      type: string;
+      coordinates: unknown;
+    };
+  }
+
+  const { data } = await auditedScientificFetch<{ features?: GeoJsonFeature[] }>(
     'GPlates',
     url,
     'CC BY 4.0 (EarthByte / GPlates Web Service)',
   );
-  return data;
+
+  const svgPaths: string[] = [];
+  const toSvgCoord = (lng: number, lat: number): [number, number] => [
+    Number((((lng + 180) / 360) * 720).toFixed(1)),
+    Number((((90 - lat) / 180) * 360).toFixed(1)),
+  ];
+
+  const ringToPath = (ring: number[][]): string => {
+    if (!Array.isArray(ring) || ring.length < 2) return '';
+    const segments: string[] = [];
+    for (let i = 0; i < ring.length; i++) {
+      const pt = ring[i];
+      if (!Array.isArray(pt) || pt.length < 2) continue;
+      // Skip antimeridian wrap jumps > 150 degrees longitude
+      if (i > 0 && Math.abs(pt[0] - ring[i - 1][0]) > 150) {
+        const [x, y] = toSvgCoord(pt[0], pt[1]);
+        segments.push(`M${x},${y}`);
+      } else {
+        const [x, y] = toSvgCoord(pt[0], pt[1]);
+        segments.push(`${i === 0 ? 'M' : 'L'}${x},${y}`);
+      }
+    }
+    return segments.join(' ');
+  };
+
+  for (const feat of (data.features ?? []).slice(0, 350)) {
+    const geom = feat.geometry;
+    if (!geom) continue;
+    if (geom.type === 'LineString') {
+      const d = ringToPath(geom.coordinates as number[][]);
+      if (d) svgPaths.push(d);
+    } else if (geom.type === 'MultiLineString' || geom.type === 'Polygon') {
+      for (const ring of geom.coordinates as number[][][]) {
+        const d = ringToPath(ring);
+        if (d) svgPaths.push(d);
+      }
+    } else if (geom.type === 'MultiPolygon') {
+      for (const poly of geom.coordinates as number[][][][]) {
+        for (const ring of poly) {
+          const d = ringToPath(ring);
+          if (d) svgPaths.push(d);
+        }
+      }
+    }
+  }
+
+  return svgPaths;
+}
+
+/**
+ * Resolves a vector or raster organism silhouette from PhyloPic API v2.
+ */
+export async function fetchPhylopicSilhouette(
+  scientificName: string,
+): Promise<{ imageUrl: string; attribution: string } | null> {
+  const clean = scientificName.split('(')[0].trim().split(' ')[0].toLowerCase();
+  if (!clean) return null;
+  if (silhouetteCache.has(clean)) {
+    return silhouetteCache.get(clean) ?? null;
+  }
+
+  try {
+    const params = new URLSearchParams({
+      filter_name: clean,
+      embed_primaryImage: 'true',
+    });
+    const url = `https://api.phylopic.org/nodes?${params.toString()}`;
+    interface PhyloPicResponse {
+      _embedded?: {
+        primaryImage?: {
+          attribution?: string;
+          _links?: {
+            vectorFile?: { href: string };
+            rasterFiles?: { href: string }[];
+          };
+        };
+      };
+    }
+    const { data } = await auditedScientificFetch<PhyloPicResponse>(
+      'PhyloPic',
+      url,
+      'CC0 / CC-BY (PhyloPic v2)',
+    );
+    const img = data._embedded?.primaryImage;
+    const href = img?._links?.vectorFile?.href ?? img?._links?.rasterFiles?.[0]?.href;
+    if (!href) {
+      silhouetteCache.set(clean, null);
+      return null;
+    }
+    const result = {
+      imageUrl: href,
+      attribution: img?.attribution || 'PhyloPic Open Silhouette',
+    };
+    silhouetteCache.set(clean, result);
+    return result;
+  } catch {
+    silhouetteCache.set(clean, null);
+    return null;
+  }
 }
