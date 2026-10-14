@@ -1,17 +1,21 @@
 /**
  * Core Paleontological & Phylogenetic Domain Schema
- * Models "Slices", "Rank Windows", "Sister-Clade Dichotomies",
- * "Synapomorphy Innovation Badges", and "2D Paleogeographic Horizons".
+ * Supports zooming from LUCA (4,200 Ma) to extant species (0 Ma),
+ * inspecting Ancestors, Near Neighbors (Sister Taxa & Cousins), and Descendants,
+ * and filtering by Time/Period, Taxonomic Level, and Specific Name.
  */
 
-export type MainStageViewMode = 'windows' | 'tree' | 'splits' | 'map';
+export type MainStageViewMode = 'zoom' | 'windows' | 'map' | 'splits';
 
 export type TaxonomicRank =
-  | 'clade'
+  | 'root'
+  | 'domain'
+  | 'kingdom'
+  | 'phylum'
+  | 'subphylum'
   | 'superclass'
   | 'class'
-  | 'subclass'
-  | 'infraclass'
+  | 'clade'
   | 'superorder'
   | 'order'
   | 'suborder'
@@ -20,43 +24,58 @@ export type TaxonomicRank =
   | 'family'
   | 'subfamily'
   | 'tribe'
-  | 'subtribe'
+  | 'genus'
+  | 'species';
+
+export type RankFilterGroup =
+  | 'all'
+  | 'root_domain'
+  | 'phylum_class'
+  | 'clade_order'
+  | 'family_subfamily'
   | 'genus'
   | 'species';
 
 export type DietCategory =
-  | 'hypercarnivore'
-  | 'carnivore'
-  | 'piscivore'
-  | 'insectivore'
-  | 'omnivore'
-  | 'herbivore'
+  | 'autotroph'
   | 'filter-feeder'
+  | 'detritivore'
+  | 'insectivore'
+  | 'piscivore'
+  | 'carnivore'
+  | 'hypercarnivore'
+  | 'herbivore'
+  | 'omnivore'
   | 'varied';
 
-export type GeologicalEra = 'Paleozoic' | 'Mesozoic' | 'Cenozoic';
+export type GeologicalEra =
+  | 'Precambrian'
+  | 'Paleozoic'
+  | 'Mesozoic'
+  | 'Cenozoic';
+
+export type GeologicalPeriodFilter =
+  | 'all'
+  | 'Precambrian'
+  | 'Cambrian'
+  | 'Ordovician-Silurian'
+  | 'Devonian'
+  | 'Carboniferous'
+  | 'Permian'
+  | 'Triassic'
+  | 'Jurassic'
+  | 'Cretaceous'
+  | 'Paleogene-Neogene'
+  | 'Quaternary-Modern';
 
 export interface StratigraphicInterval {
   era: GeologicalEra;
-  period: string;       // e.g. "Cretaceous", "Permian", "Triassic"
-  epoch: string;        // e.g. "Late Cretaceous", "Lopingian"
-  stage: string;        // e.g. "Maastrichtian", "Campanian"
-  earlyAgeMa: number;   // First Appearance Datum (FAD) in Millions of Years Ago (e.g. 68.0)
-  lateAgeMa: number;    // Last Appearance Datum (LAD) in Millions of Years Ago (e.g. 66.0)
+  period: string;       // e.g. "Archean", "Cambrian", "Permian", "Triassic", "Jurassic", "Cretaceous", "Quaternary"
+  epoch: string;        // e.g. "Late Cretaceous", "Early Permian", "Holocene"
+  stage: string;        // e.g. "Maastrichtian", "Campanian", "Famennian"
+  earlyAgeMa: number;   // First Appearance Datum (FAD) in Millions of Years Ago (e.g. 4200.0 or 68.0)
+  lateAgeMa: number;    // Last Appearance Datum (LAD) in Millions of Years Ago (e.g. 66.0 or 0.0)
   icsColorHex: string;  // Official International Commission on Stratigraphy hex color
-}
-
-/**
- * Borrowed from PhyLife's Synapomorphy Overlay concept:
- * Anchors a key anatomical/physiological innovation badge onto a clade branch.
- */
-export interface EvolutionaryInnovation {
-  id: string;
-  name: string;
-  category: 'anatomical' | 'physiological' | 'cranial' | 'locomotor';
-  targetCladeId: string;
-  ageMa: number;
-  summary: string;
 }
 
 export interface CladeNode {
@@ -68,21 +87,25 @@ export interface CladeNode {
   sisterCladeIds: string[];
   childIds: string[];
   extinct: boolean;
-  isCrownGroup?: boolean;
-  /** Diagnostic evolutionary traits (synapomorphies) that define this clade */
+  /** Key anatomical/evolutionary traits (synapomorphies) */
   diagnosticTraits: string[];
   diet: DietCategory;
   stratigraphy: StratigraphicInterval;
   paleogeographySummary: string;
+  /** Optional curated preset metadata if this taxon is one of the ~28 Earth History presets */
+  presetCategory?:
+    | 'Origin & Precambrian'
+    | 'Early Paleozoic (Cambrian–Devonian)'
+    | 'Carboniferous & Permian'
+    | 'Triassic Period'
+    | 'Jurassic Period'
+    | 'Cretaceous Period'
+    | 'Cenozoic & Modern Extant';
+  presetLabel?: string;
   pbdbTaxonNo?: number;
   ottId?: number;
-  phylopicUuid?: string;
 }
 
-/**
- * Represents a landmark evolutionary fork ("Sister-Clade Dichotomy"),
- * such as Amniota -> Synapsida vs. Sauropsida, or Sauria -> Archosauria vs. Lepidosauria.
- */
 export interface SisterCladeSplit {
   id: string;
   title: string;
@@ -105,9 +128,6 @@ export interface SisterCladeSplit {
   };
 }
 
-/**
- * Reconstructed fossil locality coordinate at the time of deposition (from PBDB `show=paleoloc`).
- */
 export interface PaleoLocality {
   occurrenceId: string;
   taxonName: string;
@@ -118,12 +138,9 @@ export interface PaleoLocality {
   paleoLng: number;
   ageMa: number;
   formation?: string;
-  paleoContinent?: string; // e.g., "Laramidia", "Gondwana", "Pangaea"
+  paleoContinent?: string;
 }
 
-/**
- * Security & Observability Provenance Record for every scientific data fetch.
- */
 export interface ProvenanceRecord {
   id: string;
   sourceApi: 'PBDB' | 'OpenTreeOfLife' | 'GPlates' | 'Macrostrat' | 'PhyloPic' | 'CanonicalSeed';

@@ -1,102 +1,253 @@
 import './styles.css';
-import { CANONICAL_CLADES, CANONICAL_SPLITS } from './data/canonicalSplits.ts';
+import {
+  CANONICAL_CLADES,
+  CANONICAL_SPLITS,
+  SEED_PALEO_LOCALITIES,
+} from './data/canonicalSplits.ts';
+import { registerExtendedTaxa } from './data/extendedTaxa.ts';
 import {
   ALLOWED_SCIENTIFIC_HOSTS,
-  fetchGplatesCoastlinesGeoJson,
+  VERNACULAR_SYNONYM_MAP,
+  clearScientificCache,
+  fetchAndGraftPbdbTaxon,
+  fetchGplatesCoastlinesSvgPaths,
   fetchPbdbPaleoLocalities,
+  fetchPhylopicSilhouette,
   getProvenanceLedger,
+  restorePersistedGraftedNodes,
 } from './services/scientificApiClient.ts';
-import type { CladeNode, MainStageViewMode, PaleoLocality } from './types/lineage.ts';
+import type {
+  CladeNode,
+  GeologicalPeriodFilter,
+  MainStageViewMode,
+  PaleoLocality,
+  RankFilterGroup,
+  TaxonomicRank,
+} from './types/lineage.ts';
 
-/**
- * Interactive Application State for the Focused Main Stage Explorer
- */
+// Register Denisovans, Hominin relatives, Megalodon, Woolly Mammoth, Trilobite & restore persisted discoveries
+registerExtendedTaxa();
+restorePersistedGraftedNodes();
+
 interface ExplorerState {
   activeView: MainStageViewMode;
   selectedCladeId: string;
-  activeSplitId: string;
+  compareCladeId: string;
+  nameQuery: string;
+  levelFilter: RankFilterGroup;
+  periodFilter: GeologicalPeriodFilter;
+  presetEraTab: string;
   scrubbedAgeMa: number;
-  dietFilter: 'all' | 'hypercarnivore' | 'carnivore' | 'herbivore' | 'varied';
-  statusFilter: 'all' | 'extinct' | 'extant';
-  collapsedCladeIds: Set<string>;
+  activeSplitId: string;
   liveLocalities: PaleoLocality[];
+  gplatesSvgPaths: string[];
+  gplatesAgeMa: number | null;
+  focalSilhouette: { imageUrl: string; attribution: string } | null;
   showSecurityDrawer: boolean;
+  statusMessage: string | null;
 }
 
 const state: ExplorerState = {
-  activeView: 'windows',
+  activeView: 'zoom',
   selectedCladeId: 'species_tyrannosaurus_rex',
-  activeSplitId: 'split_amniota',
+  compareCladeId: 'species_falco_peregrinus',
+  nameQuery: '',
+  levelFilter: 'all',
+  periodFilter: 'all',
+  presetEraTab: 'all',
   scrubbedAgeMa: 67.0,
-  dietFilter: 'all',
-  statusFilter: 'all',
-  collapsedCladeIds: new Set<string>(),
-  liveLocalities: [
-    {
-      occurrenceId: 'seed_hell_creek_1',
-      taxonName: 'Tyrannosaurus rex',
-      modernLat: 47.5,
-      modernLng: -106.9,
-      paleoLat: 52.4,
-      paleoLng: -84.2,
-      ageMa: 66.8,
-      formation: 'Hell Creek Formation (Montana — Northern Laramidia)',
-      paleoContinent: 'Laramidia',
-    },
-    {
-      occurrenceId: 'seed_mcrae_1',
-      taxonName: 'Tyrannosaurus mcraeensis',
-      modernLat: 33.2,
-      modernLng: -107.2,
-      paleoLat: 38.9,
-      paleoLng: -88.5,
-      ageMa: 71.8,
-      formation: 'Hall Lake Formation (New Mexico — Southern Laramidia)',
-      paleoContinent: 'Laramidia',
-    },
-    {
-      occurrenceId: 'seed_nemegt_1',
-      taxonName: 'Tarbosaurus bataar',
-      modernLat: 43.5,
-      modernLng: 101.0,
-      paleoLat: 46.1,
-      paleoLng: 114.3,
-      ageMa: 68.5,
-      formation: 'Nemegt Formation (Mongolia — Eastern Asia)',
-      paleoContinent: 'Asiamerica / Eastern Asia',
-    },
-  ],
+  activeSplitId: 'split_amniota',
+  liveLocalities: [...SEED_PALEO_LOCALITIES],
+  gplatesSvgPaths: [],
+  gplatesAgeMa: null,
+  focalSilhouette: null,
   showSecurityDrawer: false,
+  statusMessage: null,
 };
 
-/**
- * Nonlinear Square-Root Timescale Helpers (adopted from PhyLife):
- * Maps 0..350 Ma onto slider 0..1000 with high resolution in the Mesozoic & Cenozoic.
- */
-const MAX_AGE_MA = 350.0;
+const MAX_AGE_MA = 4200.0;
 function ageMaToSlider(ageMa: number): number {
   const clamped = Math.max(0, Math.min(MAX_AGE_MA, ageMa));
-  return Math.round(Math.sqrt(clamped / MAX_AGE_MA) * 1000);
+  return Math.round(Math.pow(clamped / MAX_AGE_MA, 0.35) * 1000);
 }
 function sliderToAgeMa(sliderVal: number): number {
   const norm = Math.max(0, Math.min(1, sliderVal / 1000));
-  return Number((norm * norm * MAX_AGE_MA).toFixed(1));
+  const raw = Math.pow(norm, 1 / 0.35) * MAX_AGE_MA;
+  return raw < 10 ? Number(raw.toFixed(2)) : Number(raw.toFixed(1));
 }
 
-function getLineageChain(cladeId: string): CladeNode[] {
+const RANK_GROUPS: Record<RankFilterGroup, TaxonomicRank[]> = {
+  all: [
+    'root', 'domain', 'kingdom', 'phylum', 'subphylum', 'superclass', 'class',
+    'clade', 'superorder', 'order', 'suborder', 'infraorder', 'superfamily',
+    'family', 'subfamily', 'tribe', 'genus', 'species',
+  ],
+  root_domain: ['root', 'domain', 'kingdom'],
+  phylum_class: ['phylum', 'subphylum', 'superclass', 'class'],
+  clade_order: ['clade', 'superorder', 'order', 'suborder', 'infraorder'],
+  family_subfamily: ['superfamily', 'family', 'subfamily', 'tribe'],
+  genus: ['genus'],
+  species: ['species'],
+};
+
+const PERIOD_BOUNDS: Record<GeologicalPeriodFilter, [number, number]> = {
+  all: [4200, 0],
+  Precambrian: [4200, 541],
+  Cambrian: [541, 485],
+  'Ordovician-Silurian': [485, 419],
+  Devonian: [419, 358.9],
+  Carboniferous: [358.9, 298.9],
+  Permian: [298.9, 251.9],
+  Triassic: [251.9, 201.4],
+  Jurassic: [201.4, 145.0],
+  Cretaceous: [145.0, 66.0],
+  'Paleogene-Neogene': [66.0, 2.58],
+  'Quaternary-Modern': [2.58, 0.0],
+};
+
+function getAncestorChain(cladeId: string): CladeNode[] {
   const chain: CladeNode[] = [];
+  const visited = new Set<string>();
   let cursor: CladeNode | undefined = CANONICAL_CLADES[cladeId];
-  while (cursor) {
+  while (cursor && !visited.has(cursor.id)) {
+    visited.add(cursor.id);
     chain.unshift(cursor);
     cursor = cursor.parentId ? CANONICAL_CLADES[cursor.parentId] : undefined;
   }
   return chain;
 }
 
-function matchesFilters(node: CladeNode): boolean {
-  if (state.dietFilter !== 'all' && node.diet !== state.dietFilter) return false;
-  if (state.statusFilter === 'extinct' && !node.extinct) return false;
-  if (state.statusFilter === 'extant' && node.extinct) return false;
+/**
+ * Computes the Most Recent Common Ancestor (MRCA) between any two lineages in O(depth).
+ */
+function computeMrca(cladeAId: string, cladeBId: string): CladeNode | null {
+  const chainA = getAncestorChain(cladeAId);
+  const chainB = getAncestorChain(cladeBId);
+  const setB = new Set(chainB.map((n) => n.id));
+  let mrca: CladeNode | null = null;
+  for (const node of chainA) {
+    if (setB.has(node.id)) {
+      mrca = node;
+    }
+  }
+  return mrca;
+}
+
+function getAllDescendants(cladeId: string, maxDepth = 12): { node: CladeNode; depth: number }[] {
+  const results: { node: CladeNode; depth: number }[] = [];
+  const visited = new Set<string>([cladeId]);
+
+  function walk(currentId: string, depth: number): void {
+    if (depth > maxDepth) return;
+    const current = CANONICAL_CLADES[currentId];
+    if (!current) return;
+    for (const childId of current.childIds) {
+      if (visited.has(childId)) continue;
+      visited.add(childId);
+      const childNode = CANONICAL_CLADES[childId];
+      if (childNode) {
+        results.push({ node: childNode, depth });
+        walk(childId, depth + 1);
+      }
+    }
+  }
+
+  walk(cladeId, 1);
+  return results;
+}
+
+function getNearNeighbors(focal: CladeNode): {
+  immediateSisters: CladeNode[];
+  nearCousins: { node: CladeNode; relationLabel: string }[];
+} {
+  const immediateSisters = focal.sisterCladeIds
+    .map((id) => CANONICAL_CLADES[id])
+    .filter((n): n is CladeNode => Boolean(n));
+
+  const nearCousins: { node: CladeNode; relationLabel: string }[] = [];
+  const seen = new Set<string>([focal.id, ...focal.sisterCladeIds]);
+
+  const parent = focal.parentId ? CANONICAL_CLADES[focal.parentId] : undefined;
+  if (parent) {
+    for (const auntId of parent.sisterCladeIds) {
+      const aunt = CANONICAL_CLADES[auntId];
+      if (!aunt) continue;
+      if (!seen.has(aunt.id)) {
+        seen.add(aunt.id);
+        nearCousins.push({
+          node: aunt,
+          relationLabel: `Sister ${aunt.rank} to ${parent.scientificName}`,
+        });
+      }
+      for (const cousinId of aunt.childIds) {
+        const cousin = CANONICAL_CLADES[cousinId];
+        if (cousin && !seen.has(cousin.id)) {
+          seen.add(cousin.id);
+          nearCousins.push({
+            node: cousin,
+            relationLabel: `Cousin ${cousin.rank} (via ${aunt.scientificName})`,
+          });
+        }
+      }
+    }
+
+    const grandParent = parent.parentId ? CANONICAL_CLADES[parent.parentId] : undefined;
+    if (grandParent) {
+      for (const grandAuntId of grandParent.sisterCladeIds) {
+        const grandAunt = CANONICAL_CLADES[grandAuntId];
+        if (!grandAunt) continue;
+        if (!seen.has(grandAunt.id)) {
+          seen.add(grandAunt.id);
+          nearCousins.push({
+            node: grandAunt,
+            relationLabel: `Sister ${grandAunt.rank} to ${grandParent.scientificName}`,
+          });
+        }
+        for (const secondCousinId of grandAunt.childIds) {
+          const secondCousin = CANONICAL_CLADES[secondCousinId];
+          if (secondCousin && !seen.has(secondCousin.id)) {
+            seen.add(secondCousin.id);
+            nearCousins.push({
+              node: secondCousin,
+              relationLabel: `Cousin ${secondCousin.rank} (in ${grandAunt.scientificName})`,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  return { immediateSisters, nearCousins };
+}
+
+function matchesSearchQuery(node: CladeNode, rawQuery: string): boolean {
+  const q = rawQuery.trim().toLowerCase();
+  if (!q) return true;
+  const mappedSynonym = VERNACULAR_SYNONYM_MAP[q]?.toLowerCase();
+  return (
+    node.scientificName.toLowerCase().includes(q) ||
+    node.commonName.toLowerCase().includes(q) ||
+    node.rank.toLowerCase().includes(q) ||
+    node.stratigraphy.period.toLowerCase().includes(q) ||
+    Boolean(mappedSynonym && node.scientificName.toLowerCase().includes(mappedSynonym))
+  );
+}
+
+function matchesTimeAndLevelFilters(node: CladeNode): boolean {
+  const allowedRanks = RANK_GROUPS[state.levelFilter];
+  if (!allowedRanks.includes(node.rank)) return false;
+
+  if (state.periodFilter !== 'all') {
+    const [maxAge, minAge] = PERIOD_BOUNDS[state.periodFilter];
+    const overlaps =
+      node.stratigraphy.earlyAgeMa >= minAge && node.stratigraphy.lateAgeMa <= maxAge;
+    if (!overlaps) return false;
+  }
+
+  if (state.nameQuery.trim() && !matchesSearchQuery(node, state.nameQuery)) {
+    return false;
+  }
+
   return true;
 }
 
@@ -104,191 +255,494 @@ function selectClade(cladeId: string): void {
   const node = CANONICAL_CLADES[cladeId];
   if (!node) return;
   state.selectedCladeId = cladeId;
-  state.scrubbedAgeMa = Number(
-    ((node.stratigraphy.earlyAgeMa + node.stratigraphy.lateAgeMa) / 2).toFixed(1),
-  );
+  state.scrubbedAgeMa =
+    node.stratigraphy.lateAgeMa === 0 && node.stratigraphy.earlyAgeMa < 5
+      ? 0.0
+      : Number(((node.stratigraphy.earlyAgeMa + node.stratigraphy.lateAgeMa) / 2).toFixed(1));
+  state.focalSilhouette = null;
   renderApp();
+
+  // Asynchronously resolve PhyloPic silhouette for the selected clade
+  void fetchPhylopicSilhouette(node.scientificName).then((sil) => {
+    if (state.selectedCladeId === cladeId && sil) {
+      state.focalSilhouette = sil;
+      renderApp();
+    }
+  });
 }
 
-function renderRankWindows(focal: CladeNode): string {
-  const rankGroups: { label: string; ranks: CladeNode['rank'][] }[] = [
-    { label: '1. Deep Clade & Order', ranks: ['clade', 'superorder', 'order', 'suborder'] },
-    { label: '2. Superfamily & Family', ranks: ['superfamily', 'family'] },
-    { label: '3. Subfamily (Sibling Lineages)', ranks: ['subfamily', 'tribe'] },
-    { label: '4. Genus Window', ranks: ['genus'] },
-    { label: '5. Species Window', ranks: ['species'] },
-  ];
+function renderLineageZoomStage(focal: CladeNode): string {
+  const ancestors = getAncestorChain(focal.id);
+  const directAncestors = ancestors.slice(0, -1);
+  const immediateParent = directAncestors[directAncestors.length - 1] ?? null;
+  const { immediateSisters, nearCousins } = getNearNeighbors(focal);
+  const descendants = getAllDescendants(focal.id);
+  const firstChild = focal.childIds[0] ? CANONICAL_CLADES[focal.childIds[0]] : null;
 
-  const allNodes = Object.values(CANONICAL_CLADES).filter(matchesFilters);
+  const compareTarget =
+    CANONICAL_CLADES[state.compareCladeId] ?? CANONICAL_CLADES['species_homo_sapiens'];
+  const mrcaNode = computeMrca(focal.id, compareTarget.id);
 
-  const columnsHtml = rankGroups
-    .map((group) => {
-      const nodesInColumn = allNodes.filter((n) => group.ranks.includes(n.rank));
-      const cardsHtml = nodesInColumn
-        .map((n) => {
-          const isSelected = n.id === focal.id;
-          const isSister = focal.sisterCladeIds.includes(n.id);
-          return `
-            <div class="clade-card ${isSelected ? 'selected' : ''}" data-select-clade="${n.id}">
-              <div style="display:flex;justify-content:space-between;align-items:center;">
-                <strong><em>${n.scientificName}</em></strong>
-                <span class="badge" style="background:${n.stratigraphy.icsColorHex}33;color:${n.stratigraphy.icsColorHex}">
-                  ${n.stratigraphy.earlyAgeMa}–${n.stratigraphy.lateAgeMa} Ma
-                </span>
-              </div>
-              <div style="font-size:0.76rem;color:var(--text-muted);margin-top:0.2rem;">${n.commonName}</div>
-              <div class="badge-row">
-                <span class="badge">${n.rank}</span>
-                ${isSister ? '<span class="badge" style="color:var(--accent-emerald);">Sister Lineage</span>' : ''}
-                ${n.extinct ? '<span class="badge" style="color:var(--accent-rose);">† Extinct</span>' : '<span class="badge" style="color:var(--accent-emerald);">Extant</span>'}
-              </div>
-            </div>
-          `;
-        })
-        .join('');
-
-      return `
-        <div class="rank-column">
-          <div class="rank-header">${group.label}</div>
-          ${cardsHtml || '<div style="font-size:0.75rem;color:var(--text-muted);">No matching taxa</div>'}
-        </div>
-      `;
-    })
-    .join('');
+  const svgParentName = immediateParent ? immediateParent.scientificName : 'Origin of Life';
+  const svgSisters = immediateSisters.slice(0, 3);
+  const svgChildren = focal.childIds
+    .map((id) => CANONICAL_CLADES[id])
+    .filter((c): c is CladeNode => Boolean(c))
+    .slice(0, 4);
 
   return `
-    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;flex-wrap:wrap;">
-      <div>
-        <h2 style="font-size:1.1rem;">🪟 Taxonomic Rank Windows — Focused on <em>${focal.scientificName}</em> (${focal.commonName})</h2>
-        <p style="font-size:0.82rem;color:var(--text-muted);margin-top:0.2rem;">
-          Diagnostic Synapomorphies: ${focal.diagnosticTraits.join(' • ')}
-        </p>
+    <div class="zoom-control-strip">
+      <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
+        <button
+          class="action-pill"
+          ${immediateParent ? `data-select-clade="${immediateParent.id}"` : 'disabled style="opacity:0.4;cursor:not-allowed;"'}
+        >
+          🔍&minus; Zoom Out 1 Level ${immediateParent ? `(to ${immediateParent.rank.toUpperCase()}: ${immediateParent.scientificName})` : '(At Root LUCA)'}
+        </button>
+        <span class="badge" style="font-size:0.78rem;padding:0.25rem 0.6rem;">
+          Current Level: ${focal.rank.toUpperCase()} &bull; ${focal.scientificName}
+        </span>
+        <button
+          class="action-pill"
+          ${firstChild ? `data-select-clade="${firstChild.id}"` : 'disabled style="opacity:0.4;cursor:not-allowed;"'}
+        >
+          🔍+ Zoom In 1 Level ${firstChild ? `(to ${firstChild.rank.toUpperCase()}: ${firstChild.scientificName})` : '(At Terminal Species Tip)'}
+        </button>
+      </div>
+      <div style="display:flex;align-items:center;gap:0.35rem;flex-wrap:wrap;">
+        <span style="font-size:0.75rem;color:var(--text-muted);">Jump Up Ancestor Chain:</span>
+        ${ancestors
+          .map(
+            (a) => `
+              <button class="crumb-chip ${a.id === focal.id ? 'active' : ''}" data-select-clade="${a.id}" title="${a.rank}: ${a.commonName}">
+                ${a.scientificName.split(' ')[0]} <span style="opacity:0.65;font-size:0.68rem;">(${a.rank})</span>
+              </button>
+            `,
+          )
+          .join('<span style="color:var(--text-muted);">&rarr;</span>')}
       </div>
     </div>
-    <div class="rank-columns">${columnsHtml}</div>
+
+    <!-- MRCA DIVERGENCE COMPARATOR BAR -->
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:0.6rem;flex-wrap:wrap;background:var(--bg-primary);border:1px solid var(--border-subtle);border-radius:9px;padding:0.48rem 0.85rem;font-size:0.79rem;">
+      <div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;">
+        <strong style="color:var(--accent-emerald);">🧬 MRCA Common Ancestor Finder:</strong>
+        <span>Compare <strong><em>${focal.scientificName}</em></strong> against:</span>
+        <select id="select-mrca-compare" class="select-pill" style="width:auto;">
+          ${Object.values(CANONICAL_CLADES)
+            .map(
+              (c) => `
+                <option value="${c.id}" ${c.id === compareTarget.id ? 'selected' : ''}>
+                  ${c.scientificName} (${c.commonName.slice(0, 36)})
+                </option>
+              `,
+            )
+            .join('')}
+        </select>
+      </div>
+      <div>
+        ${
+          mrcaNode
+            ? `Shared Common Ancestor: <button class="crumb-chip active" data-select-clade="${mrcaNode.id}"><strong>${mrcaNode.scientificName}</strong> (${mrcaNode.rank}, ~${mrcaNode.stratigraphy.earlyAgeMa} Ma)</button>`
+            : 'Traces to LUCA (~4,200 Ma)'
+        }
+      </div>
+    </div>
+
+    <div class="lineage-three-zones">
+      <!-- ZONE 1: DIRECT ANCESTOR LINEAGE -->
+      <section class="zone-panel">
+        <div class="zone-title" style="color:var(--accent-violet);">
+          <span>⬆️ 1. Direct Ancestors (${directAncestors.length} Steps from LUCA)</span>
+          <span class="badge" style="color:var(--accent-violet);">4,200 Ma &rarr; ${focal.stratigraphy.earlyAgeMa} Ma</span>
+        </div>
+        ${
+          directAncestors.length === 0
+            ? `<div style="font-size:0.8rem;color:var(--text-muted);padding:0.5rem;">
+                <strong>LUCA</strong> is the root of all cellular life (~4,200 Ma). Select any descendant on the right to trace its ancestor path!
+               </div>`
+            : directAncestors
+                .map(
+                  (anc, idx) => `
+                    <div class="clade-card" data-select-clade="${anc.id}" style="border-left:3px solid ${anc.stratigraphy.icsColorHex};">
+                      <div style="display:flex;justify-content:space-between;align-items:center;gap:0.4rem;">
+                        <span style="font-size:0.82rem;"><strong>${idx + 1}. ${anc.scientificName}</strong></span>
+                        <span class="badge">${anc.rank}</span>
+                      </div>
+                      <div style="font-size:0.75rem;color:var(--text-muted);margin-top:0.15rem;">
+                        ${anc.commonName} &bull; ${anc.stratigraphy.earlyAgeMa}–${anc.stratigraphy.lateAgeMa} Ma
+                      </div>
+                      <div style="font-size:0.72rem;color:var(--accent-cyan);margin-top:0.22rem;">
+                        🧬 ${anc.diagnosticTraits[0] ?? ''}
+                      </div>
+                    </div>
+                  `,
+                )
+                .join('')
+        }
+      </section>
+
+      <!-- ZONE 2: FOCAL TAXON & NEAR NEIGHBORS -->
+      <section class="zone-panel">
+        <div class="zone-title" style="color:var(--accent-cyan);">
+          <span>🎯 2. Selected Taxon &amp; Near Neighbors (Sister Lineages &amp; Cousins)</span>
+          <span class="badge">${focal.stratigraphy.period}</span>
+        </div>
+
+        <div class="focal-hero-card">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:0.65rem;flex-wrap:wrap;">
+            <div style="flex:1;">
+              <span class="badge" style="background:var(--accent-cyan);color:#090d16;">SELECTED ${focal.rank.toUpperCase()}</span>
+              <h2 style="font-size:1.25rem;margin-top:0.25rem;"><em>${focal.scientificName}</em></h2>
+              <div style="font-size:0.86rem;color:var(--text-muted);">${focal.commonName}</div>
+            </div>
+            ${
+              state.focalSilhouette
+                ? `<div style="background:rgba(255,255,255,0.92);padding:0.35rem;border-radius:8px;display:flex;flex-direction:column;align-items:center;" title="${state.focalSilhouette.attribution}">
+                    <img src="${state.focalSilhouette.imageUrl}" alt="${focal.scientificName} silhouette" style="height:48px;width:auto;object-fit:contain;" />
+                    <span style="font-size:0.58rem;color:#0f172a;font-weight:700;">PhyloPic</span>
+                   </div>`
+                : ''
+            }
+            <div style="text-align:right;">
+              <span class="badge" style="background:${focal.stratigraphy.icsColorHex}33;color:${focal.stratigraphy.icsColorHex};font-size:0.78rem;">
+                ${focal.stratigraphy.earlyAgeMa}–${focal.stratigraphy.lateAgeMa} Ma (${focal.stratigraphy.period})
+              </span>
+              <div style="font-size:0.74rem;margin-top:0.25rem;color:${focal.extinct ? 'var(--accent-rose)' : 'var(--accent-emerald)'};">
+                ${focal.extinct ? '† Extinct Lineage' : '● Living / Extant Lineage'} &bull; Diet: ${focal.diet}
+              </div>
+            </div>
+          </div>
+
+          <div style="font-size:0.8rem;line-height:1.45;background:rgba(0,0,0,0.28);padding:0.55rem 0.7rem;border-radius:7px;">
+            <strong>Diagnostic Evolutionary Traits:</strong>
+            <ul style="padding-left:1.1rem;margin-top:0.2rem;">
+              ${focal.diagnosticTraits.map((t) => `<li>${t}</li>`).join('')}
+            </ul>
+          </div>
+
+          <div style="font-size:0.78rem;color:var(--text-muted);">
+            <strong>🌍 Earth Geography (${focal.stratigraphy.stage}):</strong> ${focal.paleogeographySummary}
+          </div>
+        </div>
+
+        <div style="background:#08111f;border:1px solid var(--border-subtle);border-radius:8px;padding:0.55rem;">
+          <div style="font-size:0.7rem;color:var(--text-muted);margin-bottom:0.3rem;text-transform:uppercase;letter-spacing:0.05em;">
+            Local Cladogram Slice (Parent &rarr; Focal + Sister Lineages &rarr; Immediate Children)
+          </div>
+          <svg viewBox="0 0 540 145" style="width:100%;height:auto;">
+            <rect x="8" y="55" width="125" height="34" rx="6" fill="#192338" stroke="#a78bfa" stroke-width="1.5" />
+            <text x="16" y="70" fill="#a78bfa" font-size="9" font-weight="700">PARENT</text>
+            <text x="16" y="82" fill="#f1f5f9" font-size="10">${svgParentName.slice(0, 18)}</text>
+
+            <line x1="133" y1="72" x2="175" y2="72" stroke="#38bdf8" stroke-width="2" />
+            <line x1="175" y1="26" x2="175" y2="118" stroke="#38bdf8" stroke-width="1.5" />
+            <line x1="175" y1="42" x2="205" y2="42" stroke="#38bdf8" stroke-width="2" />
+
+            <rect x="205" y="22" width="145" height="40" rx="6" fill="#17253b" stroke="#38bdf8" stroke-width="2" />
+            <text x="213" y="37" fill="#38bdf8" font-size="9" font-weight="700">FOCAL (${focal.rank.toUpperCase()})</text>
+            <text x="213" y="51" fill="#ffffff" font-size="10" font-weight="700">${focal.scientificName.slice(0, 20)}</text>
+
+            ${
+              svgSisters.length === 0
+                ? `<text x="205" y="102" fill="#94a3b8" font-size="10">Monotypic / No direct sister at this node</text>`
+                : svgSisters
+                    .map(
+                      (sis, i) => `
+                        <line x1="175" y1="${88 + i * 28}" x2="205" y2="${88 + i * 28}" stroke="#34d399" stroke-width="1.5" />
+                        <rect x="205" y="${74 + i * 28}" width="145" height="24" rx="5" fill="#192338" stroke="#34d399" stroke-width="1" />
+                        <text x="213" y="${90 + i * 28}" fill="#34d399" font-size="9.5">Sister: ${sis.scientificName.slice(0, 17)}</text>
+                      `,
+                    )
+                    .join('')
+            }
+
+            ${
+              svgChildren.length > 0
+                ? svgChildren
+                    .map(
+                      (ch, i) => `
+                        <line x1="350" y1="42" x2="395" y2="${24 + i * 30}" stroke="#fbbf24" stroke-width="1.5" />
+                        <rect x="395" y="${12 + i * 30}" width="135" height="24" rx="5" fill="#192338" stroke="#fbbf24" stroke-width="1" />
+                        <text x="402" y="${28 + i * 30}" fill="#fbbf24" font-size="9.5">&rarr; ${ch.scientificName.slice(0, 18)}</text>
+                      `,
+                    )
+                    .join('')
+                : `<text x="372" y="45" fill="#94a3b8" font-size="9.5">(Terminal Species Tip)</text>`
+            }
+          </svg>
+        </div>
+
+        <div>
+          <div style="font-size:0.76rem;font-weight:700;color:var(--accent-emerald);margin-bottom:0.35rem;">
+            ↔️ Immediate Sister Lineages (Same Parent: ${immediateParent ? immediateParent.scientificName : 'Root'})
+          </div>
+          <div style="display:flex;flex-direction:column;gap:0.4rem;">
+            ${
+              immediateSisters.length === 0
+                ? `<div style="font-size:0.78rem;color:var(--text-muted);">No sibling branches recorded directly under the same parent node; see Near Cousins below.</div>`
+                : immediateSisters
+                    .map(
+                      (sis) => `
+                        <div class="clade-card" data-select-clade="${sis.id}" style="border-left:3px solid var(--accent-emerald);">
+                          <div style="display:flex;justify-content:space-between;align-items:center;">
+                            <strong><em>${sis.scientificName}</em></strong>
+                            <span class="badge" style="color:var(--accent-emerald);">Sister ${sis.rank} (${sis.stratigraphy.earlyAgeMa}–${sis.stratigraphy.lateAgeMa} Ma)</span>
+                          </div>
+                          <div style="font-size:0.76rem;color:var(--text-muted);margin-top:0.15rem;">${sis.commonName}</div>
+                        </div>
+                      `,
+                    )
+                    .join('')
+            }
+          </div>
+        </div>
+
+        <div>
+          <div style="font-size:0.76rem;font-weight:700;color:var(--accent-amber);margin-bottom:0.35rem;">
+            🌿 Near Neighbor Cousins (Adjacent Genera, Subfamilies &amp; Sister Clades)
+          </div>
+          <div style="display:flex;flex-direction:column;gap:0.4rem;">
+            ${
+              nearCousins.length === 0
+                ? `<div style="font-size:0.78rem;color:var(--text-muted);">Select any genus, species, or family to inspect its cousin branches.</div>`
+                : nearCousins
+                    .slice(0, 8)
+                    .map(
+                      (c) => `
+                        <div class="clade-card" data-select-clade="${c.node.id}" style="border-left:3px solid var(--accent-amber);">
+                          <div style="display:flex;justify-content:space-between;align-items:center;gap:0.4rem;">
+                            <strong><em>${c.node.scientificName}</em></strong>
+                            <span class="badge" style="color:var(--accent-amber);">${c.relationLabel}</span>
+                          </div>
+                          <div style="font-size:0.75rem;color:var(--text-muted);margin-top:0.15rem;">
+                            ${c.node.commonName} (${c.node.stratigraphy.earlyAgeMa}–${c.node.stratigraphy.lateAgeMa} Ma)
+                          </div>
+                        </div>
+                      `,
+                    )
+                    .join('')
+            }
+          </div>
+        </div>
+      </section>
+
+      <!-- ZONE 3: DESCENDANTS & DOWNSTREAM RADIATION -->
+      <section class="zone-panel">
+        <div class="zone-title" style="color:var(--accent-amber);">
+          <span>⬇️ 3. Descendants &amp; Radiating Subtree (${descendants.length})</span>
+          <span class="badge" style="color:var(--accent-amber);">Downstream Lineages</span>
+        </div>
+        ${
+          descendants.length === 0
+            ? `<div style="font-size:0.8rem;color:var(--text-muted);line-height:1.5;padding:0.4rem;">
+                <p><strong><em>${focal.scientificName}</em></strong> is a terminal <strong>${focal.rank}</strong> tip in this view${
+                  focal.extinct
+                    ? ` that went extinct at <strong>${focal.stratigraphy.lateAgeMa} Ma</strong>.`
+                    : ` that is <strong>alive today (0 Ma)</strong>.`
+                }</p>
+                ${
+                  immediateParent
+                    ? `<button class="action-pill" style="margin-top:0.6rem;width:100%;" data-select-clade="${immediateParent.id}">
+                        🔍&minus; Zoom Out to ${immediateParent.scientificName} (${immediateParent.rank}) to See Sibling &amp; Cousin Descendants
+                       </button>`
+                    : ''
+                }
+               </div>`
+            : descendants
+                .map(
+                  ({ node: desc, depth }) => `
+                    <div
+                      class="clade-card"
+                      data-select-clade="${desc.id}"
+                      style="margin-left:${Math.min(depth - 1, 4) * 0.65}rem;border-left:3px solid ${desc.stratigraphy.icsColorHex};"
+                    >
+                      <div style="display:flex;justify-content:space-between;align-items:center;gap:0.35rem;">
+                        <span style="font-size:0.82rem;">
+                          <span style="color:var(--accent-amber);">&rdsh;</span>
+                          <strong><em>${desc.scientificName}</em></strong>
+                        </span>
+                        <span class="badge">${desc.rank}</span>
+                      </div>
+                      <div style="font-size:0.74rem;color:var(--text-muted);margin-top:0.15rem;">
+                        ${desc.commonName} &bull; ${desc.stratigraphy.earlyAgeMa}–${desc.stratigraphy.lateAgeMa} Ma
+                        ${desc.extinct ? '' : ' <strong style="color:var(--accent-emerald);">&bull; Living Descendant</strong>'}
+                      </div>
+                    </div>
+                  `,
+                )
+                .join('')
+        }
+      </section>
+    </div>
   `;
 }
 
-function renderCladeSliceTree(focal: CladeNode): string {
-  const chain = getLineageChain(focal.id);
-  const rowsHtml = chain
-    .map((node, idx) => {
-      const siblings = node.sisterCladeIds
-        .map((id) => CANONICAL_CLADES[id])
-        .filter((s): s is CladeNode => Boolean(s));
-      const isCollapsed = state.collapsedCladeIds.has(node.id);
-      const children = node.childIds
-        .map((id) => CANONICAL_CLADES[id])
-        .filter((c): c is CladeNode => Boolean(c));
+function renderLevelMatrix(focal: CladeNode): string {
+  const columns: { title: string; ranks: TaxonomicRank[] }[] = [
+    { title: '1. Root, Domain & Kingdom', ranks: ['root', 'domain', 'kingdom'] },
+    { title: '2. Phylum, Subphylum & Class', ranks: ['phylum', 'subphylum', 'superclass', 'class'] },
+    { title: '3. Major Clades & Orders', ranks: ['clade', 'superorder', 'order', 'suborder', 'infraorder'] },
+    { title: '4. Superfamily, Family & Subfamily', ranks: ['superfamily', 'family', 'subfamily', 'tribe'] },
+    { title: '5. Genus & Species Level', ranks: ['genus', 'species'] },
+  ];
 
-      return `
-        <div style="margin-left:${idx * 1.35}rem;padding:0.6rem 0.85rem;border-left:2px solid ${node.stratigraphy.icsColorHex};background:var(--bg-card);border-radius:0 8px 8px 0;margin-bottom:0.5rem;">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;">
-            <div style="cursor:pointer;" data-select-clade="${node.id}">
-              <span class="badge">${node.rank.toUpperCase()}</span>
-              <strong style="margin-left:0.4rem;">${node.scientificName}</strong>
-              <span style="font-size:0.8rem;color:var(--text-muted);margin-left:0.4rem;">${node.commonName} (${node.stratigraphy.earlyAgeMa}–${node.stratigraphy.lateAgeMa} Ma)</span>
-            </div>
-            <div style="display:flex;gap:0.4rem;align-items:center;">
-              <span class="badge" title="Diagnostic Synapomorphy">🧬 ${node.diagnosticTraits[0] ?? 'Clade node'}</span>
-              ${
-                children.length > 0
-                  ? `<button class="action-pill" data-toggle-collapse="${node.id}">${isCollapsed ? '➕ Expand Node' : '➖ Collapse as Single Node'}</button>`
-                  : ''
-              }
-            </div>
-          </div>
-          ${
-            siblings.length > 0
-              ? `<div style="margin-top:0.4rem;font-size:0.78rem;color:var(--accent-emerald);">
-                  ⚖️ Sibling Lineages at this Fork:
-                  ${siblings.map((s) => `<button class="crumb-chip" data-select-clade="${s.id}">vs. ${s.scientificName} (${s.commonName})</button>`).join(' ')}
-                 </div>`
-              : ''
-          }
-          ${
-            isCollapsed
-              ? `<div style="margin-top:0.35rem;font-size:0.76rem;color:var(--accent-amber);">
-                  📦 Collapsed as single node (${children.length} immediate child branches hidden)
-                 </div>`
-              : ''
-          }
-        </div>
-      `;
-    })
-    .join('');
+  const matchingNodes = Object.values(CANONICAL_CLADES).filter(matchesTimeAndLevelFilters);
+  const ancestorIds = new Set(getAncestorChain(focal.id).map((a) => a.id));
 
   return `
     <div>
-      <h2 style="font-size:1.1rem;">🌿 Clade Slice Tree &amp; Synapomorphy Innovations</h2>
-      <p style="font-size:0.82rem;color:var(--text-muted);margin-top:0.2rem;">
-        See how <strong>${focal.scientificName}</strong> nests inside its parent clades, inspect sibling branches at every fork, or collapse any family/clade into a single summary node.
+      <h2 style="font-size:1.05rem;">
+        🪟 Taxonomic Level Matrix &mdash; Showing ${matchingNodes.length} Lineages Matching Active Time, Level &amp; Name Filters
+      </h2>
+      <p style="font-size:0.8rem;color:var(--text-muted);margin-top:0.2rem;">
+        Nodes in <strong style="color:var(--accent-cyan);">cyan</strong> belong to the direct ancestor/descendant chain of <strong><em>${focal.scientificName}</em></strong>. Click any card to focus and inspect its ancestors and descendants.
       </p>
     </div>
-    <div style="margin-top:0.4rem;">${rowsHtml}</div>
-  `;
-}
-
-function renderSisterCladeSplits(): string {
-  const activeSplit =
-    CANONICAL_SPLITS.find((s) => s.id === state.activeSplitId) ?? CANONICAL_SPLITS[0];
-
-  const splitTabs = CANONICAL_SPLITS.map(
-    (s) => `
-      <button class="crumb-chip ${s.id === activeSplit.id ? 'active' : ''}" data-select-split="${s.id}">
-        ${s.title} (~${s.divergenceAgeMa} Ma)
-      </button>
-    `,
-  ).join('');
-
-  return `
-    <div style="display:flex;flex-direction:column;gap:0.75rem;">
-      <div>
-        <h2 style="font-size:1.1rem;">⚖️ Sister-Clade Split Inspector ("Fork Landmarks")</h2>
-        <p style="font-size:0.82rem;color:var(--text-muted);margin-top:0.2rem;">
-          Compare major evolutionary dichotomies side by side: what anatomical innovations define each sibling lineage and who survived.
-        </p>
-      </div>
-      <div class="breadcrumbs">${splitTabs}</div>
-      <div style="background:var(--bg-primary);border:1px solid var(--border-subtle);border-radius:8px;padding:0.75rem;font-size:0.84rem;">
-        <strong>Geological Context (~${activeSplit.divergenceAgeMa} Ma):</strong> ${activeSplit.geologicalContext}
-      </div>
-      <div class="split-grid">
-        <div class="split-branch">
-          <h3 style="color:var(--accent-cyan);font-size:1rem;">👈 ${activeSplit.leftBranch.label}</h3>
-          <p style="font-size:0.78rem;color:var(--text-muted);margin:0.4rem 0;">Key Synapomorphies (Derived Traits):</p>
-          <ul style="padding-left:1.1rem;font-size:0.82rem;line-height:1.5;">
-            ${activeSplit.leftBranch.keySynapomorphies.map((t) => `<li>${t}</li>`).join('')}
-          </ul>
-          <p style="font-size:0.8rem;margin-top:0.65rem;"><strong>Representative Taxa:</strong> ${activeSplit.leftBranch.representativeTaxa.join(', ')}</p>
-          <p style="font-size:0.8rem;margin-top:0.35rem;color:var(--accent-emerald);"><strong>Living Descendants:</strong> ${activeSplit.leftBranch.livingDescendants}</p>
-          <button class="action-pill" style="margin-top:0.65rem;" data-select-clade="${activeSplit.leftBranch.cladeId}">Focus in Rank Windows &rarr;</button>
-        </div>
-        <div class="split-branch">
-          <h3 style="color:var(--accent-amber);font-size:1rem;">👉 ${activeSplit.rightBranch.label}</h3>
-          <p style="font-size:0.78rem;color:var(--text-muted);margin:0.4rem 0;">Key Synapomorphies (Derived Traits):</p>
-          <ul style="padding-left:1.1rem;font-size:0.82rem;line-height:1.5;">
-            ${activeSplit.rightBranch.keySynapomorphies.map((t) => `<li>${t}</li>`).join('')}
-          </ul>
-          <p style="font-size:0.8rem;margin-top:0.65rem;"><strong>Representative Taxa:</strong> ${activeSplit.rightBranch.representativeTaxa.join(', ')}</p>
-          <p style="font-size:0.8rem;margin-top:0.35rem;color:var(--accent-emerald);"><strong>Living Descendants:</strong> ${activeSplit.rightBranch.livingDescendants}</p>
-          <button class="action-pill" style="margin-top:0.65rem;" data-select-clade="${activeSplit.rightBranch.cladeId}">Focus in Rank Windows &rarr;</button>
-        </div>
-      </div>
+    <div class="rank-columns">
+      ${columns
+        .map((col) => {
+          const items = matchingNodes.filter((n) => col.ranks.includes(n.rank));
+          return `
+            <div class="rank-column">
+              <div class="zone-title" style="color:var(--accent-cyan);">
+                <span>${col.title}</span>
+                <span class="badge">${items.length}</span>
+              </div>
+              ${
+                items.length === 0
+                  ? '<div style="font-size:0.75rem;color:var(--text-muted);">No taxa in this level for current filter</div>'
+                  : items
+                      .map((n) => {
+                        const isSelected = n.id === focal.id;
+                        const isInChain = ancestorIds.has(n.id);
+                        return `
+                          <div
+                            class="clade-card ${isSelected ? 'selected' : ''}"
+                            data-select-clade="${n.id}"
+                            style="${isInChain && !isSelected ? 'border-color:rgba(56,189,248,0.55);' : ''}"
+                          >
+                            <div style="display:flex;justify-content:space-between;align-items:center;gap:0.3rem;">
+                              <strong><em>${n.scientificName}</em></strong>
+                              <span class="badge">${n.rank}</span>
+                            </div>
+                            <div style="font-size:0.74rem;color:var(--text-muted);margin-top:0.15rem;">${n.commonName}</div>
+                            <div class="badge-row">
+                              <span class="badge" style="background:${n.stratigraphy.icsColorHex}33;color:${n.stratigraphy.icsColorHex};">
+                                ${n.stratigraphy.earlyAgeMa}–${n.stratigraphy.lateAgeMa} Ma (${n.stratigraphy.period})
+                              </span>
+                              ${n.extinct ? '<span class="badge" style="color:var(--accent-rose);">† Extinct</span>' : '<span class="badge" style="color:var(--accent-emerald);">● Extant</span>'}
+                            </div>
+                          </div>
+                        `;
+                      })
+                      .join('')
+              }
+            </div>
+          `;
+        })
+        .join('')}
     </div>
   `;
 }
 
 function render2dPaleoMap(focal: CladeNode): string {
-  // Convert paleolat [-90,90] and paleolng [-180,180] to 2D SVG equirectangular [0..720, 0..360]
+  const age = state.scrubbedAgeMa;
+  let configurationName = 'Modern Cenozoic Continents (0–66 Ma)';
+  let mapPolygonsSvg = '';
+
+  if (age > 541) {
+    configurationName = 'Precambrian Cratons, Rodinia / Pannotia & Global Primordial Ocean (4,200–541 Ma)';
+    mapPolygonsSvg = `
+      <polygon points="240,120 470,115 495,255 255,265" fill="#2b1e3a" stroke="#a78bfa" stroke-width="1.5" />
+      <text x="305" y="190" fill="#a78bfa" font-size="12" font-weight="700">Supercontinent Rodinia / Pannotia &amp; Primordial Cratons</text>
+    `;
+  } else if (age > 320) {
+    configurationName = 'Early–Mid Paleozoic: Gondwana in the South & Laurentia / Baltica / Euramerica at the Equator (541–320 Ma)';
+    mapPolygonsSvg = `
+      <polygon points="170,135 310,130 320,195 180,200" fill="#1e3a2f" stroke="#34d399" stroke-width="1.5" />
+      <text x="195" y="168" fill="#34d399" font-size="11" font-weight="700">Laurentia / Euramerica (Equatorial Reefs)</text>
+      <polygon points="260,220 560,215 540,340 280,345" fill="#1e2f3a" stroke="#38bdf8" stroke-width="1.5" />
+      <text x="370" y="285" fill="#38bdf8" font-size="12" font-weight="700">Supercontinent Gondwana</text>
+    `;
+  } else if (age > 180) {
+    configurationName = 'Late Carboniferous, Permian & Triassic Supercontinent Pangaea surrounded by Panthalassa (320–180 Ma)';
+    mapPolygonsSvg = `
+      <polygon points="235,45 435,55 415,175 475,295 275,325 220,185" fill="#2d261e" stroke="#fbbf24" stroke-width="1.5" />
+      <text x="275" y="165" fill="#fbbf24" font-size="13" font-weight="700">SUPERCONTINENT PANGAEA</text>
+      <text x="415" y="195" fill="#38bdf8" font-size="11" font-weight="600">Tethys Ocean</text>
+    `;
+  } else if (age > 105) {
+    configurationName = 'Jurassic & Early Cretaceous: Laurasia (North) Rifting from Gondwana (South) (180–105 Ma)';
+    mapPolygonsSvg = `
+      <polygon points="150,55 560,55 545,148 165,152" fill="#1e3a2f" stroke="#34d399" stroke-width="1.5" />
+      <text x="310" y="105" fill="#34d399" font-size="12" font-weight="700">LAURASIA (North America + Eurasia)</text>
+      <polygon points="225,195 520,195 495,320 245,320" fill="#1e2f3a" stroke="#38bdf8" stroke-width="1.5" />
+      <text x="325" y="260" fill="#38bdf8" font-size="12" font-weight="700">GONDWANA (South America, Africa, India, Antarctica, Australia)</text>
+    `;
+  } else if (age >= 60) {
+    configurationName = 'Late Cretaceous High Sea-Level World: Island Continent Laramidia, Western Interior Seaway & Appalachia (105–66 Ma)';
+    mapPolygonsSvg = `
+      <polygon points="130,52 185,48 198,142 162,148 135,108" fill="#1e3a2f" stroke="#34d399" stroke-width="1.5" />
+      <text x="138" y="88" fill="#34d399" font-size="10.5" font-weight="700">Laramidia</text>
+      <polygon points="212,60 258,58 252,135 215,138" fill="#1e3a2f" stroke="#34d399" stroke-width="1.2" />
+      <text x="216" y="100" fill="#94a3b8" font-size="9.5">Appalachia</text>
+      <text x="182" y="122" fill="#38bdf8" font-size="8.5" font-weight="600">W. Interior Seaway</text>
+      <polygon points="380,48 615,52 630,145 405,140" fill="#1e3a2f" stroke="#34d399" stroke-width="1.5" />
+      <text x="465" y="96" fill="#34d399" font-size="11" font-weight="700">Eurasia / Eastern Asiamerica</text>
+      <polygon points="220,195 310,195 300,310 235,315" fill="#1e2f3a" stroke="#38bdf8" stroke-width="1.2" />
+      <text x="235" y="252" fill="#94a3b8" font-size="10">South America</text>
+      <polygon points="355,165 465,170 455,285 365,280" fill="#1e2f3a" stroke="#38bdf8" stroke-width="1.2" />
+      <text x="392" y="225" fill="#94a3b8" font-size="10">Africa</text>
+    `;
+  } else {
+    mapPolygonsSvg = `
+      <polygon points="115,48 255,52 230,155 145,150" fill="#1e3a2f" stroke="#34d399" stroke-width="1.5" />
+      <text x="150" y="102" fill="#34d399" font-size="10.5" font-weight="700">North America</text>
+      <polygon points="225,185 308,195 288,318 240,315" fill="#1e3a2f" stroke="#34d399" stroke-width="1.5" />
+      <text x="238" y="248" fill="#34d399" font-size="10">South America</text>
+      <polygon points="345,45 635,50 615,165 355,150" fill="#1e3a2f" stroke="#34d399" stroke-width="1.5" />
+      <text x="465" y="102" fill="#34d399" font-size="11" font-weight="700">Eurasia</text>
+      <polygon points="348,155 460,162 442,285 365,280" fill="#1e3a2f" stroke="#34d399" stroke-width="1.5" />
+      <text x="382" y="218" fill="#34d399" font-size="10.5" font-weight="700">Africa</text>
+      <polygon points="545,235 635,235 630,295 550,295" fill="#1e2f3a" stroke="#38bdf8" stroke-width="1.2" />
+      <text x="565" y="268" fill="#38bdf8" font-size="10">Australia</text>
+    `;
+  }
+
+  const gplatesOverlaySvg =
+    state.gplatesSvgPaths.length > 0
+      ? `<g opacity="0.85">
+          ${state.gplatesSvgPaths
+            .map((d) => `<path d="${d}" fill="none" stroke="#38bdf8" stroke-width="1.15" />`)
+            .join('')}
+         </g>`
+      : '';
+
   const pointsSvg = state.liveLocalities
     .map((loc) => {
       const cx = ((loc.paleoLng + 180) / 360) * 720;
       const cy = ((90 - loc.paleoLat) / 180) * 360;
+      const isFocalMatch =
+        loc.cladeId === focal.id ||
+        loc.taxonName.toLowerCase().includes(focal.scientificName.split(' ')[0].toLowerCase());
       return `
         <g>
-          <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="6" fill="#fb7185" stroke="#ffffff" stroke-width="1.5" />
-          <text x="${(cx + 9).toFixed(1)}" y="${(cy + 4).toFixed(1)}" fill="#f1f5f9" font-size="10" font-weight="600">
+          <circle
+            cx="${cx.toFixed(1)}"
+            cy="${cy.toFixed(1)}"
+            r="${isFocalMatch ? '7.5' : '5'}"
+            fill="${isFocalMatch ? '#fb7185' : '#fbbf24'}"
+            stroke="#ffffff"
+            stroke-width="1.5"
+          />
+          <text
+            x="${(cx + 10).toFixed(1)}"
+            y="${(cy + 4).toFixed(1)}"
+            fill="${isFocalMatch ? '#ffffff' : '#cbd5e1'}"
+            font-size="${isFocalMatch ? '10.5' : '9'}"
+            font-weight="${isFocalMatch ? '700' : '500'}"
+          >
             ${loc.taxonName} (${loc.ageMa} Ma)
           </text>
         </g>
@@ -299,37 +753,80 @@ function render2dPaleoMap(focal: CladeNode): string {
   return `
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.75rem;">
       <div>
-        <h2 style="font-size:1.1rem;">🗺️ 2D Paleogeographic Atlas — Earth at ${state.scrubbedAgeMa} Ma (${focal.stratigraphy.period}: ${focal.stratigraphy.stage})</h2>
-        <p style="font-size:0.82rem;color:var(--text-muted);margin-top:0.2rem;">
-          ${focal.paleogeographySummary}
+        <h2 style="font-size:1.05rem;">
+          🗺️ 2D Paleogeographic Map at ${state.scrubbedAgeMa} Ma &mdash; ${configurationName}
+        </h2>
+        <p style="font-size:0.8rem;color:var(--text-muted);margin-top:0.2rem;">
+          Selected Taxon Context (<strong><em>${focal.scientificName}</em></strong>, ${focal.stratigraphy.earlyAgeMa}–${focal.stratigraphy.lateAgeMa} Ma): ${focal.paleogeographySummary}
         </p>
       </div>
-      <div style="display:flex;gap:0.5rem;">
-        <button class="action-pill" id="btn-fetch-pbdb">🔄 Enrich Fossil Localities (PBDB API)</button>
-        <button class="action-pill" id="btn-fetch-gplates">🌍 Fetch ${Math.round(state.scrubbedAgeMa)} Ma Coastlines (GPlates API)</button>
+      <div style="display:flex;gap:0.45rem;flex-wrap:wrap;">
+        <button class="action-pill" id="btn-fetch-pbdb">🔄 Plot Live PBDB Fossils for ${focal.scientificName.split(' ')[0]}</button>
+        <button class="action-pill" id="btn-fetch-gplates">🌍 Render Live ${Math.min(750, Math.round(state.scrubbedAgeMa))} Ma GPlates Coastlines</button>
       </div>
     </div>
     <div style="background:#07111e;border:1px solid var(--border-subtle);border-radius:10px;padding:0.75rem;display:flex;flex-direction:column;align-items:center;">
-      <svg viewBox="0 0 720 360" style="width:100%;max-height:380px;background:#081629;border-radius:8px;">
-        <!-- Equator and Tropics gridlines -->
+      <svg viewBox="0 0 720 360" style="width:100%;max-height:390px;background:#081629;border-radius:8px;">
         <line x1="0" y1="180" x2="720" y2="180" stroke="#1e293b" stroke-dasharray="4 4" />
         <line x1="0" y1="90" x2="720" y2="90" stroke="#1e293b" stroke-dasharray="2 4" />
         <line x1="0" y1="270" x2="720" y2="270" stroke="#1e293b" stroke-dasharray="2 4" />
         <line x1="360" y1="0" x2="360" y2="360" stroke="#1e293b" stroke-dasharray="2 4" />
-        <!-- Schematic Paleo-Continents (Laramidia, Western Interior Seaway, Appalachia, Eurasia, Gondwana) -->
-        <polygon points="135,55 185,50 198,135 165,145 140,105" fill="#1e3a2f" stroke="#34d399" stroke-width="1" />
-        <text x="142" y="88" fill="#34d399" font-size="10" font-weight="600">Laramidia</text>
-        <polygon points="212,62 255,60 250,132 215,135" fill="#1e3a2f" stroke="#34d399" stroke-width="1" />
-        <text x="216" y="100" fill="#94a3b8" font-size="9">Appalachia</text>
-        <text x="186" y="118" fill="#38bdf8" font-size="8">W. Interior Seaway</text>
-        <polygon points="385,48 610,52 630,145 410,140" fill="#1e3a2f" stroke="#34d399" stroke-width="1" />
-        <text x="480" y="95" fill="#34d399" font-size="10" font-weight="600">Eurasia / Asiamerica</text>
-        <polygon points="220,195 310,195 300,310 235,315" fill="#1e2f3a" stroke="#38bdf8" stroke-width="1" />
-        <text x="235" y="250" fill="#94a3b8" font-size="10">South America</text>
-        <polygon points="355,165 465,170 455,285 365,280" fill="#1e2f3a" stroke="#38bdf8" stroke-width="1" />
-        <text x="390" y="225" fill="#94a3b8" font-size="10">Africa</text>
+        ${mapPolygonsSvg}
+        ${gplatesOverlaySvg}
         ${pointsSvg}
       </svg>
+    </div>
+  `;
+}
+
+function renderSisterCladeSplits(): string {
+  const activeSplit =
+    CANONICAL_SPLITS.find((s) => s.id === state.activeSplitId) ?? CANONICAL_SPLITS[0];
+
+  const splitTabs = CANONICAL_SPLITS.map(
+    (s) => `
+      <button class="crumb-chip ${s.id === activeSplit.id ? 'active' : ''}" data-select-split="${s.id}">
+        ${s.title}
+      </button>
+    `,
+  ).join('');
+
+  return `
+    <div style="display:flex;flex-direction:column;gap:0.75rem;">
+      <div>
+        <h2 style="font-size:1.05rem;">⚖️ Major Evolutionary Splits (Sister-Clade Dichotomies)</h2>
+        <p style="font-size:0.8rem;color:var(--text-muted);margin-top:0.2rem;">
+          Compare key vertebrate and dinosaur sibling lineages side by side, then click either branch to zoom directly into its ancestors and descendants.
+        </p>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:0.35rem;">${splitTabs}</div>
+      <div style="background:var(--bg-primary);border:1px solid var(--border-subtle);border-radius:8px;padding:0.7rem;font-size:0.82rem;">
+        <strong>Geological Context (~${activeSplit.divergenceAgeMa} Ma):</strong> ${activeSplit.geologicalContext}
+      </div>
+      <div class="split-grid">
+        <div class="split-branch">
+          <h3 style="color:var(--accent-cyan);font-size:0.98rem;">👈 ${activeSplit.leftBranch.label}</h3>
+          <ul style="padding-left:1.1rem;font-size:0.8rem;line-height:1.5;margin-top:0.45rem;">
+            ${activeSplit.leftBranch.keySynapomorphies.map((t) => `<li>${t}</li>`).join('')}
+          </ul>
+          <p style="font-size:0.78rem;margin-top:0.55rem;"><strong>Key Examples:</strong> ${activeSplit.leftBranch.representativeTaxa.join(', ')}</p>
+          <p style="font-size:0.78rem;margin-top:0.3rem;color:var(--accent-emerald);"><strong>Living Descendants:</strong> ${activeSplit.leftBranch.livingDescendants}</p>
+          <button class="action-pill" style="margin-top:0.6rem;" data-select-clade="${activeSplit.leftBranch.cladeId}">
+            🔭 Zoom Into ${activeSplit.leftBranch.label.split(' ')[0]} &rarr;
+          </button>
+        </div>
+        <div class="split-branch">
+          <h3 style="color:var(--accent-amber);font-size:0.98rem;">👉 ${activeSplit.rightBranch.label}</h3>
+          <ul style="padding-left:1.1rem;font-size:0.8rem;line-height:1.5;margin-top:0.45rem;">
+            ${activeSplit.rightBranch.keySynapomorphies.map((t) => `<li>${t}</li>`).join('')}
+          </ul>
+          <p style="font-size:0.78rem;margin-top:0.55rem;"><strong>Key Examples:</strong> ${activeSplit.rightBranch.representativeTaxa.join(', ')}</p>
+          <p style="font-size:0.78rem;margin-top:0.3rem;color:var(--accent-emerald);"><strong>Living Descendants:</strong> ${activeSplit.rightBranch.livingDescendants}</p>
+          <button class="action-pill" style="margin-top:0.6rem;" data-select-clade="${activeSplit.rightBranch.cladeId}">
+            🔭 Zoom Into ${activeSplit.rightBranch.label.split(' ')[0]} &rarr;
+          </button>
+        </div>
+      </div>
     </div>
   `;
 }
@@ -338,67 +835,186 @@ function renderApp(): void {
   const root = document.getElementById('app');
   if (!root) return;
 
-  const focal = CANONICAL_CLADES[state.selectedCladeId] ?? CANONICAL_CLADES['species_tyrannosaurus_rex'];
-  const breadcrumbs = getLineageChain(focal.id);
-  const activeTimeMatches = Object.values(CANONICAL_CLADES).filter(
-    (c) => c.stratigraphy.earlyAgeMa >= state.scrubbedAgeMa && c.stratigraphy.lateAgeMa <= state.scrubbedAgeMa,
-  );
+  const focal =
+    CANONICAL_CLADES[state.selectedCladeId] ?? CANONICAL_CLADES['species_tyrannosaurus_rex'];
+
+  const allPresets = Object.values(CANONICAL_CLADES).filter((c) => Boolean(c.presetLabel));
+  const presetCategories = [
+    'all',
+    'Origin & Precambrian',
+    'Early Paleozoic (Cambrian–Devonian)',
+    'Carboniferous & Permian',
+    'Triassic Period',
+    'Jurassic Period',
+    'Cretaceous Period',
+    'Cenozoic & Modern Extant',
+  ];
+  const visiblePresets =
+    state.presetEraTab === 'all'
+      ? allPresets
+      : allPresets.filter((p) => p.presetCategory === state.presetEraTab);
+
+  const queryTrimmed = state.nameQuery.trim();
+  const searchMatches =
+    queryTrimmed.length > 0
+      ? Object.values(CANONICAL_CLADES)
+          .filter((n) => matchesSearchQuery(n, queryTrimmed))
+          .slice(0, 10)
+      : [];
 
   let mainStageHtml = '';
-  if (state.activeView === 'windows') mainStageHtml = renderRankWindows(focal);
-  else if (state.activeView === 'tree') mainStageHtml = renderCladeSliceTree(focal);
-  else if (state.activeView === 'splits') mainStageHtml = renderSisterCladeSplits();
-  else mainStageHtml = render2dPaleoMap(focal);
+  if (state.activeView === 'zoom') mainStageHtml = renderLineageZoomStage(focal);
+  else if (state.activeView === 'windows') mainStageHtml = renderLevelMatrix(focal);
+  else if (state.activeView === 'map') mainStageHtml = render2dPaleoMap(focal);
+  else mainStageHtml = renderSisterCladeSplits();
 
   const ledger = getProvenanceLedger();
+  const activeTimeMatches = Object.values(CANONICAL_CLADES).filter(
+    (c) =>
+      c.stratigraphy.earlyAgeMa >= state.scrubbedAgeMa &&
+      c.stratigraphy.lateAgeMa <= state.scrubbedAgeMa,
+  );
 
   root.innerHTML = `
     <div class="app-shell">
       <header class="top-bar">
         <div class="brand-group">
           <span class="brand-title">🦖 Clade Explorer</span>
-          <span class="badge">${Object.keys(CANONICAL_CLADES).length} Curated Clades</span>
-          <button class="crumb-chip" data-select-clade="species_tyrannosaurus_rex">🦖 T. rex &amp; Cousins</button>
-          <button class="crumb-chip" data-select-clade="clade_tyrannosauridae">🌿 Tyrannosaurids in Theropods</button>
-          <button class="crumb-chip" data-jump-split="split_amniota">⚖️ Synapsids vs. Sauropsids</button>
-          <button class="crumb-chip" data-jump-split="split_sauria">⚖️ Archosaurs vs. Lepidosaurs</button>
+          <span class="badge">${Object.keys(CANONICAL_CLADES).length} Connected Lineages (4,200 Ma LUCA &rarr; 0 Ma Modern)</span>
+          ${
+            state.statusMessage
+              ? `<span class="badge" style="color:var(--accent-emerald);">${state.statusMessage}</span>`
+              : ''
+          }
         </div>
-        <nav class="view-switcher" aria-label="Focused Main Stage Switcher">
-          <button class="view-btn ${state.activeView === 'windows' ? 'active' : ''}" data-view="windows">🪟 Rank Windows</button>
-          <button class="view-btn ${state.activeView === 'tree' ? 'active' : ''}" data-view="tree">🌿 Clade Slice Tree</button>
-          <button class="view-btn ${state.activeView === 'splits' ? 'active' : ''}" data-view="splits">⚖️ Sister-Clade Splits</button>
-          <button class="view-btn ${state.activeView === 'map' ? 'active' : ''}" data-view="map">🗺️ 2D Paleo Map</button>
-        </nav>
+        <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
+          <nav class="view-switcher" aria-label="Main Stage Mode Toggle">
+            <button class="view-btn ${state.activeView === 'zoom' ? 'active' : ''}" data-view="zoom">
+              🔭 Lineage Zoom (Ancestors &bull; Neighbors &bull; Descendants)
+            </button>
+            <button class="view-btn ${state.activeView === 'windows' ? 'active' : ''}" data-view="windows">
+              🪟 Level Matrix
+            </button>
+            <button class="view-btn ${state.activeView === 'map' ? 'active' : ''}" data-view="map">
+              🗺️ 2D Earth Geography
+            </button>
+            <button class="view-btn ${state.activeView === 'splits' ? 'active' : ''}" data-view="splits">
+              ⚖️ Key Splits (Synapsids / Archosaurs)
+            </button>
+          </nav>
+          <button class="action-pill" id="btn-toggle-security">
+            🔒 Audit (${ledger.length})
+          </button>
+        </div>
       </header>
 
-      <section class="context-bar">
-        <div class="breadcrumbs">
-          <span style="color:var(--text-muted);margin-right:0.25rem;">Lineage Slice:</span>
-          ${breadcrumbs
+      <section class="filter-command-bar" aria-label="Primary Lineage Filters">
+        <div class="filter-field">
+          <label class="filter-label" for="input-taxon-name">
+            1. Specific Species / Genus / Family / Common Name (Try "Denisovans", "T-rex", "Mammoth"...)
+          </label>
+          <div class="search-row">
+            <input
+              id="input-taxon-name"
+              class="text-input"
+              type="text"
+              placeholder="Search Denisovans, Neanderthals, T-rex, Hobbit, Mammoth, Megalodon, LUCA..."
+              value="${state.nameQuery.replace(/"/g, '&quot;')}"
+              autocomplete="off"
+            />
+            <button class="action-pill" id="btn-live-pbdb-search" title="Query Paleobiology Database + GBIF for any species, genus, family, or common name">
+              🌐 Live Lookup
+            </button>
+          </div>
+          ${
+            searchMatches.length > 0
+              ? `<div class="search-dropdown">
+                  ${searchMatches
+                    .map(
+                      (m) => `
+                        <div class="search-option" data-pick-search="${m.id}">
+                          <span><strong><em>${m.scientificName}</em></strong> &mdash; ${m.commonName}</span>
+                          <span class="badge">${m.rank} (${m.stratigraphy.earlyAgeMa}–${m.stratigraphy.lateAgeMa} Ma)</span>
+                        </div>
+                      `,
+                    )
+                    .join('')}
+                 </div>`
+              : ''
+          }
+        </div>
+
+        <div class="filter-field">
+          <label class="filter-label" for="select-level-filter">
+            2. Taxonomic Level Filter (Species / Genus / Family / Clade)
+          </label>
+          <select id="select-level-filter" class="select-pill">
+            <option value="all" ${state.levelFilter === 'all' ? 'selected' : ''}>All Levels (Root LUCA &rarr; Species)</option>
+            <option value="species" ${state.levelFilter === 'species' ? 'selected' : ''}>Species Level Only (e.g. T. rex, H. denisova, H. sapiens)</option>
+            <option value="genus" ${state.levelFilter === 'genus' ? 'selected' : ''}>Genus Level Only (e.g. Tyrannosaurus, Tarbosaurus, Homo)</option>
+            <option value="family_subfamily" ${state.levelFilter === 'family_subfamily' ? 'selected' : ''}>Family / Subfamily / Superfamily (e.g. Tyrannosauridae, Hominidae)</option>
+            <option value="clade_order" ${state.levelFilter === 'clade_order' ? 'selected' : ''}>Clade / Order / Suborder (e.g. Synapsida, Therapsida, Archosauria, Theropoda)</option>
+            <option value="phylum_class" ${state.levelFilter === 'phylum_class' ? 'selected' : ''}>Phylum / Class / Superclass (e.g. Chordata, Tetrapoda, Mammalia)</option>
+            <option value="root_domain" ${state.levelFilter === 'root_domain' ? 'selected' : ''}>Root / Domain / Kingdom (LUCA, Bacteria, Eukaryota, Metazoa)</option>
+          </select>
+        </div>
+
+        <div class="filter-field">
+          <label class="filter-label" for="select-period-filter">
+            3. Geological Time / Period Filter (4,200 Ma &rarr; Modern)
+          </label>
+          <select id="select-period-filter" class="select-pill">
+            <option value="all" ${state.periodFilter === 'all' ? 'selected' : ''}>All Earth History (4,200 Ma – Present)</option>
+            <option value="Precambrian" ${state.periodFilter === 'Precambrian' ? 'selected' : ''}>Precambrian: Hadean, Archean &amp; Ediacaran (4,200–541 Ma)</option>
+            <option value="Cambrian" ${state.periodFilter === 'Cambrian' ? 'selected' : ''}>Cambrian Explosion (541–485 Ma)</option>
+            <option value="Devonian" ${state.periodFilter === 'Devonian' ? 'selected' : ''}>Devonian "Age of Fishes &amp; First Tetrapods" (419–359 Ma)</option>
+            <option value="Carboniferous" ${state.periodFilter === 'Carboniferous' ? 'selected' : ''}>Carboniferous Amniote Origin (359–299 Ma)</option>
+            <option value="Permian" ${state.periodFilter === 'Permian' ? 'selected' : ''}>Permian Synapsid &amp; Therapsid Reign (299–252 Ma)</option>
+            <option value="Triassic" ${state.periodFilter === 'Triassic' ? 'selected' : ''}>Mesozoic — Triassic Period (252–201 Ma)</option>
+            <option value="Jurassic" ${state.periodFilter === 'Jurassic' ? 'selected' : ''}>Mesozoic — Jurassic Period (201–145 Ma)</option>
+            <option value="Cretaceous" ${state.periodFilter === 'Cretaceous' ? 'selected' : ''}>Mesozoic — Cretaceous Period (145–66 Ma)</option>
+            <option value="Paleogene-Neogene" ${state.periodFilter === 'Paleogene-Neogene' ? 'selected' : ''}>Cenozoic — Paleogene &amp; Neogene (66–2.6 Ma)</option>
+            <option value="Quaternary-Modern" ${state.periodFilter === 'Quaternary-Modern' ? 'selected' : ''}>Quaternary Ice Age, Denisovans &amp; Modern Extant (2.6–0 Ma)</option>
+          </select>
+        </div>
+
+        <div class="filter-field" style="justify-content:flex-end;">
+          <span class="filter-label">Reset</span>
+          <button class="action-pill" id="btn-reset-filters">↺ Clear Filters</button>
+        </div>
+      </section>
+
+      <section class="preset-ribbon" aria-label="Curated Key Species Presets Across Earth History">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;">
+          <div style="display:flex;align-items:center;gap:0.35rem;flex-wrap:wrap;">
+            <span style="font-size:0.72rem;font-weight:700;text-transform:uppercase;color:var(--accent-amber);">
+              ⭐ ${allPresets.length} Key Landmark Presets Across Earth's History:
+            </span>
+            ${presetCategories
+              .map(
+                (cat) => `
+                  <button class="crumb-chip ${state.presetEraTab === cat ? 'active' : ''}" data-preset-tab="${cat}" style="font-size:0.71rem;padding:0.15rem 0.48rem;">
+                    ${cat === 'all' ? `All Eras (${allPresets.length})` : cat}
+                  </button>
+                `,
+              )
+              .join('')}
+          </div>
+        </div>
+        <div class="preset-scroll">
+          ${visiblePresets
             .map(
-              (node) => `
-                <button class="crumb-chip ${node.id === focal.id ? 'active' : ''}" data-select-clade="${node.id}">
-                  ${node.scientificName}
+              (p) => `
+                <button
+                  class="crumb-chip ${p.id === focal.id ? 'active' : ''}"
+                  data-select-clade="${p.id}"
+                  title="${p.commonName} (${p.stratigraphy.period}: ${p.stratigraphy.earlyAgeMa}–${p.stratigraphy.lateAgeMa} Ma)"
+                >
+                  ${p.presetLabel}
                 </button>
               `,
             )
-            .join('<span>&rarr;</span>')}
-        </div>
-        <div class="filter-controls">
-          <select class="select-pill" id="filter-diet" aria-label="Diet Filter">
-            <option value="all" ${state.dietFilter === 'all' ? 'selected' : ''}>Diet: All</option>
-            <option value="hypercarnivore" ${state.dietFilter === 'hypercarnivore' ? 'selected' : ''}>Hypercarnivore</option>
-            <option value="carnivore" ${state.dietFilter === 'carnivore' ? 'selected' : ''}>Carnivore</option>
-            <option value="herbivore" ${state.dietFilter === 'herbivore' ? 'selected' : ''}>Herbivore</option>
-          </select>
-          <select class="select-pill" id="filter-status" aria-label="Extinction Filter">
-            <option value="all" ${state.statusFilter === 'all' ? 'selected' : ''}>Status: All</option>
-            <option value="extinct" ${state.statusFilter === 'extinct' ? 'selected' : ''}>† Extinct Only</option>
-            <option value="extant" ${state.statusFilter === 'extant' ? 'selected' : ''}>Living Lineages</option>
-          </select>
-          <button class="action-pill" id="btn-toggle-security">
-            🔒 Security &amp; Provenance (${ledger.length})
-          </button>
+            .join('')}
         </div>
       </section>
 
@@ -406,8 +1022,11 @@ function renderApp(): void {
         ${mainStageHtml}
         ${
           state.showSecurityDrawer
-            ? `<section style="margin-top:0.75rem;padding:0.75rem;background:var(--bg-primary);border:1px solid var(--accent-cyan);border-radius:8px;font-size:0.78rem;">
-                <strong>🔒 Security Allowlist &amp; Provenance Ledger</strong>
+            ? `<section style="padding:0.75rem;background:var(--bg-primary);border:1px solid var(--accent-cyan);border-radius:8px;font-size:0.78rem;">
+                <div style="display:flex;justify-content:space-between;align-items:center;">
+                  <strong>🔒 Security Allowlist &amp; Provenance Ledger</strong>
+                  <button class="action-pill" id="btn-clear-cache">🗑️ Clear Local Cache</button>
+                </div>
                 <div style="color:var(--text-muted);margin-top:0.25rem;">
                   CSP Allowlisted Hosts (${ALLOWED_SCIENTIFIC_HOSTS.size}): ${Array.from(ALLOWED_SCIENTIFIC_HOSTS).join(', ')}
                 </div>
@@ -416,7 +1035,7 @@ function renderApp(): void {
                     ledger.length === 0
                       ? 'Zero external network calls made (running 100% from offline canonical seed).'
                       : ledger
-                          .slice(0, 5)
+                          .slice(0, 8)
                           .map((r) => `<div>[${r.status.toUpperCase()}] ${r.sourceApi} (${r.latencyMs}ms, cache=${r.fromCache}) &mdash; ${r.requestUrl}</div>`)
                           .join('')
                   }
@@ -427,20 +1046,24 @@ function renderApp(): void {
       </main>
 
       <footer class="timeline-bar">
-        <div style="display:flex;justify-content:space-between;align-items:center;font-size:0.82rem;flex-wrap:wrap;gap:0.5rem;">
+        <div style="display:flex;justify-content:space-between;align-items:center;font-size:0.8rem;flex-wrap:wrap;gap:0.5rem;">
           <div>
-            <strong>⏳ Nonlinear &radic;Ma Earth Chronostratigraphic Horizon:</strong>
+            <strong>⏳ Earth Timeline Horizon:</strong>
             <span style="color:var(--accent-cyan);font-weight:700;margin-left:0.35rem;">${state.scrubbedAgeMa} Ma</span>
-            <span style="color:var(--text-muted);margin-left:0.5rem;">
-              (${activeTimeMatches.length} canonical lineages active at this time slice)
+            <span style="color:var(--text-muted);margin-left:0.45rem;">
+              (${activeTimeMatches.length} lineages active at this timestamp)
             </span>
           </div>
-          <div style="display:flex;gap:0.35rem;flex-wrap:wrap;">
-            <button class="crumb-chip" data-age-preset="312">312 Ma Amniote Split</button>
-            <button class="crumb-chip" data-age-preset="260">260 Ma Archosaur/Lepidosaur</button>
-            <button class="crumb-chip" data-age-preset="235">235 Ma Dinosaur Origin</button>
-            <button class="crumb-chip" data-age-preset="75">75 Ma Campanian Laramidia</button>
-            <button class="crumb-chip" data-age-preset="67">67 Ma T. rex Maastrichtian</button>
+          <div style="display:flex;gap:0.3rem;flex-wrap:wrap;">
+            <button class="crumb-chip" data-age-preset="4200">4,200 Ma LUCA</button>
+            <button class="crumb-chip" data-age-preset="508">508 Ma Cambrian</button>
+            <button class="crumb-chip" data-age-preset="375">375 Ma Tiktaalik</button>
+            <button class="crumb-chip" data-age-preset="280">280 Ma Permian</button>
+            <button class="crumb-chip" data-age-preset="215">215 Ma Triassic</button>
+            <button class="crumb-chip" data-age-preset="152">152 Ma Jurassic</button>
+            <button class="crumb-chip" data-age-preset="67">67 Ma Late Cretaceous</button>
+            <button class="crumb-chip" data-age-preset="0.15">0.15 Ma Denisovans</button>
+            <button class="crumb-chip" data-age-preset="0">0 Ma Modern</button>
           </div>
         </div>
         <input
@@ -462,7 +1085,7 @@ function renderApp(): void {
 function bindEvents(focal: CladeNode): void {
   document.querySelectorAll<HTMLElement>('[data-view]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      state.activeView = (btn.dataset.view as MainStageViewMode) ?? 'windows';
+      state.activeView = (btn.dataset.view as MainStageViewMode) ?? 'zoom';
       renderApp();
     });
   });
@@ -475,14 +1098,20 @@ function bindEvents(focal: CladeNode): void {
     });
   });
 
-  document.querySelectorAll<HTMLElement>('[data-jump-split]').forEach((el) => {
+  document.querySelectorAll<HTMLElement>('[data-pick-search]').forEach((el) => {
     el.addEventListener('click', () => {
-      const splitId = el.dataset.jumpSplit;
-      if (splitId) {
-        state.activeSplitId = splitId;
-        state.activeView = 'splits';
-        renderApp();
+      const id = el.dataset.pickSearch;
+      if (id) {
+        state.nameQuery = '';
+        selectClade(id);
       }
+    });
+  });
+
+  document.querySelectorAll<HTMLElement>('[data-preset-tab]').forEach((el) => {
+    el.addEventListener('click', () => {
+      state.presetEraTab = el.dataset.presetTab ?? 'all';
+      renderApp();
     });
   });
 
@@ -495,22 +1124,110 @@ function bindEvents(focal: CladeNode): void {
     });
   });
 
-  document.querySelectorAll<HTMLElement>('[data-toggle-collapse]').forEach((el) => {
-    el.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const id = el.dataset.toggleCollapse;
-      if (!id) return;
-      if (state.collapsedCladeIds.has(id)) state.collapsedCladeIds.delete(id);
-      else state.collapsedCladeIds.add(id);
-      renderApp();
-    });
-  });
-
   document.querySelectorAll<HTMLElement>('[data-age-preset]').forEach((el) => {
     el.addEventListener('click', () => {
       state.scrubbedAgeMa = Number(el.dataset.agePreset ?? 67);
       renderApp();
     });
+  });
+
+  const mrcaSelect = document.getElementById('select-mrca-compare') as HTMLSelectElement | null;
+  mrcaSelect?.addEventListener('change', () => {
+    state.compareCladeId = mrcaSelect.value;
+    renderApp();
+  });
+
+  const nameInput = document.getElementById('input-taxon-name') as HTMLInputElement | null;
+  nameInput?.addEventListener('input', () => {
+    state.nameQuery = nameInput.value;
+    const caretPos = nameInput.selectionStart ?? state.nameQuery.length;
+    renderApp();
+    const refreshed = document.getElementById('input-taxon-name') as HTMLInputElement | null;
+    if (refreshed) {
+      refreshed.focus();
+      refreshed.setSelectionRange(caretPos, caretPos);
+    }
+  });
+
+  nameInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && state.nameQuery.trim()) {
+      const localHit = Object.values(CANONICAL_CLADES).find((n) =>
+        matchesSearchQuery(n, state.nameQuery),
+      );
+      if (localHit) {
+        state.nameQuery = '';
+        selectClade(localHit.id);
+      } else {
+        document.getElementById('btn-live-pbdb-search')?.click();
+      }
+    }
+  });
+
+  document.getElementById('btn-live-pbdb-search')?.addEventListener('click', async () => {
+    const query = state.nameQuery.trim() || focal.scientificName;
+    state.statusMessage = `Resolving "${query}" via Local / PBDB / GBIF...`;
+    renderApp();
+    try {
+      const grafted = await fetchAndGraftPbdbTaxon(query);
+      if (grafted) {
+        state.nameQuery = '';
+        state.statusMessage = `Focused on ${grafted.scientificName} (${grafted.rank})!`;
+        selectClade(grafted.id);
+      } else {
+        state.statusMessage = `No taxon match found for "${query}".`;
+        renderApp();
+      }
+    } catch {
+      state.statusMessage = `External lookup offline; using local canonical graph.`;
+      renderApp();
+    }
+  });
+
+  const levelSelect = document.getElementById('select-level-filter') as HTMLSelectElement | null;
+  levelSelect?.addEventListener('change', () => {
+    state.levelFilter = levelSelect.value as RankFilterGroup;
+    const allowedRanks = RANK_GROUPS[state.levelFilter];
+    if (state.levelFilter !== 'all' && !allowedRanks.includes(focal.rank)) {
+      const chainMatch = getAncestorChain(focal.id).find((a) => allowedRanks.includes(a.rank));
+      const descMatch = getAllDescendants(focal.id).find((d) => allowedRanks.includes(d.node.rank))?.node;
+      if (chainMatch) {
+        selectClade(chainMatch.id);
+        return;
+      } else if (descMatch) {
+        selectClade(descMatch.id);
+        return;
+      }
+    }
+    renderApp();
+  });
+
+  const periodSelect = document.getElementById('select-period-filter') as HTMLSelectElement | null;
+  periodSelect?.addEventListener('change', () => {
+    state.periodFilter = periodSelect.value as GeologicalPeriodFilter;
+    if (state.periodFilter !== 'all') {
+      const [maxAge, minAge] = PERIOD_BOUNDS[state.periodFilter];
+      state.scrubbedAgeMa = Number(((maxAge + minAge) / 2).toFixed(1));
+      const firstPresetInPeriod = Object.values(CANONICAL_CLADES).find(
+        (c) =>
+          Boolean(c.presetLabel) &&
+          c.stratigraphy.earlyAgeMa >= minAge &&
+          c.stratigraphy.lateAgeMa <= maxAge,
+      );
+      if (firstPresetInPeriod) {
+        selectClade(firstPresetInPeriod.id);
+        return;
+      }
+    }
+    renderApp();
+  });
+
+  document.getElementById('btn-reset-filters')?.addEventListener('click', () => {
+    state.nameQuery = '';
+    state.levelFilter = 'all';
+    state.periodFilter = 'all';
+    state.presetEraTab = 'all';
+    state.statusMessage = null;
+    renderApp();
   });
 
   const slider = document.getElementById('timeline-scrubber') as HTMLInputElement | null;
@@ -519,28 +1236,25 @@ function bindEvents(focal: CladeNode): void {
     renderApp();
   });
 
-  const dietSelect = document.getElementById('filter-diet') as HTMLSelectElement | null;
-  dietSelect?.addEventListener('change', () => {
-    state.dietFilter = dietSelect.value as ExplorerState['dietFilter'];
-    renderApp();
-  });
-
-  const statusSelect = document.getElementById('filter-status') as HTMLSelectElement | null;
-  statusSelect?.addEventListener('change', () => {
-    state.statusFilter = statusSelect.value as ExplorerState['statusFilter'];
-    renderApp();
-  });
-
   document.getElementById('btn-toggle-security')?.addEventListener('click', () => {
     state.showSecurityDrawer = !state.showSecurityDrawer;
     renderApp();
   });
 
+  document.getElementById('btn-clear-cache')?.addEventListener('click', () => {
+    clearScientificCache();
+    state.gplatesSvgPaths = [];
+    state.statusMessage = 'Cleared local API & grafted taxon cache.';
+    renderApp();
+  });
+
   document.getElementById('btn-fetch-pbdb')?.addEventListener('click', async () => {
     try {
-      const records = await fetchPbdbPaleoLocalities(focal.scientificName);
+      const genusOrTaxon = focal.scientificName.split('(')[0].trim().split(' ')[0];
+      const records = await fetchPbdbPaleoLocalities(genusOrTaxon);
       if (records.length > 0) {
-        state.liveLocalities = records.slice(0, 25);
+        state.liveLocalities = records.slice(0, 30);
+        state.statusMessage = `Plotted ${records.length} PBDB fossil localities for ${genusOrTaxon}.`;
       }
       state.showSecurityDrawer = true;
       renderApp();
@@ -552,7 +1266,11 @@ function bindEvents(focal: CladeNode): void {
 
   document.getElementById('btn-fetch-gplates')?.addEventListener('click', async () => {
     try {
-      await fetchGplatesCoastlinesGeoJson(state.scrubbedAgeMa);
+      const targetAge = Math.min(750, Math.round(state.scrubbedAgeMa));
+      const paths = await fetchGplatesCoastlinesSvgPaths(targetAge);
+      state.gplatesSvgPaths = paths;
+      state.gplatesAgeMa = targetAge;
+      state.statusMessage = `Rendered ${paths.length} GPlates tectonic coastline vectors at ${targetAge} Ma.`;
       state.showSecurityDrawer = true;
       renderApp();
     } catch {
@@ -562,4 +1280,4 @@ function bindEvents(focal: CladeNode): void {
   });
 }
 
-renderApp();
+selectClade(state.selectedCladeId);
