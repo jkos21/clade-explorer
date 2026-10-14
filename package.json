@@ -1,0 +1,19 @@
+{
+  "name": "clade-explorer",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Interactive explorer for phylogenetic slices, taxonomic rank windows, sister-clade splits, and 2D deep-time paleogeography",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "node --experimental-strip-types scripts/verify-seed.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.0",
+    "typescript": "^5.7.3",
+    "vite": "^6.1.0"
+  }
+}
