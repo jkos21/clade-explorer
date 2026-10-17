@@ -281,6 +281,8 @@ body {
   padding: 0.6rem 0.7rem;
   cursor: pointer;
   transition: border-color 0.12s ease, background 0.12s ease;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 66px;
 }
 
 .clade-card:hover {
@@ -365,3 +367,160 @@ body {
   accent-color: var(--accent-cyan);
   cursor: pointer;
 }
+
+/* Open-License Taxon Tile Thumbnails (Wikimedia Commons / PhyloPic / CC0 Silhouette) */
+.clade-card-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+}
+
+.clade-card-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.taxon-thumb-frame {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #0b1526;
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 1 / 1;
+  flex-shrink: 0;
+}
+
+.taxon-thumb-frame.hero-thumb {
+  width: 76px;
+  height: 76px;
+  min-width: 76px;
+  border-radius: 10px;
+  border-color: var(--accent-cyan);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+}
+
+.taxon-thumb-frame.split-thumb {
+  width: 56px;
+  height: 56px;
+  min-width: 56px;
+  border-radius: 9px;
+}
+
+.taxon-thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.taxon-thumb-img.is-silhouette {
+  object-fit: contain;
+  padding: 3px;
+  background: radial-gradient(circle at center, rgba(56, 189, 248, 0.14) 0%, #0b1526 100%);
+}
+
+.taxon-thumb-img.is-phylopic {
+  object-fit: contain;
+  padding: 5px;
+  background: rgba(248, 250, 252, 0.94);
+}
+
+.clade-card:hover .taxon-thumb-img {
+  transform: scale(1.05);
+}
+
+.taxon-thumb-badge {
+  position: absolute;
+  bottom: 1px;
+  right: 1px;
+  font-size: 0.5rem;
+  line-height: 1;
+  padding: 2px 3px;
+  border-radius: 3px;
+  background: rgba(9, 13, 22, 0.84);
+  color: var(--text-muted);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  pointer-events: none;
+}
+
+.taxon-thumb-badge.is-photo {
+  color: var(--accent-emerald);
+}
+
+/* Context-Aware Temporal Presentation States (Extant vs. Not Yet Evolved vs. Already Extinct) */
+.taxon-thumb-frame.temporal-extant {
+  border-color: var(--accent-emerald);
+  box-shadow: 0 0 0 1px rgba(52, 211, 153, 0.28);
+}
+
+.taxon-thumb-frame.temporal-unoriginated {
+  border-color: #475569;
+  border-style: dashed;
+  background: #0f172a;
+}
+
+.taxon-thumb-frame.temporal-unoriginated .taxon-thumb-img {
+  filter: grayscale(100%) contrast(0.82) brightness(0.68);
+  opacity: 0.58;
+}
+
+.taxon-thumb-frame.temporal-extinct {
+  border-color: var(--accent-rose);
+  box-shadow: 0 0 0 1px rgba(251, 113, 133, 0.35), inset 0 0 12px rgba(244, 63, 94, 0.28);
+  background: #220c15;
+}
+
+.taxon-thumb-frame.temporal-extinct .taxon-thumb-img {
+  filter: grayscale(100%) sepia(85%) hue-rotate(312deg) saturate(360%) brightness(0.84) contrast(1.08);
+}
+
+.taxon-thumb-frame.temporal-extinct::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(145deg, rgba(244, 63, 94, 0.26) 0%, rgba(159, 18, 57, 0.38) 100%);
+  mix-blend-mode: multiply;
+  pointer-events: none;
+}
+
+.taxon-temporal-dot {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  font-size: 0.48rem;
+  line-height: 1;
+  padding: 2px 3.5px;
+  border-radius: 3px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.taxon-temporal-dot.temporal-extant {
+  background: rgba(6, 78, 59, 0.9);
+  color: #6ee7b7;
+  border: 1px solid rgba(52, 211, 153, 0.5);
+}
+
+.taxon-temporal-dot.temporal-unoriginated {
+  background: rgba(15, 23, 42, 0.9);
+  color: #94a3b8;
+  border: 1px solid rgba(148, 163, 184, 0.4);
+}
+
+.taxon-temporal-dot.temporal-extinct {
+  background: rgba(136, 19, 55, 0.92);
+  color: #fda4af;
+  border: 1px solid rgba(251, 113, 133, 0.6);
+}
+
+

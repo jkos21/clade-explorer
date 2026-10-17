@@ -104,6 +104,17 @@ export interface CladeNode {
   presetLabel?: string;
   pbdbTaxonNo?: number;
   ottId?: number;
+  /** Optional pre-seeded open-license thumbnail (CC0 / CC-BY / Public Domain) */
+  thumbnail?: TaxonMediaThumbnail;
+}
+
+export interface TaxonMediaThumbnail {
+  imageUrl: string;
+  source: 'WikimediaCommons' | 'PhyloPic' | 'CuratedSilhouette';
+  license: string;
+  attribution: string;
+  pageUrl?: string;
+  isSilhouette?: boolean;
 }
 
 export interface SisterCladeSplit {
@@ -143,7 +154,14 @@ export interface PaleoLocality {
 
 export interface ProvenanceRecord {
   id: string;
-  sourceApi: 'PBDB' | 'OpenTreeOfLife' | 'GPlates' | 'Macrostrat' | 'PhyloPic' | 'CanonicalSeed';
+  sourceApi:
+    | 'PBDB'
+    | 'OpenTreeOfLife'
+    | 'GPlates'
+    | 'Macrostrat'
+    | 'PhyloPic'
+    | 'Wikimedia'
+    | 'CanonicalSeed';
   requestUrl: string;
   timestampIso: string;
   latencyMs: number;
