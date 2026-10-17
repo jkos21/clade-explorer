@@ -9,7 +9,10 @@
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "node --experimental-strip-types scripts/verify-seed.ts"
+    "test": "node --experimental-strip-types --no-warnings --test --test-reporter=dot tests/*.test.ts",
+    "test:spec": "node --experimental-strip-types --no-warnings --test --test-reporter=spec tests/*.test.ts",
+    "test:watch": "node --experimental-strip-types --no-warnings --test --watch tests/*.test.ts",
+    "verify": "tsc --noEmit && npm test && vite build --logLevel warn"
   },
   "devDependencies": {
     "@types/node": "^22.13.0",
