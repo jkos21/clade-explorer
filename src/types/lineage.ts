@@ -170,3 +170,19 @@ export interface ProvenanceRecord {
   license: string;
   notes?: string;
 }
+
+export interface ExplorerState {
+  activeView: MainStageViewMode;
+  selectedCladeId: string;
+  compareCladeId: string;
+  nameQuery: string;
+  periodFilter: GeologicalPeriodFilter;
+  scrubbedAgeMa: number;
+  activeSplitId: string;
+  liveLocalities: PaleoLocality[];
+  gplatesSvgPaths: string[];
+  gplatesAgeMa: number | null;
+  focalSilhouette: { imageUrl: string; attribution: string } | null;
+  showSecurityDrawer: boolean;
+  statusMessage: string | null;
+}
