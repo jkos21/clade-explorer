@@ -1,21 +1,22 @@
 ---
 name: otol-phylopic-resolver
-description: Resolves synthetic phylogenetic tree topologies, sister-clade relationships, and Most Recent Common Ancestors (MRCA) via Open Tree of Life API v3, and fetches CC0/CC-BY taxonomic silhouettes via PhyloPic API v2.
+description: Resolves synthetic phylogenetic tree topologies, sister-clade relationships, and Most Recent Common Ancestors (MRCA) via Open Tree of Life API v3, and resolves open-license taxonomic thumbnails and silhouettes via Wikimedia Commons batch pageimages, PhyloPic API v2, and offline CC0 SVG archetypes.
 ---
 
-# Open Tree of Life (OToL) & PhyloPic Silhouette Resolver Skill
+# Open Tree of Life (OToL), Wikimedia Commons & PhyloPic Taxon Media Resolver Skill
 
 ## When to use this skill
 
 1. Use this skill when resolving how a clade (e.g., `Tyrannosauridae`) connects as a single node inside a broader parent tree (e.g., `Theropoda` or `Archosauria`) alongside its sibling clades.
 1. Use this skill when computing the Most Recent Common Ancestor (`MRCA`) and induced subtree between two major lineages (e.g., `Synapsida` vs. `Sauropsida`).
-1. Use this skill when enriching clade cards and tree nodes with organism silhouettes from PhyloPic API v2 (`https://api.phylopic.org`).
+1. Use this skill when enriching species, genus, family, and clade tiles with open-license thumbnails (`WikimediaCommons` CC/PD $\rightarrow$ `PhyloPic` CC0/CC-BY $\rightarrow$ offline CC0 SVG silhouettes in `src/data/taxonSilhouettes.ts`).
 
 ## Constraints
 
 1. Always resolve scientific names to Open Tree Taxonomy IDs (`ott_id`) via `tnrs/match_names` before calling `tree_of_life/induced_subtree` or `tree_of_life/mrca`.
 1. Always preserve license attribution (`licenseUrl`, `attribution`) returned by PhyloPic API v2 when displaying non-CC0 silhouettes.
 1. Route all calls through `src/services/scientificApiClient.ts`.
+1. Verify that every Wikimedia thumbnail URL starts with `https://upload.wikimedia.org/` so it complies with the strict Content Security Policy (`img-src`) and `ALLOWED_SCIENTIFIC_HOSTS`.
 
 ## Step-by-Step Instructions
 
@@ -24,6 +25,12 @@ description: Resolves synthetic phylogenetic tree topologies, sister-clade relat
     1. Extract `ott_id` for each matched taxon.
 1. **Extract Induced Subtree for Sister-Clade Context**:
     1. Send `POST https://api.opentreeoflife.org/v3/tree_of_life/induced_subtree` with `{"ott_ids": [...]}` to retrieve the clean topological backbone connecting those clades.
+1. **Batch-Resolve Open-License Taxon Thumbnails (Wikimedia Action API)**:
+    1. Normalize scientific names with `cleanTaxonQueryName()` (stripping parenthetical notes like `"Denisova hominin (Homo sp. Altai)"`) and check `WIKI_TITLE_OVERRIDES` for exact Wikipedia article titles.
+    1. Query up to 50 titles in a single HTTP request via `https://en.wikipedia.org/w/api.php?action=query&prop=pageimages&piprop=thumbnail|original&pithumbsize=160&titles=<pipe_separated_titles>&redirects=1&format=json&formatversion=2&origin=*`.
+    1. Map `query.redirects` and `query.normalized` back to the requested `CladeNode` IDs, persist hits in `localStorage` (`clade_explorer_thumb_v2:`), and fall back to `api/rest_v1/page/summary/{title}` or PhyloPic v2 for individual misses.
 1. **Resolve PhyloPic Silhouette**:
     1. Query `https://api.phylopic.org/nodes?filter_name=<scientific_name_lowercase>&embed_primaryImage=true`.
     1. Extract `_embedded.primaryImage._links.vectorFile.href` (or `rasterFiles`) and store the attribution in the node's `ProvenanceRecord`.
+1. **Offline CC0 SVG Archetype Fallback**:
+    1. Always render `getOfflineFallbackThumbnail(node, ancestorIds)` from `src/data/taxonSilhouettes.ts` synchronously on initial paint and on `img.onerror` so every tile has a zero-latency visual representation.
