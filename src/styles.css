@@ -554,8 +554,7 @@ body {
   z-index: 100;
 }
 
-.paleo-map-popover:popover-open,
-.paleo-map-popover.\:popover-open {
+.paleo-map-popover:is(:popover-open, .\:popover-open) {
   display: flex;
   flex-direction: column;
   gap: 0.85rem;
