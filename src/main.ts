@@ -21,7 +21,6 @@ import type {
   GeologicalPeriodFilter,
   MainStageViewMode,
   PaleoLocality,
-  RankFilterGroup,
   TaxonomicRank,
 } from './types/lineage.ts';
 
@@ -34,9 +33,7 @@ interface ExplorerState {
   selectedCladeId: string;
   compareCladeId: string;
   nameQuery: string;
-  levelFilter: RankFilterGroup;
   periodFilter: GeologicalPeriodFilter;
-  presetEraTab: string;
   scrubbedAgeMa: number;
   activeSplitId: string;
   liveLocalities: PaleoLocality[];
@@ -52,9 +49,7 @@ const state: ExplorerState = {
   selectedCladeId: 'species_tyrannosaurus_rex',
   compareCladeId: 'species_falco_peregrinus',
   nameQuery: '',
-  levelFilter: 'all',
-  periodFilter: 'all',
-  presetEraTab: 'all',
+  periodFilter: 'Cretaceous',
   scrubbedAgeMa: 67.0,
   activeSplitId: 'split_amniota',
   liveLocalities: [...SEED_PALEO_LOCALITIES],
@@ -68,27 +63,14 @@ const state: ExplorerState = {
 const MAX_AGE_MA = 4200.0;
 function ageMaToSlider(ageMa: number): number {
   const clamped = Math.max(0, Math.min(MAX_AGE_MA, ageMa));
-  return Math.round(Math.pow(clamped / MAX_AGE_MA, 0.35) * 1000);
+  const ageNorm = Math.pow(clamped / MAX_AGE_MA, 0.35);
+  return Math.round((1 - ageNorm) * 1000);
 }
 function sliderToAgeMa(sliderVal: number): number {
-  const norm = Math.max(0, Math.min(1, sliderVal / 1000));
-  const raw = Math.pow(norm, 1 / 0.35) * MAX_AGE_MA;
+  const ageNorm = Math.max(0, Math.min(1, 1 - sliderVal / 1000));
+  const raw = Math.pow(ageNorm, 1 / 0.35) * MAX_AGE_MA;
   return raw < 10 ? Number(raw.toFixed(2)) : Number(raw.toFixed(1));
 }
-
-const RANK_GROUPS: Record<RankFilterGroup, TaxonomicRank[]> = {
-  all: [
-    'root', 'domain', 'kingdom', 'phylum', 'subphylum', 'superclass', 'class',
-    'clade', 'superorder', 'order', 'suborder', 'infraorder', 'superfamily',
-    'family', 'subfamily', 'tribe', 'genus', 'species',
-  ],
-  root_domain: ['root', 'domain', 'kingdom'],
-  phylum_class: ['phylum', 'subphylum', 'superclass', 'class'],
-  clade_order: ['clade', 'superorder', 'order', 'suborder', 'infraorder'],
-  family_subfamily: ['superfamily', 'family', 'subfamily', 'tribe'],
-  genus: ['genus'],
-  species: ['species'],
-};
 
 const PERIOD_BOUNDS: Record<GeologicalPeriodFilter, [number, number]> = {
   all: [4200, 0],
@@ -104,6 +86,63 @@ const PERIOD_BOUNDS: Record<GeologicalPeriodFilter, [number, number]> = {
   'Paleogene-Neogene': [66.0, 2.58],
   'Quaternary-Modern': [2.58, 0.0],
 };
+
+function ageMaToGeologicalPeriod(ageMa: number): Exclude<GeologicalPeriodFilter, 'all'> {
+  if (ageMa > 541) return 'Precambrian';
+  if (ageMa > 485) return 'Cambrian';
+  if (ageMa > 419) return 'Ordovician-Silurian';
+  if (ageMa > 358.9) return 'Devonian';
+  if (ageMa > 298.9) return 'Carboniferous';
+  if (ageMa > 251.9) return 'Permian';
+  if (ageMa > 201.4) return 'Triassic';
+  if (ageMa > 145.0) return 'Jurassic';
+  if (ageMa > 66.0) return 'Cretaceous';
+  if (ageMa > 2.58) return 'Paleogene-Neogene';
+  return 'Quaternary-Modern';
+}
+
+function getRepresentativeAgeMa(node: CladeNode): number {
+  if (!node.extinct && node.stratigraphy.lateAgeMa === 0) {
+    if (node.stratigraphy.period === 'Quaternary-Modern' || node.stratigraphy.earlyAgeMa <= 10) {
+      return 0.0;
+    }
+    return node.stratigraphy.earlyAgeMa;
+  }
+  const mid = (node.stratigraphy.earlyAgeMa + node.stratigraphy.lateAgeMa) / 2;
+  return mid < 1 ? Number(mid.toFixed(2)) : Number(mid.toFixed(1));
+}
+
+function getCladeGeologicalPeriod(node: CladeNode): Exclude<GeologicalPeriodFilter, 'all'> {
+  const p = node.stratigraphy.period;
+  if (
+    p === 'Precambrian' ||
+    p === 'Cambrian' ||
+    p === 'Ordovician-Silurian' ||
+    p === 'Devonian' ||
+    p === 'Carboniferous' ||
+    p === 'Permian' ||
+    p === 'Triassic' ||
+    p === 'Jurassic' ||
+    p === 'Cretaceous' ||
+    p === 'Paleogene-Neogene' ||
+    p === 'Quaternary-Modern'
+  ) {
+    return p;
+  }
+  if (p.includes('Hadean') || p.includes('Archean') || p.includes('Proterozoic') || p.includes('Ediacaran')) {
+    return 'Precambrian';
+  }
+  if (p.includes('Ordovician') || p.includes('Silurian')) {
+    return 'Ordovician-Silurian';
+  }
+  if (p.includes('Paleogene') || p.includes('Neogene') || p.includes('Miocene') || p.includes('Pliocene')) {
+    return 'Paleogene-Neogene';
+  }
+  if (p.includes('Quaternary') || p.includes('Pleistocene') || p.includes('Holocene')) {
+    return 'Quaternary-Modern';
+  }
+  return ageMaToGeologicalPeriod(getRepresentativeAgeMa(node));
+}
 
 function getAncestorChain(cladeId: string): CladeNode[] {
   const chain: CladeNode[] = [];
@@ -234,9 +273,6 @@ function matchesSearchQuery(node: CladeNode, rawQuery: string): boolean {
 }
 
 function matchesTimeAndLevelFilters(node: CladeNode): boolean {
-  const allowedRanks = RANK_GROUPS[state.levelFilter];
-  if (!allowedRanks.includes(node.rank)) return false;
-
   if (state.periodFilter !== 'all') {
     const [maxAge, minAge] = PERIOD_BOUNDS[state.periodFilter];
     const overlaps =
@@ -251,14 +287,14 @@ function matchesTimeAndLevelFilters(node: CladeNode): boolean {
   return true;
 }
 
-function selectClade(cladeId: string): void {
+function selectClade(cladeId: string, options?: { syncPeriod?: boolean }): void {
   const node = CANONICAL_CLADES[cladeId];
   if (!node) return;
   state.selectedCladeId = cladeId;
-  state.scrubbedAgeMa =
-    node.stratigraphy.lateAgeMa === 0 && node.stratigraphy.earlyAgeMa < 5
-      ? 0.0
-      : Number(((node.stratigraphy.earlyAgeMa + node.stratigraphy.lateAgeMa) / 2).toFixed(1));
+  state.scrubbedAgeMa = getRepresentativeAgeMa(node);
+  if (options?.syncPeriod || state.periodFilter !== 'all') {
+    state.periodFilter = getCladeGeologicalPeriod(node);
+  }
   state.focalSilhouette = null;
   renderApp();
 
@@ -831,16 +867,9 @@ function renderSisterCladeSplits(): string {
   `;
 }
 
-function renderApp(): void {
-  const root = document.getElementById('app');
-  if (!root) return;
-
-  const focal =
-    CANONICAL_CLADES[state.selectedCladeId] ?? CANONICAL_CLADES['species_tyrannosaurus_rex'];
-
+function renderLandmarksPopoverInner(focal: CladeNode): string {
   const allPresets = Object.values(CANONICAL_CLADES).filter((c) => Boolean(c.presetLabel));
-  const presetCategories = [
-    'all',
+  const presetCategories: NonNullable<CladeNode['presetCategory']>[] = [
     'Origin & Precambrian',
     'Early Paleozoic (Cambrian–Devonian)',
     'Carboniferous & Permian',
@@ -849,18 +878,187 @@ function renderApp(): void {
     'Cretaceous Period',
     'Cenozoic & Modern Extant',
   ];
-  const visiblePresets =
-    state.presetEraTab === 'all'
+
+  const matchingPeriodPresets =
+    state.periodFilter === 'all'
       ? allPresets
-      : allPresets.filter((p) => p.presetCategory === state.presetEraTab);
+      : allPresets.filter((p) => getCladeGeologicalPeriod(p) === state.periodFilter);
 
   const queryTrimmed = state.nameQuery.trim();
   const searchMatches =
     queryTrimmed.length > 0
       ? Object.values(CANONICAL_CLADES)
           .filter((n) => matchesSearchQuery(n, queryTrimmed))
-          .slice(0, 10)
+          .slice(0, 12)
       : [];
+
+  return `
+    <div class="landmarks-popover-header">
+      <div>
+        <div style="font-size:0.9rem;font-weight:700;color:var(--text-main);">
+          ${
+            queryTrimmed.length > 0
+              ? `🔍 Search Results for "${queryTrimmed}" (${searchMatches.length} local matches)`
+              : `⭐ Key Evolutionary Landmarks Across Earth History (${allPresets.length})`
+          }
+        </div>
+        <div style="font-size:0.75rem;color:var(--text-muted);margin-top:0.18rem;">
+          ${
+            queryTrimmed.length > 0
+              ? 'Click any lineage below, or press Enter / click Live Lookup to query Paleobiology Database + GBIF.'
+              : state.periodFilter === 'all'
+                ? 'All geological periods are active. Pick any landmark to focus its lineage and jump the timeline horizon.'
+                : `Highlighting <strong style="color:var(--accent-cyan);">${matchingPeriodPresets.length} landmarks</strong> in <strong style="color:var(--accent-amber);">${state.periodFilter}</strong>. Dimmed entries belong to other periods &mdash; click any to jump there and switch the period filter.`
+          }
+        </div>
+      </div>
+      <div style="display:flex;align-items:center;gap:0.4rem;">
+        ${
+          queryTrimmed.length > 0
+            ? `<button type="button" class="action-pill" data-trigger-live-lookup="true">🌐 Live PBDB / GBIF Lookup</button>`
+            : state.periodFilter !== 'all'
+              ? `<button type="button" class="action-pill" id="btn-popover-all-periods">🌍 Show All Periods</button>`
+              : ''
+        }
+        <button type="button" class="action-pill" id="btn-close-landmarks-popover">✕ Close</button>
+      </div>
+    </div>
+
+    ${
+      queryTrimmed.length > 0
+        ? `
+          <div class="popover-search-results">
+            ${
+              searchMatches.length === 0
+                ? `<div style="font-size:0.8rem;color:var(--text-muted);padding:0.35rem 0;">
+                    No local canonical lineage matches "<strong>${queryTrimmed}</strong>". Click <strong>🌐 Live PBDB / GBIF Lookup</strong> or press <strong>Enter</strong> to fetch it live!
+                   </div>`
+                : searchMatches
+                    .map(
+                      (m) => `
+                        <div class="search-option" data-pick-search="${m.id}">
+                          <span><strong><em>${m.scientificName}</em></strong> &mdash; ${m.commonName}</span>
+                          <span class="badge">${m.rank} &bull; ${m.stratigraphy.earlyAgeMa}–${m.stratigraphy.lateAgeMa} Ma (${getCladeGeologicalPeriod(m)})</span>
+                        </div>
+                      `,
+                    )
+                    .join('')
+            }
+          </div>
+        `
+        : ''
+    }
+
+    <div class="landmarks-era-grid">
+      ${presetCategories
+        .map((cat) => {
+          const items = allPresets
+            .filter((p) => p.presetCategory === cat)
+            .filter((p) => !queryTrimmed || matchesSearchQuery(p, queryTrimmed));
+          if (queryTrimmed && items.length === 0) return '';
+
+          const activeCountInGroup =
+            state.periodFilter === 'all'
+              ? items.length
+              : items.filter((p) => getCladeGeologicalPeriod(p) === state.periodFilter).length;
+          const groupStateClass =
+            state.periodFilter === 'all'
+              ? ''
+              : activeCountInGroup > 0
+                ? 'era-active'
+                : 'era-dimmed';
+
+          return `
+            <div class="landmark-era-group ${groupStateClass}">
+              <div class="landmark-era-title">
+                <span>${cat}</span>
+                <span class="badge">${
+                  state.periodFilter === 'all'
+                    ? `${items.length}`
+                    : `${activeCountInGroup}/${items.length}`
+                }</span>
+              </div>
+              <div class="landmark-chip-list">
+                ${items
+                  .map((p) => {
+                    const itemPeriod = getCladeGeologicalPeriod(p);
+                    const isRelevant =
+                      state.periodFilter === 'all' || itemPeriod === state.periodFilter;
+                    const isSelected = p.id === focal.id;
+                    return `
+                      <button
+                        type="button"
+                        class="landmark-chip ${isSelected ? 'active' : ''} ${
+                          isRelevant ? 'in-period' : 'out-of-period'
+                        }"
+                        data-select-landmark="${p.id}"
+                        title="${p.commonName} (${p.stratigraphy.period}: ${p.stratigraphy.earlyAgeMa}–${p.stratigraphy.lateAgeMa} Ma)${
+                          !isRelevant ? ` — Click to switch Geological Period to ${itemPeriod}` : ''
+                        }"
+                      >
+                        <span>${p.presetLabel}</span>
+                        ${
+                          !isRelevant
+                            ? `<span class="landmark-period-jump-hint">&rarr; ${itemPeriod}</span>`
+                            : isSelected
+                              ? `<span class="badge">Active</span>`
+                              : ''
+                        }
+                      </button>
+                    `;
+                  })
+                  .join('')}
+              </div>
+            </div>
+          `;
+        })
+        .join('')}
+    </div>
+  `;
+}
+
+function renderOmniSearchInlineActions(): string {
+  const allPresets = Object.values(CANONICAL_CLADES).filter((c) => Boolean(c.presetLabel));
+  const matchingPeriodPresets =
+    state.periodFilter === 'all'
+      ? allPresets
+      : allPresets.filter((p) => getCladeGeologicalPeriod(p) === state.periodFilter);
+  const hasQuery = state.nameQuery.trim().length > 0;
+
+  return `
+    ${
+      hasQuery
+        ? `
+          <button type="button" class="action-pill" id="btn-clear-search" title="Clear search text">✕</button>
+          <button type="button" class="action-pill" id="btn-live-pbdb-search" title="Query Paleobiology Database + GBIF for this taxon">
+            🌐 Live Lookup
+          </button>
+        `
+        : ''
+    }
+    <button
+      type="button"
+      id="btn-landmarks-popover"
+      class="landmarks-trigger-btn"
+      popovertarget="landmarks-popover"
+      title="Browse ${allPresets.length} curated evolutionary landmarks across Earth history"
+    >
+      <span>⭐ Landmarks</span>
+      <span class="landmarks-trigger-badge">${
+        state.periodFilter === 'all'
+          ? `${allPresets.length}`
+          : `${matchingPeriodPresets.length}/${allPresets.length} ${state.periodFilter}`
+      } ▾</span>
+    </button>
+  `;
+}
+
+function renderApp(): void {
+  const root = document.getElementById('app');
+  if (!root) return;
+
+  const focal =
+    CANONICAL_CLADES[state.selectedCladeId] ?? CANONICAL_CLADES['species_tyrannosaurus_rex'];
 
   let mainStageHtml = '';
   if (state.activeView === 'zoom') mainStageHtml = renderLineageZoomStage(focal);
@@ -875,214 +1073,311 @@ function renderApp(): void {
       c.stratigraphy.lateAgeMa <= state.scrubbedAgeMa,
   );
 
+  const topBarHtml = `
+    <div class="brand-group">
+      <span class="brand-title">🦖 Clade Explorer</span>
+      ${
+        state.statusMessage
+          ? `<span class="badge" style="color:var(--accent-emerald);">${state.statusMessage}</span>`
+          : `<span class="badge" title="90 connected lineages from 4,200 Ma LUCA to 0 Ma Modern">${Object.keys(CANONICAL_CLADES).length} Lineages</span>`
+      }
+    </div>
+
+    <div class="omni-search-shell" id="omni-search-box">
+      <span class="omni-search-icon" aria-hidden="true">🔍</span>
+      <input
+        id="input-taxon-name"
+        class="omni-search-input"
+        type="text"
+        placeholder="Search Denisovans, T-rex, Mammoth, LUCA — or click for ⭐ Landmarks..."
+        value="${state.nameQuery.replace(/"/g, '&quot;')}"
+        aria-label="Search species, genera, families, or focus to open Landmarks"
+        autocomplete="off"
+      />
+      <div class="omni-search-inline-actions" id="omni-search-inline-actions">
+        ${renderOmniSearchInlineActions()}
+      </div>
+      <div id="landmarks-popover" popover="auto" class="landmarks-popover">
+        <div id="landmarks-popover-content" style="display:flex;flex-direction:column;gap:0.75rem;">
+          ${renderLandmarksPopoverInner(focal)}
+        </div>
+      </div>
+    </div>
+
+    <div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;justify-self:end;">
+      <nav class="view-switcher" aria-label="Main Stage Mode Toggle">
+        <button class="view-btn ${state.activeView === 'zoom' ? 'active' : ''}" data-view="zoom">
+          🔭 Lineage Zoom
+        </button>
+        <button class="view-btn ${state.activeView === 'windows' ? 'active' : ''}" data-view="windows">
+          🪟 Level Matrix
+        </button>
+        <button class="view-btn ${state.activeView === 'map' ? 'active' : ''}" data-view="map">
+          🗺️ 2D Geography
+        </button>
+        <button class="view-btn ${state.activeView === 'splits' ? 'active' : ''}" data-view="splits">
+          ⚖️ Key Splits
+        </button>
+      </nav>
+      <button class="action-pill" id="btn-toggle-security">
+        🔒 Audit (${ledger.length})
+      </button>
+    </div>
+  `;
+
+  const securityDrawerHtml = state.showSecurityDrawer
+    ? `<section style="padding:0.75rem;background:var(--bg-primary);border:1px solid var(--accent-cyan);border-radius:8px;font-size:0.78rem;">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <strong>🔒 Security Allowlist &amp; Provenance Ledger</strong>
+          <button class="action-pill" id="btn-clear-cache">🗑️ Clear Local Cache</button>
+        </div>
+        <div style="color:var(--text-muted);margin-top:0.25rem;">
+          CSP Allowlisted Hosts (${ALLOWED_SCIENTIFIC_HOSTS.size}): ${Array.from(ALLOWED_SCIENTIFIC_HOSTS).join(', ')}
+        </div>
+        <div style="margin-top:0.4rem;">
+          ${
+            ledger.length === 0
+              ? 'Zero external network calls made (running 100% from offline canonical seed).'
+              : ledger
+                  .slice(0, 8)
+                  .map((r) => `<div>[${r.status.toUpperCase()}] ${r.sourceApi} (${r.latencyMs}ms, cache=${r.fromCache}) &mdash; ${r.requestUrl}</div>`)
+                  .join('')
+          }
+        </div>
+       </section>`
+    : '';
+
+  const timelineHeaderHtml = `
+    <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
+      <strong>⏳ Earth Timeline:</strong>
+      <span style="color:var(--accent-cyan);font-weight:700;">${state.scrubbedAgeMa} Ma</span>
+      <select
+        id="select-period-filter"
+        class="select-pill"
+        aria-label="Geological Period Filter"
+        style="width:auto;"
+      >
+        <option value="all" ${state.periodFilter === 'all' ? 'selected' : ''}>🌍 All Earth History (4,200–0 Ma)</option>
+        <option value="Precambrian" ${state.periodFilter === 'Precambrian' ? 'selected' : ''}>Precambrian (4,200–541 Ma)</option>
+        <option value="Cambrian" ${state.periodFilter === 'Cambrian' ? 'selected' : ''}>Cambrian (541–485 Ma)</option>
+        <option value="Ordovician-Silurian" ${state.periodFilter === 'Ordovician-Silurian' ? 'selected' : ''}>Ordovician–Silurian (485–419 Ma)</option>
+        <option value="Devonian" ${state.periodFilter === 'Devonian' ? 'selected' : ''}>Devonian (419–359 Ma)</option>
+        <option value="Carboniferous" ${state.periodFilter === 'Carboniferous' ? 'selected' : ''}>Carboniferous (359–299 Ma)</option>
+        <option value="Permian" ${state.periodFilter === 'Permian' ? 'selected' : ''}>Permian (299–252 Ma)</option>
+        <option value="Triassic" ${state.periodFilter === 'Triassic' ? 'selected' : ''}>Triassic (252–201 Ma)</option>
+        <option value="Jurassic" ${state.periodFilter === 'Jurassic' ? 'selected' : ''}>Jurassic (201–145 Ma)</option>
+        <option value="Cretaceous" ${state.periodFilter === 'Cretaceous' ? 'selected' : ''}>Cretaceous (145–66 Ma)</option>
+        <option value="Paleogene-Neogene" ${state.periodFilter === 'Paleogene-Neogene' ? 'selected' : ''}>Paleogene–Neogene (66–2.6 Ma)</option>
+        <option value="Quaternary-Modern" ${state.periodFilter === 'Quaternary-Modern' ? 'selected' : ''}>Quaternary &amp; Modern (2.6–0 Ma)</option>
+      </select>
+      <span style="color:var(--text-muted);font-size:0.75rem;">
+        (${activeTimeMatches.length} active at ${state.scrubbedAgeMa} Ma)
+      </span>
+    </div>
+    <div style="display:flex;gap:0.3rem;flex-wrap:wrap;">
+      <button class="crumb-chip ${state.scrubbedAgeMa >= 2000 ? 'active' : ''}" data-age-preset="4200">4,200 Ma LUCA</button>
+      <button class="crumb-chip ${state.scrubbedAgeMa <= 541 && state.scrubbedAgeMa > 485 ? 'active' : ''}" data-age-preset="508">508 Ma Cambrian</button>
+      <button class="crumb-chip ${state.scrubbedAgeMa <= 419 && state.scrubbedAgeMa > 358.9 ? 'active' : ''}" data-age-preset="375">375 Ma Tiktaalik</button>
+      <button class="crumb-chip ${state.scrubbedAgeMa <= 298.9 && state.scrubbedAgeMa > 251.9 ? 'active' : ''}" data-age-preset="280">280 Ma Permian</button>
+      <button class="crumb-chip ${state.scrubbedAgeMa <= 251.9 && state.scrubbedAgeMa > 201.4 ? 'active' : ''}" data-age-preset="215">215 Ma Triassic</button>
+      <button class="crumb-chip ${state.scrubbedAgeMa <= 201.4 && state.scrubbedAgeMa > 145 ? 'active' : ''}" data-age-preset="152">152 Ma Jurassic</button>
+      <button class="crumb-chip ${state.scrubbedAgeMa <= 145 && state.scrubbedAgeMa >= 66 ? 'active' : ''}" data-age-preset="67">67 Ma Late Cretaceous</button>
+      <button class="crumb-chip ${state.scrubbedAgeMa < 2.58 && state.scrubbedAgeMa > 0.01 ? 'active' : ''}" data-age-preset="0.15">0.15 Ma Denisovans</button>
+      <button class="crumb-chip ${state.scrubbedAgeMa === 0 ? 'active' : ''}" data-age-preset="0">0 Ma Modern</button>
+    </div>
+  `;
+
+  // If the user is actively dragging the timeline slider, update surrounding panels in place
+  // so the range input never loses pointer capture mid-drag.
+  const activeSlider = document.getElementById('timeline-scrubber') as HTMLInputElement | null;
+  if (activeSlider && document.activeElement === activeSlider) {
+    const topBarEl = root.querySelector('.top-bar');
+    const mainStageEl = root.querySelector('.main-stage');
+    const timelineHeaderEl = document.getElementById('timeline-header-row');
+    if (topBarEl && mainStageEl && timelineHeaderEl) {
+      topBarEl.innerHTML = topBarHtml;
+      mainStageEl.innerHTML = `${mainStageHtml}${securityDrawerHtml}`;
+      timelineHeaderEl.innerHTML = timelineHeaderHtml;
+      bindEvents(focal, true);
+      return;
+    }
+  }
+
   root.innerHTML = `
     <div class="app-shell">
       <header class="top-bar">
-        <div class="brand-group">
-          <span class="brand-title">🦖 Clade Explorer</span>
-          <span class="badge">${Object.keys(CANONICAL_CLADES).length} Connected Lineages (4,200 Ma LUCA &rarr; 0 Ma Modern)</span>
-          ${
-            state.statusMessage
-              ? `<span class="badge" style="color:var(--accent-emerald);">${state.statusMessage}</span>`
-              : ''
-          }
-        </div>
-        <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
-          <nav class="view-switcher" aria-label="Main Stage Mode Toggle">
-            <button class="view-btn ${state.activeView === 'zoom' ? 'active' : ''}" data-view="zoom">
-              🔭 Lineage Zoom (Ancestors &bull; Neighbors &bull; Descendants)
-            </button>
-            <button class="view-btn ${state.activeView === 'windows' ? 'active' : ''}" data-view="windows">
-              🪟 Level Matrix
-            </button>
-            <button class="view-btn ${state.activeView === 'map' ? 'active' : ''}" data-view="map">
-              🗺️ 2D Earth Geography
-            </button>
-            <button class="view-btn ${state.activeView === 'splits' ? 'active' : ''}" data-view="splits">
-              ⚖️ Key Splits (Synapsids / Archosaurs)
-            </button>
-          </nav>
-          <button class="action-pill" id="btn-toggle-security">
-            🔒 Audit (${ledger.length})
-          </button>
-        </div>
+        ${topBarHtml}
       </header>
-
-      <section class="filter-command-bar" aria-label="Primary Lineage Filters">
-        <div class="filter-field">
-          <label class="filter-label" for="input-taxon-name">
-            1. Specific Species / Genus / Family / Common Name (Try "Denisovans", "T-rex", "Mammoth"...)
-          </label>
-          <div class="search-row">
-            <input
-              id="input-taxon-name"
-              class="text-input"
-              type="text"
-              placeholder="Search Denisovans, Neanderthals, T-rex, Hobbit, Mammoth, Megalodon, LUCA..."
-              value="${state.nameQuery.replace(/"/g, '&quot;')}"
-              autocomplete="off"
-            />
-            <button class="action-pill" id="btn-live-pbdb-search" title="Query Paleobiology Database + GBIF for any species, genus, family, or common name">
-              🌐 Live Lookup
-            </button>
-          </div>
-          ${
-            searchMatches.length > 0
-              ? `<div class="search-dropdown">
-                  ${searchMatches
-                    .map(
-                      (m) => `
-                        <div class="search-option" data-pick-search="${m.id}">
-                          <span><strong><em>${m.scientificName}</em></strong> &mdash; ${m.commonName}</span>
-                          <span class="badge">${m.rank} (${m.stratigraphy.earlyAgeMa}–${m.stratigraphy.lateAgeMa} Ma)</span>
-                        </div>
-                      `,
-                    )
-                    .join('')}
-                 </div>`
-              : ''
-          }
-        </div>
-
-        <div class="filter-field">
-          <label class="filter-label" for="select-level-filter">
-            2. Taxonomic Level Filter (Species / Genus / Family / Clade)
-          </label>
-          <select id="select-level-filter" class="select-pill">
-            <option value="all" ${state.levelFilter === 'all' ? 'selected' : ''}>All Levels (Root LUCA &rarr; Species)</option>
-            <option value="species" ${state.levelFilter === 'species' ? 'selected' : ''}>Species Level Only (e.g. T. rex, H. denisova, H. sapiens)</option>
-            <option value="genus" ${state.levelFilter === 'genus' ? 'selected' : ''}>Genus Level Only (e.g. Tyrannosaurus, Tarbosaurus, Homo)</option>
-            <option value="family_subfamily" ${state.levelFilter === 'family_subfamily' ? 'selected' : ''}>Family / Subfamily / Superfamily (e.g. Tyrannosauridae, Hominidae)</option>
-            <option value="clade_order" ${state.levelFilter === 'clade_order' ? 'selected' : ''}>Clade / Order / Suborder (e.g. Synapsida, Therapsida, Archosauria, Theropoda)</option>
-            <option value="phylum_class" ${state.levelFilter === 'phylum_class' ? 'selected' : ''}>Phylum / Class / Superclass (e.g. Chordata, Tetrapoda, Mammalia)</option>
-            <option value="root_domain" ${state.levelFilter === 'root_domain' ? 'selected' : ''}>Root / Domain / Kingdom (LUCA, Bacteria, Eukaryota, Metazoa)</option>
-          </select>
-        </div>
-
-        <div class="filter-field">
-          <label class="filter-label" for="select-period-filter">
-            3. Geological Time / Period Filter (4,200 Ma &rarr; Modern)
-          </label>
-          <select id="select-period-filter" class="select-pill">
-            <option value="all" ${state.periodFilter === 'all' ? 'selected' : ''}>All Earth History (4,200 Ma – Present)</option>
-            <option value="Precambrian" ${state.periodFilter === 'Precambrian' ? 'selected' : ''}>Precambrian: Hadean, Archean &amp; Ediacaran (4,200–541 Ma)</option>
-            <option value="Cambrian" ${state.periodFilter === 'Cambrian' ? 'selected' : ''}>Cambrian Explosion (541–485 Ma)</option>
-            <option value="Devonian" ${state.periodFilter === 'Devonian' ? 'selected' : ''}>Devonian "Age of Fishes &amp; First Tetrapods" (419–359 Ma)</option>
-            <option value="Carboniferous" ${state.periodFilter === 'Carboniferous' ? 'selected' : ''}>Carboniferous Amniote Origin (359–299 Ma)</option>
-            <option value="Permian" ${state.periodFilter === 'Permian' ? 'selected' : ''}>Permian Synapsid &amp; Therapsid Reign (299–252 Ma)</option>
-            <option value="Triassic" ${state.periodFilter === 'Triassic' ? 'selected' : ''}>Mesozoic — Triassic Period (252–201 Ma)</option>
-            <option value="Jurassic" ${state.periodFilter === 'Jurassic' ? 'selected' : ''}>Mesozoic — Jurassic Period (201–145 Ma)</option>
-            <option value="Cretaceous" ${state.periodFilter === 'Cretaceous' ? 'selected' : ''}>Mesozoic — Cretaceous Period (145–66 Ma)</option>
-            <option value="Paleogene-Neogene" ${state.periodFilter === 'Paleogene-Neogene' ? 'selected' : ''}>Cenozoic — Paleogene &amp; Neogene (66–2.6 Ma)</option>
-            <option value="Quaternary-Modern" ${state.periodFilter === 'Quaternary-Modern' ? 'selected' : ''}>Quaternary Ice Age, Denisovans &amp; Modern Extant (2.6–0 Ma)</option>
-          </select>
-        </div>
-
-        <div class="filter-field" style="justify-content:flex-end;">
-          <span class="filter-label">Reset</span>
-          <button class="action-pill" id="btn-reset-filters">↺ Clear Filters</button>
-        </div>
-      </section>
-
-      <section class="preset-ribbon" aria-label="Curated Key Species Presets Across Earth History">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;">
-          <div style="display:flex;align-items:center;gap:0.35rem;flex-wrap:wrap;">
-            <span style="font-size:0.72rem;font-weight:700;text-transform:uppercase;color:var(--accent-amber);">
-              ⭐ ${allPresets.length} Key Landmark Presets Across Earth's History:
-            </span>
-            ${presetCategories
-              .map(
-                (cat) => `
-                  <button class="crumb-chip ${state.presetEraTab === cat ? 'active' : ''}" data-preset-tab="${cat}" style="font-size:0.71rem;padding:0.15rem 0.48rem;">
-                    ${cat === 'all' ? `All Eras (${allPresets.length})` : cat}
-                  </button>
-                `,
-              )
-              .join('')}
-          </div>
-        </div>
-        <div class="preset-scroll">
-          ${visiblePresets
-            .map(
-              (p) => `
-                <button
-                  class="crumb-chip ${p.id === focal.id ? 'active' : ''}"
-                  data-select-clade="${p.id}"
-                  title="${p.commonName} (${p.stratigraphy.period}: ${p.stratigraphy.earlyAgeMa}–${p.stratigraphy.lateAgeMa} Ma)"
-                >
-                  ${p.presetLabel}
-                </button>
-              `,
-            )
-            .join('')}
-        </div>
-      </section>
 
       <main class="main-stage">
         ${mainStageHtml}
-        ${
-          state.showSecurityDrawer
-            ? `<section style="padding:0.75rem;background:var(--bg-primary);border:1px solid var(--accent-cyan);border-radius:8px;font-size:0.78rem;">
-                <div style="display:flex;justify-content:space-between;align-items:center;">
-                  <strong>🔒 Security Allowlist &amp; Provenance Ledger</strong>
-                  <button class="action-pill" id="btn-clear-cache">🗑️ Clear Local Cache</button>
-                </div>
-                <div style="color:var(--text-muted);margin-top:0.25rem;">
-                  CSP Allowlisted Hosts (${ALLOWED_SCIENTIFIC_HOSTS.size}): ${Array.from(ALLOWED_SCIENTIFIC_HOSTS).join(', ')}
-                </div>
-                <div style="margin-top:0.4rem;">
-                  ${
-                    ledger.length === 0
-                      ? 'Zero external network calls made (running 100% from offline canonical seed).'
-                      : ledger
-                          .slice(0, 8)
-                          .map((r) => `<div>[${r.status.toUpperCase()}] ${r.sourceApi} (${r.latencyMs}ms, cache=${r.fromCache}) &mdash; ${r.requestUrl}</div>`)
-                          .join('')
-                  }
-                </div>
-               </section>`
-            : ''
-        }
+        ${securityDrawerHtml}
       </main>
 
       <footer class="timeline-bar">
-        <div style="display:flex;justify-content:space-between;align-items:center;font-size:0.8rem;flex-wrap:wrap;gap:0.5rem;">
-          <div>
-            <strong>⏳ Earth Timeline Horizon:</strong>
-            <span style="color:var(--accent-cyan);font-weight:700;margin-left:0.35rem;">${state.scrubbedAgeMa} Ma</span>
-            <span style="color:var(--text-muted);margin-left:0.45rem;">
-              (${activeTimeMatches.length} lineages active at this timestamp)
-            </span>
-          </div>
-          <div style="display:flex;gap:0.3rem;flex-wrap:wrap;">
-            <button class="crumb-chip" data-age-preset="4200">4,200 Ma LUCA</button>
-            <button class="crumb-chip" data-age-preset="508">508 Ma Cambrian</button>
-            <button class="crumb-chip" data-age-preset="375">375 Ma Tiktaalik</button>
-            <button class="crumb-chip" data-age-preset="280">280 Ma Permian</button>
-            <button class="crumb-chip" data-age-preset="215">215 Ma Triassic</button>
-            <button class="crumb-chip" data-age-preset="152">152 Ma Jurassic</button>
-            <button class="crumb-chip" data-age-preset="67">67 Ma Late Cretaceous</button>
-            <button class="crumb-chip" data-age-preset="0.15">0.15 Ma Denisovans</button>
-            <button class="crumb-chip" data-age-preset="0">0 Ma Modern</button>
-          </div>
+        <div id="timeline-header-row" style="display:flex;justify-content:space-between;align-items:center;font-size:0.8rem;flex-wrap:wrap;gap:0.5rem;">
+          ${timelineHeaderHtml}
         </div>
-        <input
-          type="range"
-          min="0"
-          max="1000"
-          value="${ageMaToSlider(state.scrubbedAgeMa)}"
-          class="timeline-slider"
-          id="timeline-scrubber"
-          aria-label="Geological Time Horizon Scrubber"
-        />
+        <div class="timeline-slider-row">
+          <span class="timeline-endpoint-label">⬅ 4,200 Ma (Origin of Life)</span>
+          <input
+            type="range"
+            min="0"
+            max="1000"
+            value="${ageMaToSlider(state.scrubbedAgeMa)}"
+            class="timeline-slider"
+            id="timeline-scrubber"
+            aria-label="Geological Time Horizon Scrubber (4,200 Ma Origin of Life on left to 0 Ma Modern Present on right)"
+          />
+          <span class="timeline-endpoint-label">0 Ma (Modern Present) ➡</span>
+        </div>
       </footer>
     </div>
   `;
 
-  bindEvents(focal);
+  bindEvents(focal, false);
 }
 
-function bindEvents(focal: CladeNode): void {
+function positionPopoverFallback(triggerEl: HTMLElement, popoverEl: HTMLElement): void {
+  if ('anchorName' in document.documentElement.style) return;
+  const rect = triggerEl.getBoundingClientRect();
+  const popWidth = Math.min(920, window.innerWidth * 0.94);
+  const left = Math.max(12, Math.min(rect.left, window.innerWidth - popWidth - 12));
+  const top = Math.min(rect.bottom + 8, window.innerHeight - 120);
+  popoverEl.style.position = 'fixed';
+  popoverEl.style.inset = 'auto';
+  popoverEl.style.top = `${top}px`;
+  popoverEl.style.left = `${left}px`;
+  popoverEl.style.margin = '0';
+}
+
+function openLandmarksPopover(): void {
+  const popoverEl = document.getElementById('landmarks-popover') as (HTMLElement & {
+    showPopover?: () => void;
+  }) | null;
+  const anchorEl =
+    document.getElementById('omni-search-box') ?? document.getElementById('btn-landmarks-popover');
+  if (!popoverEl || !anchorEl) return;
+  positionPopoverFallback(anchorEl, popoverEl);
+  if (typeof popoverEl.showPopover === 'function') {
+    try {
+      if (!popoverEl.matches(':popover-open')) {
+        popoverEl.showPopover();
+      }
+    } catch {
+      // Ignore if already open
+    }
+  } else {
+    popoverEl.classList.add(':popover-open');
+  }
+}
+
+function closeLandmarksPopover(): void {
+  const popoverEl = document.getElementById('landmarks-popover') as (HTMLElement & {
+    hidePopover?: () => void;
+  }) | null;
+  if (!popoverEl) return;
+  if (typeof popoverEl.hidePopover === 'function') {
+    try {
+      popoverEl.hidePopover();
+    } catch {
+      // Ignore if already closed
+    }
+  }
+  popoverEl.classList.remove(':popover-open');
+}
+
+function bindPopoverInnerEvents(focal: CladeNode): void {
+  document.querySelectorAll<HTMLElement>('[data-select-landmark]').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const id = el.dataset.selectLandmark;
+      if (id) {
+        state.nameQuery = '';
+        closeLandmarksPopover();
+        selectClade(id, { syncPeriod: true });
+      }
+    });
+  });
+
+  document.querySelectorAll<HTMLElement>('[data-pick-search]').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const id = el.dataset.pickSearch;
+      if (id) {
+        state.nameQuery = '';
+        closeLandmarksPopover();
+        selectClade(id, { syncPeriod: true });
+      }
+    });
+  });
+
+  document.querySelectorAll<HTMLElement>('[data-trigger-live-lookup]').forEach((el) => {
+    el.addEventListener('click', () => {
+      void runLiveTaxonLookup(focal);
+    });
+  });
+
+  document.getElementById('btn-close-landmarks-popover')?.addEventListener('click', () => {
+    closeLandmarksPopover();
+  });
+
+  document.getElementById('btn-popover-all-periods')?.addEventListener('click', () => {
+    state.periodFilter = 'all';
+    renderApp();
+    openLandmarksPopover();
+  });
+}
+
+function bindOmniSearchInlineEvents(focal: CladeNode): void {
+  document.getElementById('btn-clear-search')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    state.nameQuery = '';
+    const input = document.getElementById('input-taxon-name') as HTMLInputElement | null;
+    if (input) {
+      input.value = '';
+      input.focus();
+    }
+    const popoverContent = document.getElementById('landmarks-popover-content');
+    if (popoverContent) {
+      popoverContent.innerHTML = renderLandmarksPopoverInner(focal);
+      bindPopoverInnerEvents(focal);
+    }
+    const inlineActions = document.getElementById('omni-search-inline-actions');
+    if (inlineActions) {
+      inlineActions.innerHTML = renderOmniSearchInlineActions();
+      bindOmniSearchInlineEvents(focal);
+    }
+    openLandmarksPopover();
+  });
+
+  document.getElementById('btn-live-pbdb-search')?.addEventListener('click', () => {
+    void runLiveTaxonLookup(focal);
+  });
+}
+
+async function runLiveTaxonLookup(focal: CladeNode): Promise<void> {
+  const query = state.nameQuery.trim() || focal.scientificName;
+  closeLandmarksPopover();
+  state.statusMessage = `Resolving "${query}" via Local / PBDB / GBIF...`;
+  renderApp();
+  try {
+    const grafted = await fetchAndGraftPbdbTaxon(query);
+    if (grafted) {
+      state.nameQuery = '';
+      state.statusMessage = `Focused on ${grafted.scientificName} (${grafted.rank})!`;
+      selectClade(grafted.id, { syncPeriod: true });
+    } else {
+      state.statusMessage = `No taxon match found for "${query}".`;
+      renderApp();
+    }
+  } catch {
+    state.statusMessage = `External lookup offline; using local canonical graph.`;
+    renderApp();
+  }
+}
+
+function bindEvents(focal: CladeNode, skipSliderBind = false): void {
   document.querySelectorAll<HTMLElement>('[data-view]').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.activeView = (btn.dataset.view as MainStageViewMode) ?? 'zoom';
@@ -1098,22 +1393,24 @@ function bindEvents(focal: CladeNode): void {
     });
   });
 
-  document.querySelectorAll<HTMLElement>('[data-pick-search]').forEach((el) => {
-    el.addEventListener('click', () => {
-      const id = el.dataset.pickSearch;
-      if (id) {
-        state.nameQuery = '';
-        selectClade(id);
-      }
+  const omniBox = document.getElementById('omni-search-box');
+  const landmarksTrigger = document.getElementById('btn-landmarks-popover');
+  const landmarksPopover = document.getElementById('landmarks-popover');
+  if (omniBox && landmarksPopover) {
+    landmarksPopover.addEventListener('beforetoggle', () => {
+      positionPopoverFallback(omniBox, landmarksPopover);
     });
-  });
+    if (!('popover' in HTMLElement.prototype) && landmarksTrigger) {
+      landmarksTrigger.addEventListener('click', (e) => {
+        e.stopPropagation();
+        positionPopoverFallback(omniBox, landmarksPopover);
+        landmarksPopover.classList.toggle(':popover-open');
+      });
+    }
+  }
 
-  document.querySelectorAll<HTMLElement>('[data-preset-tab]').forEach((el) => {
-    el.addEventListener('click', () => {
-      state.presetEraTab = el.dataset.presetTab ?? 'all';
-      renderApp();
-    });
-  });
+  bindPopoverInnerEvents(focal);
+  bindOmniSearchInlineEvents(focal);
 
   document.querySelectorAll<HTMLElement>('[data-select-split]').forEach((el) => {
     el.addEventListener('click', () => {
@@ -1126,7 +1423,9 @@ function bindEvents(focal: CladeNode): void {
 
   document.querySelectorAll<HTMLElement>('[data-age-preset]').forEach((el) => {
     el.addEventListener('click', () => {
-      state.scrubbedAgeMa = Number(el.dataset.agePreset ?? 67);
+      const age = Number(el.dataset.agePreset ?? 67);
+      state.scrubbedAgeMa = age;
+      state.periodFilter = ageMaToGeologicalPeriod(age);
       renderApp();
     });
   });
@@ -1138,67 +1437,60 @@ function bindEvents(focal: CladeNode): void {
   });
 
   const nameInput = document.getElementById('input-taxon-name') as HTMLInputElement | null;
+  // Auto-open the Landmarks & Search popover whenever the user focuses or clicks the search input
+  nameInput?.addEventListener('focus', () => {
+    openLandmarksPopover();
+  });
+  nameInput?.addEventListener('click', () => {
+    openLandmarksPopover();
+  });
+
   nameInput?.addEventListener('input', () => {
     state.nameQuery = nameInput.value;
-    const caretPos = nameInput.selectionStart ?? state.nameQuery.length;
-    renderApp();
-    const refreshed = document.getElementById('input-taxon-name') as HTMLInputElement | null;
-    if (refreshed) {
-      refreshed.focus();
-      refreshed.setSelectionRange(caretPos, caretPos);
+    const popoverContent = document.getElementById('landmarks-popover-content');
+    if (popoverContent) {
+      popoverContent.innerHTML = renderLandmarksPopoverInner(focal);
+      bindPopoverInnerEvents(focal);
+    }
+    const inlineActions = document.getElementById('omni-search-inline-actions');
+    if (inlineActions) {
+      inlineActions.innerHTML = renderOmniSearchInlineActions();
+      bindOmniSearchInlineEvents(focal);
+    }
+    openLandmarksPopover();
+    if (state.activeView === 'windows') {
+      const mainStageEl = document.querySelector('.main-stage');
+      if (mainStageEl) {
+        mainStageEl.innerHTML = renderLevelMatrix(focal);
+        mainStageEl.querySelectorAll<HTMLElement>('[data-select-clade]').forEach((el) => {
+          el.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const id = el.dataset.selectClade;
+            if (id) selectClade(id);
+          });
+        });
+      }
     }
   });
 
   nameInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      closeLandmarksPopover();
+      nameInput.blur();
+      return;
+    }
     if (e.key === 'Enter' && state.nameQuery.trim()) {
       const localHit = Object.values(CANONICAL_CLADES).find((n) =>
         matchesSearchQuery(n, state.nameQuery),
       );
       if (localHit) {
         state.nameQuery = '';
-        selectClade(localHit.id);
+        closeLandmarksPopover();
+        selectClade(localHit.id, { syncPeriod: true });
       } else {
-        document.getElementById('btn-live-pbdb-search')?.click();
+        void runLiveTaxonLookup(focal);
       }
     }
-  });
-
-  document.getElementById('btn-live-pbdb-search')?.addEventListener('click', async () => {
-    const query = state.nameQuery.trim() || focal.scientificName;
-    state.statusMessage = `Resolving "${query}" via Local / PBDB / GBIF...`;
-    renderApp();
-    try {
-      const grafted = await fetchAndGraftPbdbTaxon(query);
-      if (grafted) {
-        state.nameQuery = '';
-        state.statusMessage = `Focused on ${grafted.scientificName} (${grafted.rank})!`;
-        selectClade(grafted.id);
-      } else {
-        state.statusMessage = `No taxon match found for "${query}".`;
-        renderApp();
-      }
-    } catch {
-      state.statusMessage = `External lookup offline; using local canonical graph.`;
-      renderApp();
-    }
-  });
-
-  const levelSelect = document.getElementById('select-level-filter') as HTMLSelectElement | null;
-  levelSelect?.addEventListener('change', () => {
-    state.levelFilter = levelSelect.value as RankFilterGroup;
-    const allowedRanks = RANK_GROUPS[state.levelFilter];
-    if (state.levelFilter !== 'all' && !allowedRanks.includes(focal.rank)) {
-      const chainMatch = getAncestorChain(focal.id).find((a) => allowedRanks.includes(a.rank));
-      const descMatch = getAllDescendants(focal.id).find((d) => allowedRanks.includes(d.node.rank))?.node;
-      if (chainMatch) {
-        selectClade(chainMatch.id);
-        return;
-      } else if (descMatch) {
-        selectClade(descMatch.id);
-        return;
-      }
-    }
-    renderApp();
   });
 
   const periodSelect = document.getElementById('select-period-filter') as HTMLSelectElement | null;
@@ -1206,35 +1498,29 @@ function bindEvents(focal: CladeNode): void {
     state.periodFilter = periodSelect.value as GeologicalPeriodFilter;
     if (state.periodFilter !== 'all') {
       const [maxAge, minAge] = PERIOD_BOUNDS[state.periodFilter];
-      state.scrubbedAgeMa = Number(((maxAge + minAge) / 2).toFixed(1));
-      const firstPresetInPeriod = Object.values(CANONICAL_CLADES).find(
-        (c) =>
-          Boolean(c.presetLabel) &&
-          c.stratigraphy.earlyAgeMa >= minAge &&
-          c.stratigraphy.lateAgeMa <= maxAge,
-      );
-      if (firstPresetInPeriod) {
-        selectClade(firstPresetInPeriod.id);
-        return;
+      if (getCladeGeologicalPeriod(focal) !== state.periodFilter) {
+        const firstPresetInPeriod = Object.values(CANONICAL_CLADES).find(
+          (c) => Boolean(c.presetLabel) && getCladeGeologicalPeriod(c) === state.periodFilter,
+        );
+        if (firstPresetInPeriod) {
+          selectClade(firstPresetInPeriod.id, { syncPeriod: true });
+          return;
+        }
       }
+      state.scrubbedAgeMa = Number(((maxAge + minAge) / 2).toFixed(1));
     }
     renderApp();
   });
 
-  document.getElementById('btn-reset-filters')?.addEventListener('click', () => {
-    state.nameQuery = '';
-    state.levelFilter = 'all';
-    state.periodFilter = 'all';
-    state.presetEraTab = 'all';
-    state.statusMessage = null;
-    renderApp();
-  });
-
-  const slider = document.getElementById('timeline-scrubber') as HTMLInputElement | null;
-  slider?.addEventListener('input', () => {
-    state.scrubbedAgeMa = sliderToAgeMa(Number(slider.value));
-    renderApp();
-  });
+  if (!skipSliderBind) {
+    const slider = document.getElementById('timeline-scrubber') as HTMLInputElement | null;
+    slider?.addEventListener('input', () => {
+      const nextAge = sliderToAgeMa(Number(slider.value));
+      state.scrubbedAgeMa = nextAge;
+      state.periodFilter = ageMaToGeologicalPeriod(nextAge);
+      renderApp();
+    });
+  }
 
   document.getElementById('btn-toggle-security')?.addEventListener('click', () => {
     state.showSecurityDrawer = !state.showSecurityDrawer;
@@ -1280,4 +1566,4 @@ function bindEvents(focal: CladeNode): void {
   });
 }
 
-selectClade(state.selectedCladeId);
+selectClade(state.selectedCladeId, { syncPeriod: true });
