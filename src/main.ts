@@ -45,7 +45,11 @@ import {
 } from './views/taxonThumb.ts';
 import { renderLineageZoomStage } from './views/lineageZoom.ts';
 import { renderLevelMatrix } from './views/levelMatrix.ts';
-import { render2dPaleoMap } from './views/paleoMap.ts';
+import {
+  renderPaleoMapInner,
+  renderPaleoMapPopover,
+  renderPaleoMinimap,
+} from './views/paleoMap.ts';
 import { renderSisterCladeSplits } from './views/sisterSplits.ts';
 import {
   renderLandmarksPopoverInner,
@@ -246,7 +250,6 @@ function renderApp(): void {
   let mainStageHtml = '';
   if (state.activeView === 'zoom') mainStageHtml = renderLineageZoomStage(focal, state);
   else if (state.activeView === 'windows') mainStageHtml = renderLevelMatrix(focal, state);
-  else if (state.activeView === 'map') mainStageHtml = render2dPaleoMap(focal, state);
   else mainStageHtml = renderSisterCladeSplits(state);
 
   const ledger = getProvenanceLedger();
@@ -294,9 +297,6 @@ function renderApp(): void {
         </button>
         <button class="view-btn ${state.activeView === 'windows' ? 'active' : ''}" data-view="windows">
           🪟 Level Matrix
-        </button>
-        <button class="view-btn ${state.activeView === 'map' ? 'active' : ''}" data-view="map">
-          🗺️ 2D Geography
         </button>
         <button class="view-btn ${state.activeView === 'splits' ? 'active' : ''}" data-view="splits">
           ⚖️ Key Splits
@@ -382,10 +382,18 @@ function renderApp(): void {
     const topBarEl = root.querySelector('.top-bar');
     const mainStageEl = root.querySelector('.main-stage');
     const timelineHeaderEl = document.getElementById('timeline-header-row');
+    const minimapMount = document.getElementById('paleo-minimap-mount');
+    const mapPopoverContent = document.getElementById('paleo-map-popover-content');
     if (topBarEl && mainStageEl && timelineHeaderEl) {
       topBarEl.innerHTML = topBarHtml;
       mainStageEl.innerHTML = `${mainStageHtml}${securityDrawerHtml}`;
       timelineHeaderEl.innerHTML = timelineHeaderHtml;
+      if (minimapMount) {
+        minimapMount.innerHTML = renderPaleoMinimap(focal, state);
+      }
+      if (mapPopoverContent) {
+        mapPopoverContent.innerHTML = renderPaleoMapInner(focal, state);
+      }
       bindEvents(focal, true);
       observeVisibleTaxonThumbnails();
       return;
@@ -398,10 +406,16 @@ function renderApp(): void {
         ${topBarHtml}
       </header>
 
-      <main class="main-stage">
-        ${mainStageHtml}
-        ${securityDrawerHtml}
-      </main>
+      <div class="content-panel-shell">
+        <main class="main-stage">
+          ${mainStageHtml}
+          ${securityDrawerHtml}
+        </main>
+        <div id="paleo-minimap-mount" class="paleo-minimap-mount">
+          ${renderPaleoMinimap(focal, state)}
+        </div>
+        ${renderPaleoMapPopover(focal, state)}
+      </div>
 
       <footer class="timeline-bar">
         <div id="timeline-header-row" style="display:flex;justify-content:space-between;align-items:center;font-size:0.8rem;flex-wrap:wrap;gap:0.5rem;">
@@ -476,6 +490,40 @@ function closeLandmarksPopover(): void {
   }
   popoverEl.classList.remove(':popover-open');
 }
+
+function openMapPopover(): void {
+  const popoverEl = document.getElementById('paleo-map-popover') as (HTMLElement & {
+    showPopover?: () => void;
+  }) | null;
+  if (!popoverEl) return;
+  if (typeof popoverEl.showPopover === 'function') {
+    try {
+      if (!popoverEl.matches(':popover-open')) {
+        popoverEl.showPopover();
+      }
+    } catch {
+      // Ignore if already open
+    }
+  } else {
+    popoverEl.classList.add(':popover-open');
+  }
+}
+
+function closeMapPopover(): void {
+  const popoverEl = document.getElementById('paleo-map-popover') as (HTMLElement & {
+    hidePopover?: () => void;
+  }) | null;
+  if (!popoverEl) return;
+  if (typeof popoverEl.hidePopover === 'function') {
+    try {
+      popoverEl.hidePopover();
+    } catch {
+      // Ignore if already closed
+    }
+  }
+  popoverEl.classList.remove(':popover-open');
+}
+
 
 function bindPopoverInnerEvents(focal: CladeNode): void {
   document.querySelectorAll<HTMLElement>('[data-select-landmark]').forEach((el) => {
@@ -725,7 +773,27 @@ function bindEvents(focal: CladeNode, skipSliderBind = false): void {
     renderApp();
   });
 
-  document.getElementById('btn-fetch-pbdb')?.addEventListener('click', async () => {
+
+  const minimapTrigger = document.getElementById('paleo-minimap-trigger');
+  if (minimapTrigger) {
+    minimapTrigger.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openMapPopover();
+    });
+    minimapTrigger.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        openMapPopover();
+      }
+    });
+  }
+
+  document.getElementById('btn-close-map-popover')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    closeMapPopover();
+  });
+
+  document.getElementById('btn-fetch-pbdb-popover')?.addEventListener('click', async () => {
     try {
       const genusOrTaxon = focal.scientificName.split('(')[0].trim().split(' ')[0];
       const records = await fetchPbdbPaleoLocalities(genusOrTaxon);
@@ -735,13 +803,15 @@ function bindEvents(focal: CladeNode, skipSliderBind = false): void {
       }
       state.showSecurityDrawer = true;
       renderApp();
+      openMapPopover();
     } catch {
       state.showSecurityDrawer = true;
       renderApp();
+      openMapPopover();
     }
   });
 
-  document.getElementById('btn-fetch-gplates')?.addEventListener('click', async () => {
+  document.getElementById('btn-fetch-gplates-popover')?.addEventListener('click', async () => {
     try {
       const targetAge = Math.min(750, Math.round(state.scrubbedAgeMa));
       const paths = await fetchGplatesCoastlinesSvgPaths(targetAge);
@@ -750,9 +820,11 @@ function bindEvents(focal: CladeNode, skipSliderBind = false): void {
       state.statusMessage = `Rendered ${paths.length} GPlates tectonic coastline vectors at ${targetAge} Ma.`;
       state.showSecurityDrawer = true;
       renderApp();
+      openMapPopover();
     } catch {
       state.showSecurityDrawer = true;
       renderApp();
+      openMapPopover();
     }
   });
 }

@@ -5,7 +5,7 @@
  * and filtering by Time/Period, Taxonomic Level, and Specific Name.
  */
 
-export type MainStageViewMode = 'zoom' | 'windows' | 'map' | 'splits';
+export type MainStageViewMode = 'zoom' | 'windows' | 'splits';
 
 export type TaxonomicRank =
   | 'root'

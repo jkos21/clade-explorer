@@ -2,12 +2,12 @@
 
 ## 1. Architectural Invariants
 
-1. **Focused Main Stage with 4-Way View Toggle**:
-    1. Maintain a single, uncluttered **Main Stage** controlled by a 4-way mode switcher in the top context bar:
+1. **Focused Main Stage with 3-Way View Toggle & Persistent Paleogeography**:
+    1. Maintain a single, uncluttered **Main Stage** controlled by a 3-way mode switcher in the top context bar:
         1. `zoom` — **Lineage Zoom** (3-zone view: *Direct Ancestors $\rightarrow$ Focal Taxon & Near Neighbors $\rightarrow$ Descendants* with **MRCA Common Ancestor Finder**)
         1. `windows` — **Taxonomic Level Matrix** (5 rank columns from *Root/Domain/Kingdom* to *Genus/Species*)
-        1. `map` — **2D Paleogeographic Atlas** (flat equirectangular 2D map rendering reconstructed continents via GPlates GeoJSON + offline continental outlines + PBDB `paleolat`/`paleolng` fossil localities)
         1. `splits` — **Sister-Clade Split Inspector** (side-by-side comparison of major dichotomies such as *Synapsida vs. Sauropsida* and *Archosauria vs. Lepidosauria*)
+    1. **Persistent 2D Paleogeography Mini-Map & Popover Atlas**: The 2D geography exists in the bottom-right corner of the content panel as an interactive, real-time mini-map syncing with the timeline. Expanding it opens a high-fidelity 2D Paleogeographic Atlas popover (`popover="auto"`) with offline recognizable continental coastlines, GPlates GeoJSON reconstructions, and PBDB `paleolat`/`paleolng` fossil localities.
     1. **3-Row Locked Viewport Shell (`100dvh`)**: Lock `.app-shell` to `height: 100dvh; max-height: 100dvh; overflow: hidden; grid-template-rows: auto minmax(0, 1fr) auto;` so `.top-bar` and `.timeline-bar` stay permanently pinned while only `.main-stage` (`min-height: 0; overflow-y: auto`) scrolls.
     1. **Single Top Bar with Unified Omni-Search & Landmarks Popover**: Never add a separate filter bar or permanent preset ribbon row. Keep search in the top header's **Omni-Search Box**, which auto-opens the era-grouped **Landmarks Popover** (`popover="auto"`) on focus/click and morphs in place into live search results when typing.
     1. **Left-to-Right Chronological Timeline (`4,200 Ma` $\rightarrow$ `0 Ma`) & Period Sync**: Keep all time controls in the bottom `.timeline-bar` with `4,200 Ma` (Origin of Life) on the far left (`0`) and `0 Ma` (Modern Present) on the far right (`1000`). Synchronize the timeline scrubber, the **Geological Period selector**, and period-aware dimming (`.out-of-period`) inside the Landmarks Popover.
