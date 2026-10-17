@@ -8,3 +8,5 @@ build/
 *.sqlite-shm
 .env
 .env.*
+.worktrees/
+
