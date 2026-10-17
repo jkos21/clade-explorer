@@ -24,12 +24,14 @@ import {
   fetchGplatesCoastlinesSvgPaths,
   fetchPbdbPaleoLocalities,
   fetchPhylopicSilhouette,
-  fetchWikimediaBatchThumbnails,
   getProvenanceLedger,
-  hasResolvedTaxonThumbnail,
-  resolveTaxonThumbnail,
   restorePersistedGraftedNodes,
 } from './services/scientificApiClient.ts';
+import {
+  fetchWikimediaBatchThumbnails,
+  hasResolvedTaxonThumbnail,
+  resolveTaxonThumbnail,
+} from './services/thumbnailService.ts';
 import type {
   CladeNode,
   ExplorerState,

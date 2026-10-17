@@ -6,9 +6,11 @@ import { getOfflineFallbackThumbnail } from '../src/data/taxonSilhouettes.ts';
 import {
   ALLOWED_SCIENTIFIC_HOSTS,
   VERNACULAR_SYNONYM_MAP,
+} from '../src/services/scientificApiClient.ts';
+import {
   cleanTaxonQueryName,
   getImmediateTaxonThumbnail,
-} from '../src/services/scientificApiClient.ts';
+} from '../src/services/thumbnailService.ts';
 
 /**
  * Integrity checks for the offline-first curated backbone (`canonicalSplits.ts`

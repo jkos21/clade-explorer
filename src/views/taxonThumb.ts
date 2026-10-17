@@ -4,7 +4,7 @@ import { getAncestorIds } from '../domain/phylogeny.ts';
 import {
   getImmediateTaxonThumbnail,
   hasResolvedTaxonThumbnail,
-} from '../services/scientificApiClient.ts';
+} from '../services/thumbnailService.ts';
 import type { CladeNode, TaxonMediaThumbnail } from '../types/lineage.ts';
 
 export function getSourceBadgeText(thumb: TaxonMediaThumbnail): string {
