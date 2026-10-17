@@ -97,7 +97,7 @@ export function getCladeGeologicalPeriod(node: CladeNode): ConcretePeriod {
 export function overlapsPeriod(node: CladeNode, periodFilter: GeologicalPeriodFilter): boolean {
   if (periodFilter === 'all') return true;
   const [maxAge, minAge] = PERIOD_BOUNDS[periodFilter];
-  return node.stratigraphy.earlyAgeMa >= minAge && node.stratigraphy.lateAgeMa <= maxAge;
+  return node.stratigraphy.earlyAgeMa > minAge && node.stratigraphy.lateAgeMa < maxAge;
 }
 
 export type TemporalPresentationState = 'extant' | 'unoriginated' | 'extinct';
@@ -124,14 +124,14 @@ export function getTaxonTemporalStatus(node: CladeNode, ctx: TemporalContext): T
 
   if (ctx.periodFilter !== 'all') {
     const [periodStartMa, periodEndMa] = PERIOD_BOUNDS[ctx.periodFilter];
-    if (periodEndMa > fad) {
+    if (periodEndMa >= fad) {
       return {
         status: 'unoriginated',
         shortBadge: '⏳ PRE',
         label: `Did not exist yet in ${ctx.periodFilter} (originated later at ${fad} Ma)`,
       };
     }
-    if (periodStartMa < lad || (lad === 0 && node.extinct && periodStartMa < 0)) {
+    if (periodStartMa <= lad || (lad === 0 && node.extinct && periodStartMa <= 0)) {
       return {
         status: 'extinct',
         shortBadge: '† EXT',

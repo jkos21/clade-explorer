@@ -92,6 +92,7 @@ describe('geological periods', () => {
     assert.equal(overlapsPeriod(rex, 'all'), true);
     assert.equal(overlapsPeriod(rex, 'Cretaceous'), true);
     assert.equal(overlapsPeriod(rex, 'Jurassic'), false);
+    assert.equal(overlapsPeriod(rex, 'Paleogene-Neogene'), false);
   });
 });
 
@@ -102,6 +103,7 @@ describe('getTaxonTemporalStatus', () => {
   test('period filter: LIVE / PRE / EXT', () => {
     assert.equal(getTaxonTemporalStatus(rex, { periodFilter: 'Cretaceous', scrubbedAgeMa: 0 }).status, 'extant');
     assert.equal(getTaxonTemporalStatus(rex, { periodFilter: 'Jurassic', scrubbedAgeMa: 0 }).status, 'unoriginated');
+    assert.equal(getTaxonTemporalStatus(rex, { periodFilter: 'Paleogene-Neogene', scrubbedAgeMa: 0 }).status, 'extinct');
     assert.equal(getTaxonTemporalStatus(rex, { periodFilter: 'Quaternary-Modern', scrubbedAgeMa: 0 }).status, 'extinct');
   });
 

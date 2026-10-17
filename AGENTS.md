@@ -12,9 +12,9 @@
     1. **Single Top Bar with Unified Omni-Search & Landmarks Popover**: Never add a separate filter bar or permanent preset ribbon row. Keep search in the top header's **Omni-Search Box**, which auto-opens the era-grouped **Landmarks Popover** (`popover="auto"`) on focus/click and morphs in place into live search results when typing.
     1. **Left-to-Right Chronological Timeline (`4,200 Ma` $\rightarrow$ `0 Ma`) & Period Sync**: Keep all time controls in the bottom `.timeline-bar` with `4,200 Ma` (Origin of Life) on the far left (`0`) and `0 Ma` (Modern Present) on the far right (`1000`). Synchronize the timeline scrubber, the **Geological Period selector**, and period-aware dimming (`.out-of-period`) inside the Landmarks Popover.
     1. **Context-Aware Temporal Taxon Thumbnails**: Every species, genus, family, and clade tile (plus the focal hero card and sister-clade split cards) must render an open-license thumbnail (`WikimediaCommons` CC/PD $\rightarrow$ `PhyloPic` CC0/CC-BY $\rightarrow$ offline CC0 SVG silhouette from `src/data/taxonSilhouettes.ts`) styled according to its stratigraphic status in the active period or scrubbed timestamp:
-        1. `temporal-extant` (`● LIVE`): Full color when the taxon existed during the active period/time (`earlyAgeMa >= periodEndMa && lateAgeMa <= periodStartMa`).
-        1. `temporal-unoriginated` (`⏳ PRE`): Grayscale with dashed border when the taxon had not yet evolved at that period/time (`periodEndMa > earlyAgeMa`).
-        1. `temporal-extinct` (`† EXT`): Crimson red tint when the taxon was already extinct by that period/time (`periodStartMa < lateAgeMa`).
+        1. `temporal-extant` (`● LIVE`): Full color when the taxon existed during the active period/time (`earlyAgeMa > periodEndMa && lateAgeMa < periodStartMa`).
+        1. `temporal-unoriginated` (`⏳ PRE`): Grayscale with dashed border when the taxon had not yet evolved at that period/time (`periodEndMa >= earlyAgeMa`).
+        1. `temporal-extinct` (`† EXT`): Crimson red tint when the taxon was already extinct by that period/time (`periodStartMa <= lateAgeMa`).
 1. **Zero-Framework Vanilla TypeScript Stack**:
     1. Follow the proven `phylife` pattern: pure TypeScript + Vite + modular DOM/SVG renderers with zero React/Zustand runtime dependencies.
     1. **Preserve Active Input DOM Nodes**: Never overwrite the DOM container of an actively focused `<input type="range">` or `<input type="text">` during `input` events; update target panels in place so slider pointer capture and text focus are never interrupted.
