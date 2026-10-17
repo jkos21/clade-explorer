@@ -11,10 +11,16 @@
     1. **3-Row Locked Viewport Shell (`100dvh`)**: Lock `.app-shell` to `height: 100dvh; max-height: 100dvh; overflow: hidden; grid-template-rows: auto minmax(0, 1fr) auto;` so `.top-bar` and `.timeline-bar` stay permanently pinned while only `.main-stage` (`min-height: 0; overflow-y: auto`) scrolls.
     1. **Single Top Bar with Unified Omni-Search & Landmarks Popover**: Never add a separate filter bar or permanent preset ribbon row. Keep search in the top header's **Omni-Search Box**, which auto-opens the era-grouped **Landmarks Popover** (`popover="auto"`) on focus/click and morphs in place into live search results when typing.
     1. **Left-to-Right Chronological Timeline (`4,200 Ma` $\rightarrow$ `0 Ma`) & Period Sync**: Keep all time controls in the bottom `.timeline-bar` with `4,200 Ma` (Origin of Life) on the far left (`0`) and `0 Ma` (Modern Present) on the far right (`1000`). Synchronize the timeline scrubber, the **Geological Period selector**, and period-aware dimming (`.out-of-period`) inside the Landmarks Popover.
+    1. **Context-Aware Temporal Taxon Thumbnails**: Every species, genus, family, and clade tile (plus the focal hero card and sister-clade split cards) must render an open-license thumbnail (`WikimediaCommons` CC/PD $\rightarrow$ `PhyloPic` CC0/CC-BY $\rightarrow$ offline CC0 SVG silhouette from `src/data/taxonSilhouettes.ts`) styled according to its stratigraphic status in the active period or scrubbed timestamp:
+        1. `temporal-extant` (`● LIVE`): Full color when the taxon existed during the active period/time (`earlyAgeMa >= periodEndMa && lateAgeMa <= periodStartMa`).
+        1. `temporal-unoriginated` (`⏳ PRE`): Grayscale with dashed border when the taxon had not yet evolved at that period/time (`periodEndMa > earlyAgeMa`).
+        1. `temporal-extinct` (`† EXT`): Crimson red tint when the taxon was already extinct by that period/time (`periodStartMa < lateAgeMa`).
 1. **Zero-Framework Vanilla TypeScript Stack**:
     1. Follow the proven `phylife` pattern: pure TypeScript + Vite + modular DOM/SVG renderers with zero React/Zustand runtime dependencies.
     1. **Preserve Active Input DOM Nodes**: Never overwrite the DOM container of an actively focused `<input type="range">` or `<input type="text">` during `input` events; update target panels in place so slider pointer capture and text focus are never interrupted.
-    1. Node verification scripts in `scripts/` must be directly runnable via `node --experimental-strip-types`.
+    1. **Surgical Thumbnail Hydration (`CLS = 0`)**: Render offline SVG silhouettes immediately with explicit `width`/`height` and `aspect-ratio: 1 / 1` (`fetchpriority="high"` only on the focal hero card, `loading="lazy" decoding="async"` on tiles). Hydrate visible tiles via `IntersectionObserver` + batched MediaWiki `pageimages` queries (`fetchWikimediaBatchThumbnails`) and patch `img[data-taxon-thumb-id]` attributes in place after off-DOM `new Image()` preloading—never trigger full `renderApp()` re-renders on thumbnail load.
+    1. **Pure Domain Layer (`src/domain/`)**: Keep timeline math, period bounds, temporal status (`geochronology.ts`) and tree traversal/search (`phylogeny.ts`) free of DOM, network, and global `state` access—pass context explicitly. `src/main.ts` only wires state to renderers.
+    1. **Tests (`tests/*.test.ts`)**: Use `node:test` + `node:assert/strict`, runnable via `node --experimental-strip-types`. Build fixture trees with `tests/fixtures.ts` (`makeNode`, `makeRegistry`) rather than mutating `CANONICAL_CLADES`. Add a test alongside any new domain function or seed-data invariant.
 1. **Offline-First Curated Backbone**:
     1. `src/data/canonicalSplits.ts` must always render immediately with zero network dependency. Live external API calls enrich and expand nodes on demand.
 
@@ -26,6 +32,7 @@
 
 ## 3. Terminal & Build Hygiene
 
-1. **Type Safety First**: Run `npm run typecheck` (`tsc --noEmit`) and `npm test` before marking any task complete.
+1. **Type Safety First**: Run `npm run verify` (typecheck + `node:test` suite + Vite build, terse on success) before marking any task complete. Use `npm run test:spec` for per-test detail when something fails.
 1. **Atomic Tool Execution**: Execute shell commands and MCP Git tools as single atomic steps rather than chained shell pipelines.
 1. **HTTPS Git Remotes**: Always use HTTPS URLs (`https://github.com/<owner>/<repo>.git`) rather than SSH (`git@github.com:...`) for GitHub remotes so non-interactive `git push` / `gh` commands never hang on SSH key passphrase prompts.
+1. **Git Worktree & PR Merge Hygiene**: Place isolated feature worktrees in `.worktrees/<feature>` (with symlinked `node_modules`). Before pushing or merging a PR when `main` has advanced in parallel, reconcile with `origin/main`, verify with `npm run verify`, and run `gh pr merge <num> --merge` without `--delete-branch` while the worktree is checked out.

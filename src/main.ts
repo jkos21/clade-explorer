@@ -7,8 +7,25 @@ import {
 import { registerExtendedTaxa } from './data/extendedTaxa.ts';
 import { getOfflineFallbackThumbnail } from './data/taxonSilhouettes.ts';
 import {
+  PERIOD_BOUNDS,
+  ageMaToGeologicalPeriod,
+  ageMaToSlider,
+  getCladeGeologicalPeriod,
+  getRepresentativeAgeMa,
+  getTaxonTemporalStatus,
+  sliderToAgeMa,
+} from './domain/geochronology.ts';
+import {
+  computeMrca,
+  getAllDescendants,
+  getAncestorChain,
+  getAncestorIds,
+  getNearNeighbors,
+  matchesSearchQuery,
+  matchesTimeAndQueryFilters,
+} from './domain/phylogeny.ts';
+import {
   ALLOWED_SCIENTIFIC_HOSTS,
-  VERNACULAR_SYNONYM_MAP,
   clearScientificCache,
   fetchAndGraftPbdbTaxon,
   fetchGplatesCoastlinesSvgPaths,
@@ -66,237 +83,6 @@ const state: ExplorerState = {
   statusMessage: null,
 };
 
-const MAX_AGE_MA = 4200.0;
-function ageMaToSlider(ageMa: number): number {
-  const clamped = Math.max(0, Math.min(MAX_AGE_MA, ageMa));
-  const ageNorm = Math.pow(clamped / MAX_AGE_MA, 0.35);
-  return Math.round((1 - ageNorm) * 1000);
-}
-function sliderToAgeMa(sliderVal: number): number {
-  const ageNorm = Math.max(0, Math.min(1, 1 - sliderVal / 1000));
-  const raw = Math.pow(ageNorm, 1 / 0.35) * MAX_AGE_MA;
-  return raw < 10 ? Number(raw.toFixed(2)) : Number(raw.toFixed(1));
-}
-
-const PERIOD_BOUNDS: Record<GeologicalPeriodFilter, [number, number]> = {
-  all: [4200, 0],
-  Precambrian: [4200, 541],
-  Cambrian: [541, 485],
-  'Ordovician-Silurian': [485, 419],
-  Devonian: [419, 358.9],
-  Carboniferous: [358.9, 298.9],
-  Permian: [298.9, 251.9],
-  Triassic: [251.9, 201.4],
-  Jurassic: [201.4, 145.0],
-  Cretaceous: [145.0, 66.0],
-  'Paleogene-Neogene': [66.0, 2.58],
-  'Quaternary-Modern': [2.58, 0.0],
-};
-
-function ageMaToGeologicalPeriod(ageMa: number): Exclude<GeologicalPeriodFilter, 'all'> {
-  if (ageMa > 541) return 'Precambrian';
-  if (ageMa > 485) return 'Cambrian';
-  if (ageMa > 419) return 'Ordovician-Silurian';
-  if (ageMa > 358.9) return 'Devonian';
-  if (ageMa > 298.9) return 'Carboniferous';
-  if (ageMa > 251.9) return 'Permian';
-  if (ageMa > 201.4) return 'Triassic';
-  if (ageMa > 145.0) return 'Jurassic';
-  if (ageMa > 66.0) return 'Cretaceous';
-  if (ageMa > 2.58) return 'Paleogene-Neogene';
-  return 'Quaternary-Modern';
-}
-
-function getRepresentativeAgeMa(node: CladeNode): number {
-  if (!node.extinct && node.stratigraphy.lateAgeMa === 0) {
-    if (node.stratigraphy.period === 'Quaternary-Modern' || node.stratigraphy.earlyAgeMa <= 10) {
-      return 0.0;
-    }
-    return node.stratigraphy.earlyAgeMa;
-  }
-  const mid = (node.stratigraphy.earlyAgeMa + node.stratigraphy.lateAgeMa) / 2;
-  return mid < 1 ? Number(mid.toFixed(2)) : Number(mid.toFixed(1));
-}
-
-function getCladeGeologicalPeriod(node: CladeNode): Exclude<GeologicalPeriodFilter, 'all'> {
-  const p = node.stratigraphy.period;
-  if (
-    p === 'Precambrian' ||
-    p === 'Cambrian' ||
-    p === 'Ordovician-Silurian' ||
-    p === 'Devonian' ||
-    p === 'Carboniferous' ||
-    p === 'Permian' ||
-    p === 'Triassic' ||
-    p === 'Jurassic' ||
-    p === 'Cretaceous' ||
-    p === 'Paleogene-Neogene' ||
-    p === 'Quaternary-Modern'
-  ) {
-    return p;
-  }
-  if (p.includes('Hadean') || p.includes('Archean') || p.includes('Proterozoic') || p.includes('Ediacaran')) {
-    return 'Precambrian';
-  }
-  if (p.includes('Ordovician') || p.includes('Silurian')) {
-    return 'Ordovician-Silurian';
-  }
-  if (p.includes('Paleogene') || p.includes('Neogene') || p.includes('Miocene') || p.includes('Pliocene')) {
-    return 'Paleogene-Neogene';
-  }
-  if (p.includes('Quaternary') || p.includes('Pleistocene') || p.includes('Holocene')) {
-    return 'Quaternary-Modern';
-  }
-  return ageMaToGeologicalPeriod(getRepresentativeAgeMa(node));
-}
-
-function getAncestorChain(cladeId: string): CladeNode[] {
-  const chain: CladeNode[] = [];
-  const visited = new Set<string>();
-  let cursor: CladeNode | undefined = CANONICAL_CLADES[cladeId];
-  while (cursor && !visited.has(cursor.id)) {
-    visited.add(cursor.id);
-    chain.unshift(cursor);
-    cursor = cursor.parentId ? CANONICAL_CLADES[cursor.parentId] : undefined;
-  }
-  return chain;
-}
-
-/**
- * Computes the Most Recent Common Ancestor (MRCA) between any two lineages in O(depth).
- */
-function computeMrca(cladeAId: string, cladeBId: string): CladeNode | null {
-  const chainA = getAncestorChain(cladeAId);
-  const chainB = getAncestorChain(cladeBId);
-  const setB = new Set(chainB.map((n) => n.id));
-  let mrca: CladeNode | null = null;
-  for (const node of chainA) {
-    if (setB.has(node.id)) {
-      mrca = node;
-    }
-  }
-  return mrca;
-}
-
-function getAllDescendants(cladeId: string, maxDepth = 12): { node: CladeNode; depth: number }[] {
-  const results: { node: CladeNode; depth: number }[] = [];
-  const visited = new Set<string>([cladeId]);
-
-  function walk(currentId: string, depth: number): void {
-    if (depth > maxDepth) return;
-    const current = CANONICAL_CLADES[currentId];
-    if (!current) return;
-    for (const childId of current.childIds) {
-      if (visited.has(childId)) continue;
-      visited.add(childId);
-      const childNode = CANONICAL_CLADES[childId];
-      if (childNode) {
-        results.push({ node: childNode, depth });
-        walk(childId, depth + 1);
-      }
-    }
-  }
-
-  walk(cladeId, 1);
-  return results;
-}
-
-function getNearNeighbors(focal: CladeNode): {
-  immediateSisters: CladeNode[];
-  nearCousins: { node: CladeNode; relationLabel: string }[];
-} {
-  const immediateSisters = focal.sisterCladeIds
-    .map((id) => CANONICAL_CLADES[id])
-    .filter((n): n is CladeNode => Boolean(n));
-
-  const nearCousins: { node: CladeNode; relationLabel: string }[] = [];
-  const seen = new Set<string>([focal.id, ...focal.sisterCladeIds]);
-
-  const parent = focal.parentId ? CANONICAL_CLADES[focal.parentId] : undefined;
-  if (parent) {
-    for (const auntId of parent.sisterCladeIds) {
-      const aunt = CANONICAL_CLADES[auntId];
-      if (!aunt) continue;
-      if (!seen.has(aunt.id)) {
-        seen.add(aunt.id);
-        nearCousins.push({
-          node: aunt,
-          relationLabel: `Sister ${aunt.rank} to ${parent.scientificName}`,
-        });
-      }
-      for (const cousinId of aunt.childIds) {
-        const cousin = CANONICAL_CLADES[cousinId];
-        if (cousin && !seen.has(cousin.id)) {
-          seen.add(cousin.id);
-          nearCousins.push({
-            node: cousin,
-            relationLabel: `Cousin ${cousin.rank} (via ${aunt.scientificName})`,
-          });
-        }
-      }
-    }
-
-    const grandParent = parent.parentId ? CANONICAL_CLADES[parent.parentId] : undefined;
-    if (grandParent) {
-      for (const grandAuntId of grandParent.sisterCladeIds) {
-        const grandAunt = CANONICAL_CLADES[grandAuntId];
-        if (!grandAunt) continue;
-        if (!seen.has(grandAunt.id)) {
-          seen.add(grandAunt.id);
-          nearCousins.push({
-            node: grandAunt,
-            relationLabel: `Sister ${grandAunt.rank} to ${grandParent.scientificName}`,
-          });
-        }
-        for (const secondCousinId of grandAunt.childIds) {
-          const secondCousin = CANONICAL_CLADES[secondCousinId];
-          if (secondCousin && !seen.has(secondCousin.id)) {
-            seen.add(secondCousin.id);
-            nearCousins.push({
-              node: secondCousin,
-              relationLabel: `Cousin ${secondCousin.rank} (in ${grandAunt.scientificName})`,
-            });
-          }
-        }
-      }
-    }
-  }
-
-  return { immediateSisters, nearCousins };
-}
-
-function matchesSearchQuery(node: CladeNode, rawQuery: string): boolean {
-  const q = rawQuery.trim().toLowerCase();
-  if (!q) return true;
-  const mappedSynonym = VERNACULAR_SYNONYM_MAP[q]?.toLowerCase();
-  return (
-    node.scientificName.toLowerCase().includes(q) ||
-    node.commonName.toLowerCase().includes(q) ||
-    node.rank.toLowerCase().includes(q) ||
-    node.stratigraphy.period.toLowerCase().includes(q) ||
-    Boolean(mappedSynonym && node.scientificName.toLowerCase().includes(mappedSynonym))
-  );
-}
-
-function matchesTimeAndLevelFilters(node: CladeNode): boolean {
-  if (state.periodFilter !== 'all') {
-    const [maxAge, minAge] = PERIOD_BOUNDS[state.periodFilter];
-    const overlaps =
-      node.stratigraphy.earlyAgeMa >= minAge && node.stratigraphy.lateAgeMa <= maxAge;
-    if (!overlaps) return false;
-  }
-
-  if (state.nameQuery.trim() && !matchesSearchQuery(node, state.nameQuery)) {
-    return false;
-  }
-
-  return true;
-}
-
-function getAncestorIdsForNode(cladeId: string): string[] {
-  return getAncestorChain(cladeId).map((n) => n.id);
-}
-
 function getSourceBadgeText(thumb: TaxonMediaThumbnail): string {
   if (thumb.source === 'WikimediaCommons') return 'CC/Wiki';
   if (thumb.source === 'PhyloPic') return 'PhyloPic';
@@ -309,73 +95,14 @@ function getImgClassForThumb(thumb: TaxonMediaThumbnail): string {
   return 'taxon-thumb-img';
 }
 
-export type TemporalPresentationState = 'extant' | 'unoriginated' | 'extinct';
-
-/**
- * Evaluates whether a taxon is extant (alive), not yet originated (grayed out),
- * or already extinct (red-tinted) relative to the active period filter or scrubbed timeline horizon.
- */
-function getTaxonTemporalStatus(node: CladeNode): {
-  status: TemporalPresentationState;
-  shortBadge: string;
-  label: string;
-} {
-  const fad = node.stratigraphy.earlyAgeMa;
-  const lad = node.stratigraphy.lateAgeMa;
-
-  if (state.periodFilter !== 'all') {
-    const [periodStartMa, periodEndMa] = PERIOD_BOUNDS[state.periodFilter];
-    if (periodEndMa > fad) {
-      return {
-        status: 'unoriginated',
-        shortBadge: '⏳ PRE',
-        label: `Did not exist yet in ${state.periodFilter} (originated later at ${fad} Ma)`,
-      };
-    }
-    if (periodStartMa < lad || (lad === 0 && node.extinct && periodStartMa < 0)) {
-      return {
-        status: 'extinct',
-        shortBadge: '† EXT',
-        label: `Already extinct by ${state.periodFilter} (last appearance at ${lad} Ma)`,
-      };
-    }
-    return {
-      status: 'extant',
-      shortBadge: '● LIVE',
-      label: `Extant / Active during ${state.periodFilter} (${fad}–${lad} Ma)`,
-    };
-  }
-
-  const horizonMa = state.scrubbedAgeMa;
-  if (horizonMa > fad) {
-    return {
-      status: 'unoriginated',
-      shortBadge: '⏳ PRE',
-      label: `Did not exist yet at ${horizonMa} Ma (originated at ${fad} Ma)`,
-    };
-  }
-  if (horizonMa < lad || (horizonMa === 0 && node.extinct && lad === 0)) {
-    return {
-      status: 'extinct',
-      shortBadge: '† EXT',
-      label: `Already extinct by ${horizonMa} Ma (extinct at ${lad} Ma)`,
-    };
-  }
-  return {
-    status: 'extant',
-    shortBadge: '● LIVE',
-    label: `Extant / Active at ${horizonMa} Ma (${fad}–${lad} Ma)`,
-  };
-}
-
 function renderTaxonThumbHtml(
   node: CladeNode,
   variant: 'tile' | 'hero' | 'split' = 'tile',
 ): string {
-  const ancestorIds = getAncestorIdsForNode(node.id);
+  const ancestorIds = getAncestorIds(node.id);
   const thumb = getImmediateTaxonThumbnail(node, ancestorIds);
   const fallback = getOfflineFallbackThumbnail(node, ancestorIds);
-  const temporal = getTaxonTemporalStatus(node);
+  const temporal = getTaxonTemporalStatus(node, state);
   const needsHydration = !hasResolvedTaxonThumbnail(node.id);
   const sizePx = variant === 'hero' ? 76 : variant === 'split' ? 56 : 44;
   const baseFrameClass =
@@ -438,7 +165,7 @@ function patchTaxonThumbnailInDom(cladeId: string, media: TaxonMediaThumbnail): 
     const frame = img.closest<HTMLElement>('.taxon-thumb-frame');
     if (frame) {
       const node = CANONICAL_CLADES[cladeId];
-      const tempLabel = node ? `${getTaxonTemporalStatus(node).label} • ` : '';
+      const tempLabel = node ? `${getTaxonTemporalStatus(node, state).label} • ` : '';
       frame.title = `${tempLabel}${media.attribution} (${media.license})`;
     }
     if (img.src === media.imageUrl) return;
@@ -473,7 +200,7 @@ async function flushPendingThumbnailHydration(): Promise<void> {
 
     const missedNodes = nodes.filter((n) => !batchResolved.has(n.id)).slice(0, 3);
     for (const missed of missedNodes) {
-      const resolved = await resolveTaxonThumbnail(missed, getAncestorIdsForNode(missed.id));
+      const resolved = await resolveTaxonThumbnail(missed, getAncestorIds(missed.id));
       patchTaxonThumbnailInDom(missed.id, resolved);
     }
   } catch {
@@ -568,7 +295,7 @@ function selectClade(cladeId: string, options?: { syncPeriod?: boolean }): void 
   state.focalSilhouette = null;
   renderApp();
 
-  void resolveTaxonThumbnail(node, getAncestorIdsForNode(node.id)).then((thumb) => {
+  void resolveTaxonThumbnail(node, getAncestorIds(node.id)).then((thumb) => {
     patchTaxonThumbnailInDom(node.id, thumb);
   });
 
@@ -908,7 +635,7 @@ function renderLevelMatrix(focal: CladeNode): string {
     { title: '5. Genus & Species Level', ranks: ['genus', 'species'] },
   ];
 
-  const matchingNodes = Object.values(CANONICAL_CLADES).filter(matchesTimeAndLevelFilters);
+  const matchingNodes = Object.values(CANONICAL_CLADES).filter((n) => matchesTimeAndQueryFilters(n, state));
   const ancestorIds = new Set(getAncestorChain(focal.id).map((a) => a.id));
 
   return `
