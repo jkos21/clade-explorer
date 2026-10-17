@@ -32,24 +32,33 @@ clade-explorer/
 ├── ARCHITECTURE.md                              # Deep-dive domain & system architecture spec
 ├── AGENTS.md                                    # Always-on Antigravity agent guidelines
 ├── GEMINI.md                                    # Project-level declarative rules
-├── .agents/
-│   └── rules/
-│       ├── security-and-privacy.md              # CSP, allowlist, & zero-telemetry rules
-│       └── phylogenetic-domain-model.md         # Cladistics, rank windows, & time-slice rules
 ├── .agent/
+│   ├── rules/
+│   │   ├── security-and-privacy.md              # CSP, allowlist, & zero-telemetry rules
+│   │   └── phylogenetic-domain-model.md         # Cladistics, rank windows, & time-slice rules
 │   ├── skills/
 │   │   ├── pbdb-paleo-query/SKILL.md            # Paleobiology Database API v1.2 skill
 │   │   ├── gplates-paleogeography/SKILL.md      # GPlates & Macrostrat paleogeography skill
 │   │   └── otol-phylopic-resolver/SKILL.md      # Open Tree of Life & PhyloPic API skill
 │   └── workflows/
-│       └── dev-verify.md                        # Turbo verification & build workflow
+│       └── dev-verify.md                        # Verification & build workflow
 ├── src/
+│   ├── domain/                                  # Pure, side-effect-free domain logic
+│   │   ├── geochronology.ts                     # Timeline scale, period bounds, temporal state
+│   │   └── phylogeny.ts                         # Tree traversal, MRCA, near neighbors, search
 │   ├── types/
 │   │   └── lineage.ts                           # Core TypeScript domain & provenance schemas
 │   ├── data/
-│   │   └── canonicalSplits.ts                   # Offline-first seed of key splits & Tyrannosauridae
-│   └── services/
-│       └── scientificApiClient.ts               # Allowlisted, provenance-logged API gateway
+│   │   ├── canonicalSplits.ts                   # Offline-first seed of key splits & Tyrannosauridae
+│   │   ├── extendedTaxa.ts                      # Denisovans, Neanderthals, megafauna
+│   │   └── taxonSilhouettes.ts                  # Offline CC0 SVG archetypes
+│   ├── services/
+│   │   ├── scientificApiClient.ts               # Allowlisted, provenance-logged API gateway
+│   │   └── thumbnailService.ts                  # MediaWiki batching & thumbnail caching
+│   ├── views/                                   # Stage renderers (Zoom, Matrix, Map, Splits, Popover)
+│   ├── main.ts                                  # App orchestration & event wiring
+│   └── styles.css
+├── tests/                                       # Native node:test unit test suite
 ├── index.html                                   # App entry with strict CSP header
 ├── package.json
 ├── tsconfig.json
