@@ -5,6 +5,7 @@ import {
   SEED_PALEO_LOCALITIES,
 } from './data/canonicalSplits.ts';
 import { registerExtendedTaxa } from './data/extendedTaxa.ts';
+import { getOfflineFallbackThumbnail } from './data/taxonSilhouettes.ts';
 import {
   ALLOWED_SCIENTIFIC_HOSTS,
   VERNACULAR_SYNONYM_MAP,
@@ -13,7 +14,11 @@ import {
   fetchGplatesCoastlinesSvgPaths,
   fetchPbdbPaleoLocalities,
   fetchPhylopicSilhouette,
+  fetchWikimediaBatchThumbnails,
+  getImmediateTaxonThumbnail,
   getProvenanceLedger,
+  hasResolvedTaxonThumbnail,
+  resolveTaxonThumbnail,
   restorePersistedGraftedNodes,
 } from './services/scientificApiClient.ts';
 import type {
@@ -21,6 +26,7 @@ import type {
   GeologicalPeriodFilter,
   MainStageViewMode,
   PaleoLocality,
+  TaxonMediaThumbnail,
   TaxonomicRank,
 } from './types/lineage.ts';
 
@@ -287,6 +293,270 @@ function matchesTimeAndLevelFilters(node: CladeNode): boolean {
   return true;
 }
 
+function getAncestorIdsForNode(cladeId: string): string[] {
+  return getAncestorChain(cladeId).map((n) => n.id);
+}
+
+function getSourceBadgeText(thumb: TaxonMediaThumbnail): string {
+  if (thumb.source === 'WikimediaCommons') return 'CC/Wiki';
+  if (thumb.source === 'PhyloPic') return 'PhyloPic';
+  return 'CC0';
+}
+
+function getImgClassForThumb(thumb: TaxonMediaThumbnail): string {
+  if (thumb.source === 'PhyloPic') return 'taxon-thumb-img is-phylopic';
+  if (thumb.isSilhouette) return 'taxon-thumb-img is-silhouette';
+  return 'taxon-thumb-img';
+}
+
+export type TemporalPresentationState = 'extant' | 'unoriginated' | 'extinct';
+
+/**
+ * Evaluates whether a taxon is extant (alive), not yet originated (grayed out),
+ * or already extinct (red-tinted) relative to the active period filter or scrubbed timeline horizon.
+ */
+function getTaxonTemporalStatus(node: CladeNode): {
+  status: TemporalPresentationState;
+  shortBadge: string;
+  label: string;
+} {
+  const fad = node.stratigraphy.earlyAgeMa;
+  const lad = node.stratigraphy.lateAgeMa;
+
+  if (state.periodFilter !== 'all') {
+    const [periodStartMa, periodEndMa] = PERIOD_BOUNDS[state.periodFilter];
+    if (periodEndMa > fad) {
+      return {
+        status: 'unoriginated',
+        shortBadge: '⏳ PRE',
+        label: `Did not exist yet in ${state.periodFilter} (originated later at ${fad} Ma)`,
+      };
+    }
+    if (periodStartMa < lad || (lad === 0 && node.extinct && periodStartMa < 0)) {
+      return {
+        status: 'extinct',
+        shortBadge: '† EXT',
+        label: `Already extinct by ${state.periodFilter} (last appearance at ${lad} Ma)`,
+      };
+    }
+    return {
+      status: 'extant',
+      shortBadge: '● LIVE',
+      label: `Extant / Active during ${state.periodFilter} (${fad}–${lad} Ma)`,
+    };
+  }
+
+  const horizonMa = state.scrubbedAgeMa;
+  if (horizonMa > fad) {
+    return {
+      status: 'unoriginated',
+      shortBadge: '⏳ PRE',
+      label: `Did not exist yet at ${horizonMa} Ma (originated at ${fad} Ma)`,
+    };
+  }
+  if (horizonMa < lad || (horizonMa === 0 && node.extinct && lad === 0)) {
+    return {
+      status: 'extinct',
+      shortBadge: '† EXT',
+      label: `Already extinct by ${horizonMa} Ma (extinct at ${lad} Ma)`,
+    };
+  }
+  return {
+    status: 'extant',
+    shortBadge: '● LIVE',
+    label: `Extant / Active at ${horizonMa} Ma (${fad}–${lad} Ma)`,
+  };
+}
+
+function renderTaxonThumbHtml(
+  node: CladeNode,
+  variant: 'tile' | 'hero' | 'split' = 'tile',
+): string {
+  const ancestorIds = getAncestorIdsForNode(node.id);
+  const thumb = getImmediateTaxonThumbnail(node, ancestorIds);
+  const fallback = getOfflineFallbackThumbnail(node, ancestorIds);
+  const temporal = getTaxonTemporalStatus(node);
+  const needsHydration = !hasResolvedTaxonThumbnail(node.id);
+  const sizePx = variant === 'hero' ? 76 : variant === 'split' ? 56 : 44;
+  const baseFrameClass =
+    variant === 'hero'
+      ? 'taxon-thumb-frame hero-thumb'
+      : variant === 'split'
+        ? 'taxon-thumb-frame split-thumb'
+        : 'taxon-thumb-frame';
+  const frameClass = `${baseFrameClass} temporal-${temporal.status}`;
+  const loadingAttr =
+    variant === 'hero' ? 'loading="eager" fetchpriority="high"' : 'loading="lazy"';
+  const badgeText = getSourceBadgeText(thumb);
+  const badgeClass =
+    thumb.source === 'WikimediaCommons' ? 'taxon-thumb-badge is-photo' : 'taxon-thumb-badge';
+  const tooltip = `${temporal.label} • ${thumb.attribution} (${thumb.license})`.replace(
+    /"/g,
+    '&quot;',
+  );
+
+  return `
+    <div class="${frameClass}" title="${tooltip}" data-temporal-status="${temporal.status}">
+      <span class="taxon-temporal-dot temporal-${temporal.status}">${temporal.shortBadge}</span>
+      <img
+        src="${thumb.imageUrl}"
+        data-fallback-src="${fallback.imageUrl}"
+        data-taxon-thumb-id="${node.id}"
+        ${needsHydration ? 'data-taxon-needs-hydration="true"' : ''}
+        alt="${node.scientificName} thumbnail (${temporal.status})"
+        width="${sizePx}"
+        height="${sizePx}"
+        decoding="async"
+        ${loadingAttr}
+        class="${getImgClassForThumb(thumb)}"
+      />
+      <span class="${badgeClass}" data-taxon-badge-id="${node.id}">${badgeText}</span>
+    </div>
+  `;
+}
+
+const pendingHydrationIds = new Set<string>();
+let hydrationTimerId: ReturnType<typeof setTimeout> | null = null;
+let thumbnailObserver: IntersectionObserver | null = null;
+let prewarmScheduled = false;
+
+function patchTaxonThumbnailInDom(cladeId: string, media: TaxonMediaThumbnail): void {
+  const imgs = document.querySelectorAll<HTMLImageElement>(
+    `img[data-taxon-thumb-id="${cladeId}"]`,
+  );
+  const badges = document.querySelectorAll<HTMLElement>(
+    `span[data-taxon-badge-id="${cladeId}"]`,
+  );
+
+  badges.forEach((badge) => {
+    badge.textContent = getSourceBadgeText(media);
+    badge.classList.toggle('is-photo', media.source === 'WikimediaCommons');
+  });
+
+  imgs.forEach((img) => {
+    img.removeAttribute('data-taxon-needs-hydration');
+    const frame = img.closest<HTMLElement>('.taxon-thumb-frame');
+    if (frame) {
+      const node = CANONICAL_CLADES[cladeId];
+      const tempLabel = node ? `${getTaxonTemporalStatus(node).label} • ` : '';
+      frame.title = `${tempLabel}${media.attribution} (${media.license})`;
+    }
+    if (img.src === media.imageUrl) return;
+
+    const preload = new Image();
+    preload.decoding = 'async';
+    preload.onload = () => {
+      img.src = media.imageUrl;
+      img.className = getImgClassForThumb(media);
+    };
+    preload.src = media.imageUrl;
+  });
+}
+
+async function flushPendingThumbnailHydration(): Promise<void> {
+  hydrationTimerId = null;
+  if (pendingHydrationIds.size === 0) return;
+
+  const ids = Array.from(pendingHydrationIds);
+  pendingHydrationIds.clear();
+
+  const nodes = ids
+    .map((id) => CANONICAL_CLADES[id])
+    .filter((n): n is CladeNode => Boolean(n));
+  if (nodes.length === 0) return;
+
+  try {
+    const batchResolved = await fetchWikimediaBatchThumbnails(nodes, 160);
+    for (const [id, thumb] of batchResolved.entries()) {
+      patchTaxonThumbnailInDom(id, thumb);
+    }
+
+    const missedNodes = nodes.filter((n) => !batchResolved.has(n.id)).slice(0, 3);
+    for (const missed of missedNodes) {
+      const resolved = await resolveTaxonThumbnail(missed, getAncestorIdsForNode(missed.id));
+      patchTaxonThumbnailInDom(missed.id, resolved);
+    }
+  } catch {
+    // Offline fallback SVG silhouettes remain in place seamlessly
+  }
+}
+
+function queueTaxonForHydration(cladeId: string): void {
+  if (hasResolvedTaxonThumbnail(cladeId)) return;
+  pendingHydrationIds.add(cladeId);
+  if (!hydrationTimerId) {
+    hydrationTimerId = setTimeout(() => {
+      void flushPendingThumbnailHydration();
+    }, 45);
+  }
+}
+
+function observeVisibleTaxonThumbnails(): void {
+  document.querySelectorAll<HTMLImageElement>('img[data-fallback-src]').forEach((img) => {
+    img.addEventListener(
+      'error',
+      () => {
+        const fb = img.dataset.fallbackSrc;
+        if (fb && img.src !== fb) {
+          img.src = fb;
+          img.className = 'taxon-thumb-img is-silhouette';
+        }
+      },
+      { once: true },
+    );
+  });
+
+  if (thumbnailObserver) {
+    thumbnailObserver.disconnect();
+  }
+
+  const unhydratedImgs = document.querySelectorAll<HTMLImageElement>(
+    'img[data-taxon-needs-hydration="true"]',
+  );
+  if (unhydratedImgs.length === 0) return;
+
+  if (typeof IntersectionObserver !== 'undefined') {
+    thumbnailObserver = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            const target = entry.target as HTMLImageElement;
+            const cladeId = target.dataset.taxonThumbId;
+            thumbnailObserver?.unobserve(target);
+            if (cladeId) {
+              queueTaxonForHydration(cladeId);
+            }
+          }
+        }
+      },
+      { rootMargin: '180px 0px' },
+    );
+
+    unhydratedImgs.forEach((img) => thumbnailObserver?.observe(img));
+  } else {
+    unhydratedImgs.forEach((img) => {
+      const cladeId = img.dataset.taxonThumbId;
+      if (cladeId) queueTaxonForHydration(cladeId);
+    });
+  }
+
+  if (!prewarmScheduled) {
+    prewarmScheduled = true;
+    setTimeout(() => {
+      const remaining = Object.values(CANONICAL_CLADES).filter(
+        (n) => !hasResolvedTaxonThumbnail(n.id),
+      );
+      if (remaining.length > 0) {
+        void fetchWikimediaBatchThumbnails(remaining, 160).then((batchMap) => {
+          for (const [id, thumb] of batchMap.entries()) {
+            patchTaxonThumbnailInDom(id, thumb);
+          }
+        });
+      }
+    }, 900);
+  }
+}
+
 function selectClade(cladeId: string, options?: { syncPeriod?: boolean }): void {
   const node = CANONICAL_CLADES[cladeId];
   if (!node) return;
@@ -298,11 +568,13 @@ function selectClade(cladeId: string, options?: { syncPeriod?: boolean }): void 
   state.focalSilhouette = null;
   renderApp();
 
-  // Asynchronously resolve PhyloPic silhouette for the selected clade
+  void resolveTaxonThumbnail(node, getAncestorIdsForNode(node.id)).then((thumb) => {
+    patchTaxonThumbnailInDom(node.id, thumb);
+  });
+
   void fetchPhylopicSilhouette(node.scientificName).then((sil) => {
     if (state.selectedCladeId === cladeId && sil) {
       state.focalSilhouette = sil;
-      renderApp();
     }
   });
 }
@@ -401,15 +673,20 @@ function renderLineageZoomStage(focal: CladeNode): string {
                 .map(
                   (anc, idx) => `
                     <div class="clade-card" data-select-clade="${anc.id}" style="border-left:3px solid ${anc.stratigraphy.icsColorHex};">
-                      <div style="display:flex;justify-content:space-between;align-items:center;gap:0.4rem;">
-                        <span style="font-size:0.82rem;"><strong>${idx + 1}. ${anc.scientificName}</strong></span>
-                        <span class="badge">${anc.rank}</span>
-                      </div>
-                      <div style="font-size:0.75rem;color:var(--text-muted);margin-top:0.15rem;">
-                        ${anc.commonName} &bull; ${anc.stratigraphy.earlyAgeMa}–${anc.stratigraphy.lateAgeMa} Ma
-                      </div>
-                      <div style="font-size:0.72rem;color:var(--accent-cyan);margin-top:0.22rem;">
-                        🧬 ${anc.diagnosticTraits[0] ?? ''}
+                      <div class="clade-card-row">
+                        ${renderTaxonThumbHtml(anc, 'tile')}
+                        <div class="clade-card-body">
+                          <div style="display:flex;justify-content:space-between;align-items:center;gap:0.4rem;">
+                            <span style="font-size:0.82rem;"><strong>${idx + 1}. ${anc.scientificName}</strong></span>
+                            <span class="badge">${anc.rank}</span>
+                          </div>
+                          <div style="font-size:0.75rem;color:var(--text-muted);margin-top:0.15rem;">
+                            ${anc.commonName} &bull; ${anc.stratigraphy.earlyAgeMa}–${anc.stratigraphy.lateAgeMa} Ma
+                          </div>
+                          <div style="font-size:0.72rem;color:var(--accent-cyan);margin-top:0.22rem;">
+                            🧬 ${anc.diagnosticTraits[0] ?? ''}
+                          </div>
+                        </div>
                       </div>
                     </div>
                   `,
@@ -426,20 +703,13 @@ function renderLineageZoomStage(focal: CladeNode): string {
         </div>
 
         <div class="focal-hero-card">
-          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:0.65rem;flex-wrap:wrap;">
-            <div style="flex:1;">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:0.75rem;flex-wrap:wrap;">
+            ${renderTaxonThumbHtml(focal, 'hero')}
+            <div style="flex:1;min-width:170px;">
               <span class="badge" style="background:var(--accent-cyan);color:#090d16;">SELECTED ${focal.rank.toUpperCase()}</span>
               <h2 style="font-size:1.25rem;margin-top:0.25rem;"><em>${focal.scientificName}</em></h2>
               <div style="font-size:0.86rem;color:var(--text-muted);">${focal.commonName}</div>
             </div>
-            ${
-              state.focalSilhouette
-                ? `<div style="background:rgba(255,255,255,0.92);padding:0.35rem;border-radius:8px;display:flex;flex-direction:column;align-items:center;" title="${state.focalSilhouette.attribution}">
-                    <img src="${state.focalSilhouette.imageUrl}" alt="${focal.scientificName} silhouette" style="height:48px;width:auto;object-fit:contain;" />
-                    <span style="font-size:0.58rem;color:#0f172a;font-weight:700;">PhyloPic</span>
-                   </div>`
-                : ''
-            }
             <div style="text-align:right;">
               <span class="badge" style="background:${focal.stratigraphy.icsColorHex}33;color:${focal.stratigraphy.icsColorHex};font-size:0.78rem;">
                 ${focal.stratigraphy.earlyAgeMa}–${focal.stratigraphy.lateAgeMa} Ma (${focal.stratigraphy.period})
@@ -521,11 +791,16 @@ function renderLineageZoomStage(focal: CladeNode): string {
                     .map(
                       (sis) => `
                         <div class="clade-card" data-select-clade="${sis.id}" style="border-left:3px solid var(--accent-emerald);">
-                          <div style="display:flex;justify-content:space-between;align-items:center;">
-                            <strong><em>${sis.scientificName}</em></strong>
-                            <span class="badge" style="color:var(--accent-emerald);">Sister ${sis.rank} (${sis.stratigraphy.earlyAgeMa}–${sis.stratigraphy.lateAgeMa} Ma)</span>
+                          <div class="clade-card-row">
+                            ${renderTaxonThumbHtml(sis, 'tile')}
+                            <div class="clade-card-body">
+                              <div style="display:flex;justify-content:space-between;align-items:center;">
+                                <strong><em>${sis.scientificName}</em></strong>
+                                <span class="badge" style="color:var(--accent-emerald);">Sister ${sis.rank} (${sis.stratigraphy.earlyAgeMa}–${sis.stratigraphy.lateAgeMa} Ma)</span>
+                              </div>
+                              <div style="font-size:0.76rem;color:var(--text-muted);margin-top:0.15rem;">${sis.commonName}</div>
+                            </div>
                           </div>
-                          <div style="font-size:0.76rem;color:var(--text-muted);margin-top:0.15rem;">${sis.commonName}</div>
                         </div>
                       `,
                     )
@@ -547,12 +822,17 @@ function renderLineageZoomStage(focal: CladeNode): string {
                     .map(
                       (c) => `
                         <div class="clade-card" data-select-clade="${c.node.id}" style="border-left:3px solid var(--accent-amber);">
-                          <div style="display:flex;justify-content:space-between;align-items:center;gap:0.4rem;">
-                            <strong><em>${c.node.scientificName}</em></strong>
-                            <span class="badge" style="color:var(--accent-amber);">${c.relationLabel}</span>
-                          </div>
-                          <div style="font-size:0.75rem;color:var(--text-muted);margin-top:0.15rem;">
-                            ${c.node.commonName} (${c.node.stratigraphy.earlyAgeMa}–${c.node.stratigraphy.lateAgeMa} Ma)
+                          <div class="clade-card-row">
+                            ${renderTaxonThumbHtml(c.node, 'tile')}
+                            <div class="clade-card-body">
+                              <div style="display:flex;justify-content:space-between;align-items:center;gap:0.4rem;">
+                                <strong><em>${c.node.scientificName}</em></strong>
+                                <span class="badge" style="color:var(--accent-amber);">${c.relationLabel}</span>
+                              </div>
+                              <div style="font-size:0.75rem;color:var(--text-muted);margin-top:0.15rem;">
+                                ${c.node.commonName} (${c.node.stratigraphy.earlyAgeMa}–${c.node.stratigraphy.lateAgeMa} Ma)
+                              </div>
+                            </div>
                           </div>
                         </div>
                       `,
@@ -593,16 +873,21 @@ function renderLineageZoomStage(focal: CladeNode): string {
                       data-select-clade="${desc.id}"
                       style="margin-left:${Math.min(depth - 1, 4) * 0.65}rem;border-left:3px solid ${desc.stratigraphy.icsColorHex};"
                     >
-                      <div style="display:flex;justify-content:space-between;align-items:center;gap:0.35rem;">
-                        <span style="font-size:0.82rem;">
-                          <span style="color:var(--accent-amber);">&rdsh;</span>
-                          <strong><em>${desc.scientificName}</em></strong>
-                        </span>
-                        <span class="badge">${desc.rank}</span>
-                      </div>
-                      <div style="font-size:0.74rem;color:var(--text-muted);margin-top:0.15rem;">
-                        ${desc.commonName} &bull; ${desc.stratigraphy.earlyAgeMa}–${desc.stratigraphy.lateAgeMa} Ma
-                        ${desc.extinct ? '' : ' <strong style="color:var(--accent-emerald);">&bull; Living Descendant</strong>'}
+                      <div class="clade-card-row">
+                        ${renderTaxonThumbHtml(desc, 'tile')}
+                        <div class="clade-card-body">
+                          <div style="display:flex;justify-content:space-between;align-items:center;gap:0.35rem;">
+                            <span style="font-size:0.82rem;">
+                              <span style="color:var(--accent-amber);">&rdsh;</span>
+                              <strong><em>${desc.scientificName}</em></strong>
+                            </span>
+                            <span class="badge">${desc.rank}</span>
+                          </div>
+                          <div style="font-size:0.74rem;color:var(--text-muted);margin-top:0.15rem;">
+                            ${desc.commonName} &bull; ${desc.stratigraphy.earlyAgeMa}–${desc.stratigraphy.lateAgeMa} Ma
+                            ${desc.extinct ? '' : ' <strong style="color:var(--accent-emerald);">&bull; Living Descendant</strong>'}
+                          </div>
+                        </div>
                       </div>
                     </div>
                   `,
@@ -658,16 +943,21 @@ function renderLevelMatrix(focal: CladeNode): string {
                             data-select-clade="${n.id}"
                             style="${isInChain && !isSelected ? 'border-color:rgba(56,189,248,0.55);' : ''}"
                           >
-                            <div style="display:flex;justify-content:space-between;align-items:center;gap:0.3rem;">
-                              <strong><em>${n.scientificName}</em></strong>
-                              <span class="badge">${n.rank}</span>
-                            </div>
-                            <div style="font-size:0.74rem;color:var(--text-muted);margin-top:0.15rem;">${n.commonName}</div>
-                            <div class="badge-row">
-                              <span class="badge" style="background:${n.stratigraphy.icsColorHex}33;color:${n.stratigraphy.icsColorHex};">
-                                ${n.stratigraphy.earlyAgeMa}–${n.stratigraphy.lateAgeMa} Ma (${n.stratigraphy.period})
-                              </span>
-                              ${n.extinct ? '<span class="badge" style="color:var(--accent-rose);">† Extinct</span>' : '<span class="badge" style="color:var(--accent-emerald);">● Extant</span>'}
+                            <div class="clade-card-row">
+                              ${renderTaxonThumbHtml(n, 'tile')}
+                              <div class="clade-card-body">
+                                <div style="display:flex;justify-content:space-between;align-items:center;gap:0.3rem;">
+                                  <strong><em>${n.scientificName}</em></strong>
+                                  <span class="badge">${n.rank}</span>
+                                </div>
+                                <div style="font-size:0.74rem;color:var(--text-muted);margin-top:0.15rem;">${n.commonName}</div>
+                                <div class="badge-row">
+                                  <span class="badge" style="background:${n.stratigraphy.icsColorHex}33;color:${n.stratigraphy.icsColorHex};">
+                                    ${n.stratigraphy.earlyAgeMa}–${n.stratigraphy.lateAgeMa} Ma (${n.stratigraphy.period})
+                                  </span>
+                                  ${n.extinct ? '<span class="badge" style="color:var(--accent-rose);">† Extinct</span>' : '<span class="badge" style="color:var(--accent-emerald);">● Extant</span>'}
+                                </div>
+                              </div>
                             </div>
                           </div>
                         `;
@@ -827,6 +1117,9 @@ function renderSisterCladeSplits(): string {
     `,
   ).join('');
 
+  const leftNode = CANONICAL_CLADES[activeSplit.leftBranch.cladeId];
+  const rightNode = CANONICAL_CLADES[activeSplit.rightBranch.cladeId];
+
   return `
     <div style="display:flex;flex-direction:column;gap:0.75rem;">
       <div>
@@ -841,7 +1134,10 @@ function renderSisterCladeSplits(): string {
       </div>
       <div class="split-grid">
         <div class="split-branch">
-          <h3 style="color:var(--accent-cyan);font-size:0.98rem;">👈 ${activeSplit.leftBranch.label}</h3>
+          <div style="display:flex;align-items:center;gap:0.65rem;">
+            ${leftNode ? renderTaxonThumbHtml(leftNode, 'split') : ''}
+            <h3 style="color:var(--accent-cyan);font-size:0.98rem;">👈 ${activeSplit.leftBranch.label}</h3>
+          </div>
           <ul style="padding-left:1.1rem;font-size:0.8rem;line-height:1.5;margin-top:0.45rem;">
             ${activeSplit.leftBranch.keySynapomorphies.map((t) => `<li>${t}</li>`).join('')}
           </ul>
@@ -852,7 +1148,10 @@ function renderSisterCladeSplits(): string {
           </button>
         </div>
         <div class="split-branch">
-          <h3 style="color:var(--accent-amber);font-size:0.98rem;">👉 ${activeSplit.rightBranch.label}</h3>
+          <div style="display:flex;align-items:center;gap:0.65rem;">
+            ${rightNode ? renderTaxonThumbHtml(rightNode, 'split') : ''}
+            <h3 style="color:var(--accent-amber);font-size:0.98rem;">👉 ${activeSplit.rightBranch.label}</h3>
+          </div>
           <ul style="padding-left:1.1rem;font-size:0.8rem;line-height:1.5;margin-top:0.45rem;">
             ${activeSplit.rightBranch.keySynapomorphies.map((t) => `<li>${t}</li>`).join('')}
           </ul>
@@ -1173,6 +1472,11 @@ function renderApp(): void {
       <span style="color:var(--text-muted);font-size:0.75rem;">
         (${activeTimeMatches.length} active at ${state.scrubbedAgeMa} Ma)
       </span>
+      <span style="display:inline-flex;align-items:center;gap:0.35rem;margin-left:0.25rem;font-size:0.7rem;">
+        <span class="badge badge-emerald" title="Images appear in full color when the taxon existed during the selected period/time">● Color = Extant in Period</span>
+        <span class="badge" style="color:#94a3b8;border-color:rgba(148,163,184,0.4);" title="Images appear grayscale when the taxon had not yet evolved at this period/time">⏳ Gray = Not Yet Evolved</span>
+        <span class="badge badge-crimson" title="Images appear crimson red when the taxon was already extinct by this period/time">† Red = Extinct by Period</span>
+      </span>
     </div>
     <div style="display:flex;gap:0.3rem;flex-wrap:wrap;">
       <button class="crumb-chip ${state.scrubbedAgeMa >= 2000 ? 'active' : ''}" data-age-preset="4200">4,200 Ma LUCA</button>
@@ -1199,6 +1503,7 @@ function renderApp(): void {
       mainStageEl.innerHTML = `${mainStageHtml}${securityDrawerHtml}`;
       timelineHeaderEl.innerHTML = timelineHeaderHtml;
       bindEvents(focal, true);
+      observeVisibleTaxonThumbnails();
       return;
     }
   }
@@ -1236,6 +1541,7 @@ function renderApp(): void {
   `;
 
   bindEvents(focal, false);
+  observeVisibleTaxonThumbnails();
 }
 
 function positionPopoverFallback(triggerEl: HTMLElement, popoverEl: HTMLElement): void {
@@ -1469,6 +1775,7 @@ function bindEvents(focal: CladeNode, skipSliderBind = false): void {
             if (id) selectClade(id);
           });
         });
+        observeVisibleTaxonThumbnails();
       }
     }
   });
