@@ -1,13 +1,19 @@
-import type { CladeNode, ExplorerState } from '../types/lineage.ts';
+import type { CladeNode, ExplorerState, PaleoLocality } from '../types/lineage.ts';
 import { getPaleogeographyEraData } from '../views/paleoOutlines.ts';
 
 interface MapSvgContentProps {
   focal: CladeNode;
   state: ExplorerState;
   isMini?: boolean;
+  onSelectLocality?: (loc: PaleoLocality) => void;
 }
 
-function MapSvgContent({ focal, state, isMini = false }: MapSvgContentProps) {
+function MapSvgContent({
+  focal,
+  state,
+  isMini = false,
+  onSelectLocality,
+}: MapSvgContentProps) {
   const eraData = getPaleogeographyEraData(state.scrubbedAgeMa);
 
   return (
@@ -89,7 +95,27 @@ function MapSvgContent({ focal, state, isMini = false }: MapSvgContentProps) {
         const radius = isMini ? (isFocalMatch ? '5.5' : '3.5') : isFocalMatch ? '7.5' : '5';
 
         return (
-          <g key={loc.occurrenceId}>
+          <g
+            key={loc.occurrenceId}
+            style={{ cursor: !isMini && onSelectLocality ? 'pointer' : 'default' }}
+            role={!isMini && onSelectLocality ? 'button' : undefined}
+            tabIndex={!isMini && onSelectLocality ? 0 : undefined}
+            onClick={(e) => {
+              if (!isMini && onSelectLocality) {
+                e.stopPropagation();
+                onSelectLocality(loc);
+              }
+            }}
+            onKeyDown={(e) => {
+              if (!isMini && onSelectLocality && (e.key === 'Enter' || e.key === ' ')) {
+                e.preventDefault();
+                onSelectLocality(loc);
+              }
+            }}
+          >
+            <title>
+              {`${loc.taxonName} (${loc.ageMa} Ma)${loc.formation ? ` — ${loc.formation}` : ''} • Paleo: ${loc.paleoLat.toFixed(1)}°, ${loc.paleoLng.toFixed(1)}° (Click to focus taxon)`}
+            </title>
             <circle
               cx={cx.toFixed(1)}
               cy={cy.toFixed(1)}
@@ -168,6 +194,7 @@ export interface PaleoMapPopoverProps {
   onFetchPbdb: () => void;
   onFetchGplates: () => void;
   onClosePopover: () => void;
+  onSelectLocality?: (loc: PaleoLocality) => void;
 }
 
 export function PaleoMapPopover({
@@ -176,6 +203,7 @@ export function PaleoMapPopover({
   onFetchPbdb,
   onFetchGplates,
   onClosePopover,
+  onSelectLocality,
 }: PaleoMapPopoverProps) {
   const eraData = getPaleogeographyEraData(state.scrubbedAgeMa);
 
@@ -262,7 +290,12 @@ export function PaleoMapPopover({
             role="img"
             aria-label={`Equirectangular paleogeographic world map at ${state.scrubbedAgeMa} Ma`}
           >
-            <MapSvgContent focal={focal} state={state} isMini={false} />
+            <MapSvgContent
+              focal={focal}
+              state={state}
+              isMini={false}
+              onSelectLocality={onSelectLocality}
+            />
           </svg>
         </div>
 

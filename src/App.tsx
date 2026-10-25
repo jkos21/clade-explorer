@@ -27,6 +27,7 @@ import {
 import {
   formatExplorerUrlSearch,
   parseExplorerUrlSearch,
+  resolveCladeIdFromParam,
 } from './domain/urlState.ts';
 import {
   ALLOWED_SCIENTIFIC_HOSTS,
@@ -619,6 +620,21 @@ export function App() {
             void handleFetchGplates();
           }}
           onClosePopover={closeMapPopover}
+          onSelectLocality={(loc) => {
+            closeMapPopover();
+            const targetId =
+              (loc.cladeId && CANONICAL_CLADES[loc.cladeId] ? loc.cladeId : null) ??
+              resolveCladeIdFromParam(loc.taxonName);
+            if (targetId) {
+              selectClade(targetId, { syncPeriod: true });
+            } else {
+              void fetchAndGraftPbdbTaxon(loc.taxonName).then((grafted) => {
+                if (grafted) {
+                  selectClade(grafted.id, { syncPeriod: true });
+                }
+              });
+            }
+          }}
         />
       </div>
 
