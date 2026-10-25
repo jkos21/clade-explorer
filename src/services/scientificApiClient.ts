@@ -138,7 +138,8 @@ export async function auditedScientificFetch<T>(
   init?: RequestInit,
 ): Promise<{ data: T; provenance: ProvenanceRecord }> {
   const validatedUrl = assertAllowedUrl(rawUrl);
-  const cacheKey = `${init?.method ?? 'GET'}:${validatedUrl.toString()}`;
+  const bodySuffix = typeof init?.body === 'string' ? `:${init.body}` : '';
+  const cacheKey = `${init?.method ?? 'GET'}:${validatedUrl.toString()}${bodySuffix}`;
 
   if (memoryResponseCache.has(cacheKey)) {
     const provenance: ProvenanceRecord = {
@@ -654,6 +655,114 @@ export async function fetchPhylopicSilhouette(
     silhouetteCache.set(clean, null);
     return null;
   }
+}
+
+export interface OtolMrcaResult {
+  mrcaName: string;
+  mrcaRank: string;
+  ottId?: number;
+  matchedLocalCladeId?: string;
+}
+
+/**
+ * Resolves two taxa via Open Tree of Life v3 TNRS (`tnrs/match_names`) and queries
+ * `tree_of_life/mrca` for their synthetic-tree Most Recent Common Ancestor.
+ */
+export async function fetchOtolSyntheticMrca(
+  taxonA: CladeNode,
+  taxonB: CladeNode,
+): Promise<OtolMrcaResult | null> {
+  const nameA = cleanTaxonQueryName(taxonA.scientificName);
+  const nameB = cleanTaxonQueryName(taxonB.scientificName);
+  if (!nameA || !nameB) return null;
+
+  interface OtolTnrsResponse {
+    results?: {
+      name?: string;
+      matches?: {
+        taxon?: {
+          ott_id?: number;
+          name?: string;
+          rank?: string;
+        };
+      }[];
+    }[];
+  }
+
+  let ottIdA = taxonA.ottId;
+  let ottIdB = taxonB.ottId;
+
+  if (!ottIdA || !ottIdB) {
+    const { data: tnrsData } = await auditedScientificFetch<OtolTnrsResponse>(
+      'OpenTreeOfLife',
+      'https://api.opentreeoflife.org/v3/tnrs/match_names',
+      'CC0 1.0 (Open Tree of Life v3 TNRS)',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ names: [nameA, nameB], do_approximate_matching: false }),
+      },
+    );
+    const results = tnrsData.results ?? [];
+    for (const r of results) {
+      const matchedOtt = r.matches?.[0]?.taxon?.ott_id;
+      if (!matchedOtt) continue;
+      if (r.name?.toLowerCase() === nameA.toLowerCase()) ottIdA = matchedOtt;
+      if (r.name?.toLowerCase() === nameB.toLowerCase()) ottIdB = matchedOtt;
+    }
+    if (!ottIdA && results[0]?.matches?.[0]?.taxon?.ott_id) {
+      ottIdA = results[0].matches[0].taxon.ott_id;
+    }
+    if (!ottIdB && results[1]?.matches?.[0]?.taxon?.ott_id) {
+      ottIdB = results[1].matches[0].taxon.ott_id;
+    }
+  }
+
+  if (!ottIdA || !ottIdB) return null;
+
+  interface OtolMrcaResponse {
+    mrca?: {
+      node_id?: string;
+      taxon?: {
+        ott_id?: number;
+        name?: string;
+        rank?: string;
+      };
+    };
+    nearest_taxon?: {
+      ott_id?: number;
+      name?: string;
+      rank?: string;
+    };
+  }
+
+  const { data: mrcaData } = await auditedScientificFetch<OtolMrcaResponse>(
+    'OpenTreeOfLife',
+    'https://api.opentreeoflife.org/v3/tree_of_life/mrca',
+    'CC0 1.0 (Open Tree of Life v3 Synthetic Tree)',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ott_ids: [ottIdA, ottIdB] }),
+    },
+  );
+
+  const taxonObj = mrcaData.mrca?.taxon ?? mrcaData.nearest_taxon;
+  const mrcaName = taxonObj?.name ?? mrcaData.mrca?.node_id;
+  if (!mrcaName) return null;
+
+  const mrcaRank = taxonObj?.rank || 'clade';
+  const ottId = taxonObj?.ott_id;
+  const matchedLocal = Object.values(CANONICAL_CLADES).find((c) =>
+    c.scientificName.toLowerCase().includes(mrcaName.toLowerCase()),
+  );
+
+  return {
+    mrcaName,
+    mrcaRank,
+    ottId,
+    matchedLocalCladeId: matchedLocal?.id,
+  };
 }
 
 // ============================================================================

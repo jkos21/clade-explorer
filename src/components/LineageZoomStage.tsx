@@ -1,4 +1,4 @@
-import { Fragment } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { CANONICAL_CLADES } from '../data/canonicalSplits.ts';
 import {
   computeMrca,
@@ -6,6 +6,10 @@ import {
   getAncestorChain,
   getNearNeighbors,
 } from '../domain/phylogeny.ts';
+import {
+  type OtolMrcaResult,
+  fetchOtolSyntheticMrca,
+} from '../services/scientificApiClient.ts';
 import type { CladeNode, ExplorerState } from '../types/lineage.ts';
 import { TaxonThumb } from './TaxonThumb.tsx';
 
@@ -22,6 +26,9 @@ export function LineageZoomStage({
   onSelectClade,
   onChangeCompareClade,
 }: LineageZoomStageProps) {
+  const [otolMrca, setOtolMrca] = useState<OtolMrcaResult | null>(null);
+  const [otolLoading, setOtolLoading] = useState(false);
+
   const ancestors = getAncestorChain(focal.id);
   const directAncestors = ancestors.slice(0, -1);
   const immediateParent = directAncestors[directAncestors.length - 1] ?? null;
@@ -32,6 +39,10 @@ export function LineageZoomStage({
   const compareTarget =
     CANONICAL_CLADES[state.compareCladeId] ?? CANONICAL_CLADES['species_homo_sapiens'];
   const mrcaNode = computeMrca(focal.id, compareTarget.id);
+
+  useEffect(() => {
+    setOtolMrca(null);
+  }, [focal.id, compareTarget.id]);
 
   const svgParentName = immediateParent ? immediateParent.scientificName : 'Origin of Life';
   const svgSisters = immediateSisters.slice(0, 3);
@@ -138,10 +149,10 @@ export function LineageZoomStage({
             ))}
           </select>
         </div>
-        <div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
           {mrcaNode ? (
             <>
-              Shared Common Ancestor:{' '}
+              <span>Shared Common Ancestor:</span>
               <button
                 type="button"
                 className="crumb-chip active"
@@ -153,7 +164,46 @@ export function LineageZoomStage({
               </button>
             </>
           ) : (
-            'Traces to LUCA (~4,200 Ma)'
+            <span>Traces to LUCA (~4,200 Ma)</span>
+          )}
+          {otolMrca ? (
+            <button
+              type="button"
+              className="crumb-chip"
+              style={{ borderColor: 'var(--accent-emerald)', color: 'var(--accent-emerald)' }}
+              title="Verified via Open Tree of Life v3 Synthetic Tree"
+              onClick={() => {
+                if (otolMrca.matchedLocalCladeId) {
+                  onSelectClade(otolMrca.matchedLocalCladeId);
+                }
+              }}
+            >
+              🌳 OTOL v3 MRCA: <strong>{otolMrca.mrcaName}</strong> ({otolMrca.mrcaRank}
+              {otolMrca.ottId ? `, ott${otolMrca.ottId}` : ''})
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="action-pill"
+              id="btn-verify-otol-mrca"
+              disabled={otolLoading}
+              title="Query Open Tree of Life v3 (api.opentreeoflife.org) synthetic tree for MRCA"
+              onClick={() => {
+                setOtolLoading(true);
+                void fetchOtolSyntheticMrca(focal, compareTarget)
+                  .then((res) => {
+                    if (res) setOtolMrca(res);
+                  })
+                  .catch(() => {
+                    // Offline fallback: canonical MRCA remains displayed
+                  })
+                  .finally(() => {
+                    setOtolLoading(false);
+                  });
+              }}
+            >
+              {otolLoading ? '⏳ Querying OTOL v3...' : '🌐 Verify OTOL v3'}
+            </button>
           )}
         </div>
       </div>
@@ -322,26 +372,45 @@ export function LineageZoomStage({
                 letterSpacing: '0.05em',
               }}
             >
-              Local Cladogram Slice (Parent &rarr; Focal + Sister Lineages &rarr; Immediate
-              Children)
+              Local Cladogram Slice (Click Any Parent, Sister, or Child Node to Focus)
             </div>
             <svg viewBox="0 0 540 145" style={{ width: '100%', height: 'auto' }}>
-              <rect
-                x="8"
-                y="55"
-                width="125"
-                height="34"
-                rx="6"
-                fill="#192338"
-                stroke="#a78bfa"
-                strokeWidth="1.5"
-              />
-              <text x="16" y="70" fill="#a78bfa" fontSize="9" fontWeight="700">
-                PARENT
-              </text>
-              <text x="16" y="82" fill="#f1f5f9" fontSize="10">
-                {svgParentName.slice(0, 18)}
-              </text>
+              <g
+                style={{ cursor: immediateParent ? 'pointer' : 'default' }}
+                role={immediateParent ? 'button' : undefined}
+                tabIndex={immediateParent ? 0 : undefined}
+                onClick={() => {
+                  if (immediateParent) onSelectClade(immediateParent.id);
+                }}
+                onKeyDown={(e) => {
+                  if (immediateParent && (e.key === 'Enter' || e.key === ' ')) {
+                    e.preventDefault();
+                    onSelectClade(immediateParent.id);
+                  }
+                }}
+              >
+                <title>
+                  {immediateParent
+                    ? `Zoom out to parent ${immediateParent.scientificName} (${immediateParent.rank})`
+                    : 'At root of tree (LUCA)'}
+                </title>
+                <rect
+                  x="8"
+                  y="55"
+                  width="125"
+                  height="34"
+                  rx="6"
+                  fill="#192338"
+                  stroke="#a78bfa"
+                  strokeWidth="1.5"
+                />
+                <text x="16" y="70" fill="#a78bfa" fontSize="9" fontWeight="700">
+                  PARENT
+                </text>
+                <text x="16" y="82" fill="#f1f5f9" fontSize="10">
+                  {svgParentName.slice(0, 18)}
+                </text>
+              </g>
 
               <line x1="133" y1="72" x2="175" y2="72" stroke="#38bdf8" strokeWidth="2" />
               <line x1="175" y1="26" x2="175" y2="118" stroke="#38bdf8" strokeWidth="1.5" />
@@ -370,7 +439,20 @@ export function LineageZoomStage({
                 </text>
               ) : (
                 svgSisters.map((sis, i) => (
-                  <g key={sis.id}>
+                  <g
+                    key={sis.id}
+                    style={{ cursor: 'pointer' }}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => onSelectClade(sis.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onSelectClade(sis.id);
+                      }
+                    }}
+                  >
+                    <title>{`Focus sister lineage ${sis.scientificName} (${sis.commonName})`}</title>
                     <line
                       x1="175"
                       y1={88 + i * 28}
@@ -398,7 +480,20 @@ export function LineageZoomStage({
 
               {svgChildren.length > 0 ? (
                 svgChildren.map((ch, i) => (
-                  <g key={ch.id}>
+                  <g
+                    key={ch.id}
+                    style={{ cursor: 'pointer' }}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => onSelectClade(ch.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onSelectClade(ch.id);
+                      }
+                    }}
+                  >
+                    <title>{`Zoom in to child ${ch.scientificName} (${ch.commonName})`}</title>
                     <line
                       x1="350"
                       y1="42"

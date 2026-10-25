@@ -25,6 +25,11 @@ import {
   matchesSearchQuery,
 } from './domain/phylogeny.ts';
 import {
+  formatExplorerUrlSearch,
+  parseExplorerUrlSearch,
+  resolveCladeIdFromParam,
+} from './domain/urlState.ts';
+import {
   ALLOWED_SCIENTIFIC_HOSTS,
   clearScientificCache,
   fetchAndGraftPbdbTaxon,
@@ -69,7 +74,7 @@ const AGE_PRESETS: { age: number; label: string; isActive: (age: number) => bool
 export function App() {
   const [state, setState] = useState<ExplorerState>(() => {
     const initialNode = CANONICAL_CLADES['species_tyrannosaurus_rex'];
-    return {
+    const baseState: ExplorerState = {
       activeView: 'zoom',
       selectedCladeId: 'species_tyrannosaurus_rex',
       compareCladeId: 'species_falco_peregrinus',
@@ -84,11 +89,18 @@ export function App() {
       showSecurityDrawer: false,
       statusMessage: null,
     };
+    if (typeof window !== 'undefined' && window.location.search) {
+      const fromUrl = parseExplorerUrlSearch(window.location.search);
+      return { ...baseState, ...fromUrl };
+    }
+    return baseState;
   });
 
   const omniBoxRef = useRef<HTMLDivElement | null>(null);
   const nameInputRef = useRef<HTMLInputElement | null>(null);
   const landmarksPopoverRef = useRef<HTMLDivElement | null>(null);
+  const prevNavKeyRef = useRef<string>('');
+  const isPopStateUpdateRef = useRef<boolean>(false);
 
   const openLandmarksPopover = useCallback(() => {
     const popoverEl = landmarksPopoverRef.current as
@@ -218,6 +230,57 @@ export function App() {
       landmarksPopover.removeEventListener('beforetoggle', handleBeforeToggle);
     };
   }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handlePopState = () => {
+      const fromUrl = parseExplorerUrlSearch(window.location.search);
+      isPopStateUpdateRef.current = true;
+      setState((prev) => ({
+        ...prev,
+        ...fromUrl,
+      }));
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const nextSearch = formatExplorerUrlSearch({
+      selectedCladeId: state.selectedCladeId,
+      activeView: state.activeView,
+      scrubbedAgeMa: state.scrubbedAgeMa,
+      periodFilter: state.periodFilter,
+      activeSplitId: state.activeSplitId,
+      compareCladeId: state.compareCladeId,
+    });
+    const navKey = `${state.selectedCladeId}|${state.activeView}|${state.activeSplitId}|${state.compareCladeId}`;
+    if (isPopStateUpdateRef.current) {
+      isPopStateUpdateRef.current = false;
+      prevNavKeyRef.current = navKey;
+      return;
+    }
+    if (window.location.search === nextSearch) {
+      prevNavKeyRef.current = navKey;
+      return;
+    }
+    if (prevNavKeyRef.current && prevNavKeyRef.current !== navKey) {
+      window.history.pushState(null, '', nextSearch);
+    } else {
+      window.history.replaceState(null, '', nextSearch);
+    }
+    prevNavKeyRef.current = navKey;
+  }, [
+    state.selectedCladeId,
+    state.activeView,
+    state.scrubbedAgeMa,
+    state.periodFilter,
+    state.activeSplitId,
+    state.compareCladeId,
+  ]);
 
   const focal: CladeNode =
     CANONICAL_CLADES[state.selectedCladeId] ?? CANONICAL_CLADES['species_tyrannosaurus_rex'];
@@ -435,6 +498,23 @@ export function App() {
           <button
             type="button"
             className="action-pill"
+            id="btn-copy-share-url"
+            title="Copy deep-link URL for current taxon, view, and geological age"
+            onClick={() => {
+              if (typeof window === 'undefined') return;
+              const shareUrl = window.location.href;
+              void navigator.clipboard?.writeText(shareUrl);
+              setState((prev) => ({
+                ...prev,
+                statusMessage: `Copied link for ${focal.scientificName} (${state.scrubbedAgeMa} Ma)!`,
+              }));
+            }}
+          >
+            🔗 Share
+          </button>
+          <button
+            type="button"
+            className="action-pill"
             id="btn-toggle-security"
             onClick={() =>
               setState((prev) => ({ ...prev, showSecurityDrawer: !prev.showSecurityDrawer }))
@@ -540,6 +620,21 @@ export function App() {
             void handleFetchGplates();
           }}
           onClosePopover={closeMapPopover}
+          onSelectLocality={(loc) => {
+            closeMapPopover();
+            const targetId =
+              (loc.cladeId && CANONICAL_CLADES[loc.cladeId] ? loc.cladeId : null) ??
+              resolveCladeIdFromParam(loc.taxonName);
+            if (targetId) {
+              selectClade(targetId, { syncPeriod: true });
+            } else {
+              void fetchAndGraftPbdbTaxon(loc.taxonName).then((grafted) => {
+                if (grafted) {
+                  selectClade(grafted.id, { syncPeriod: true });
+                }
+              });
+            }
+          }}
         />
       </div>
 
