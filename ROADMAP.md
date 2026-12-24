@@ -1,72 +1,99 @@
-# Clade Explorer — Agent Roadmap (Public Launch & Unified PWA Convergence)
+# Clade Explorer — Mobile-First PWA Roadmap
 
-> **Visibility Track:** Currently `PRIVATE` $\rightarrow$ Promote to **`PUBLIC`** after Phase 0 & Phase 1 checks.
-> **Target Domain:** `https://clade.kosterman.com` via AWS S3 + CloudFront + ACM + Route 53 (`REDACTED_ZONE_ID`).
-> **Strategic Vision:** `clade-explorer` and `clade-explorer-mobile` (`jkos21/clade-explorer-mobile`) will **converge into a single installable, responsive PWA** in this repository, serving desktop, Android, and iOS from one codebase.
-> **Org Governance:** Follow [`./ROADMAP.md`](./ROADMAP.md) and repo invariants in [`AGENTS.md`](./AGENTS.md).
-
----
-
-## Agent Mission Brief
-
-When operating in this repository, respect all architectural and scientific API allowlist rules in [`AGENTS.md`](./AGENTS.md) (`npm run verify` must always pass). Execute the phases below in order: clean repo hygiene first, ship `clade.kosterman.com` publicly on AWS, and then drive the unified desktop + mobile PWA merger so `clade-explorer-mobile` can eventually be retired.
+> **Target URL:** `https://clade.kosterman.com`
+> **Product Direction:** One installable, responsive, 100% static client-side PWA (Android, iOS, desktop) treating `clade-explorer-mobile` (`v8.0.2`) as the UX, dataset, and taxonomy source of truth, while integrating web-native deep-time paleogeography, OTOL v3 MRCA verification, offline CC0 silhouettes, URL deep-linking, and provenance auditing.
+> **References:** [`AGENTS.md`](./AGENTS.md) · [`ARCHITECTURE.md`](./ARCHITECTURE.md) · [`docs/PARITY.md`](./docs/PARITY.md)
 
 ---
 
-## Phase 0: Repository & Documentation Hygiene
+## Non-Negotiable Guardrails
 
-- [ ] **0.1 Clean Stale Worktrees & Branches**
-  - Inspect `.worktrees/taxon-thumbnails` (`git worktree list`); verify whether all changes were already merged into `main`, then prune the leftover worktree (`git worktree remove .worktrees/taxon-thumbnails`) and ensure `.worktrees/` is in `.gitignore`.
-- [ ] **0.2 Reconcile `ARCHITECTURE.md` with `AGENTS.md`**
-  - Audit [`ARCHITECTURE.md`](./ARCHITECTURE.md) (which still references an older vanilla TypeScript 4-way split layout) and update it to match the current React 19 3-way synchronized UI, deep-linking (`popstate`), interactive SVG cladogram/paleogeography map nodes, and OTOL v3 MRCA verification documented in [`AGENTS.md`](./AGENTS.md).
-- [ ] **0.3 Pre-Public Security, License & Asset Audit**
-  - Run a full git-history scan (`gitleaks detect --source . -v` and grep for personal emails, local `<local-home>` paths, or account IDs).
-  - Add root `LICENSE` (`MIT`) and verify attribution rendering for CC-BY PhyloPic silhouettes and Wikimedia Commons thumbnails.
+- **Zero backend / zero secrets / zero tracking:** Pure client-side React 19 + TypeScript + Vite. Free, read-only, unauthenticated public scientific APIs only. No analytics, external font CDNs, cookies, accounts, AI calls, or embedded credentials.
+- **Strict allowlist & CSP:** Every external request routes through `src/services/scientificApiClient.ts` against the 13-host allowlist locked in [`src/services/contracts.ts`](./src/services/contracts.ts), logging a structured provenance entry and per-item CC license/attribution.
+- **Verification gate:** `npm run verify` (`tsc --noEmit && npm test && vite build`) must pass on every commit.
+- **Public-repo hygiene:** Never commit cloud identifiers, bucket names, zone IDs, role ARNs, distribution IDs, personal emails, local filesystem paths, or parent-directory links.
 
 ---
 
-## Phase 1: AWS Hosting, CI/CD & Public Promotion (`clade.kosterman.com`)
+## Phase 0: Repository Hygiene, Parity Specification & Shared Contract Lock
 
-- [ ] **1.1 GitHub Actions Verification & Dependabot**
-  - Create `.github/workflows/ci.yml` executing `npm ci && npm run verify` (`tsc --noEmit && node --test && vite build`) on every PR and push to `main`.
+- [x] **0.1 Clean Stale Worktree & Merged Local Branches**
+  - Verified `feat/taxon-thumbnails` was fully merged into `main`, removed the leftover worktree, and deleted all 5 merged local branches.
+- [x] **0.2 Author Mobile-to-PWA Parity Specification**
+  - Created [`docs/PARITY.md`](./docs/PARITY.md) covering every screen/dataset/repository in `clade-explorer-mobile` (`v8.0.2`), 15 `node:test` taxonomy/UI invariants, dataset sizes & TS port strategy, exact 22 endpoint templates + 13 allowlisted HTTPS hosts + CORS/CSP rules, retained web-only features, navigation tree, and non-overlapping parallel workstreams.
+- [x] **0.3 Lock Shared TypeScript Contracts (Type Stubs Only)**
+  - Added pure type-only contract stubs in [`src/domain/contracts.ts`](./src/domain/contracts.ts), [`src/services/contracts.ts`](./src/services/contracts.ts), and [`src/domain/routeContracts.ts`](./src/domain/routeContracts.ts) compatible with Node `--experimental-strip-types`.
+- [x] **0.4 Rewrite `ROADMAP.md` & Reconcile `ARCHITECTURE.md`**
+  - Aligned [`ROADMAP.md`](./ROADMAP.md) and [`ARCHITECTURE.md`](./ARCHITECTURE.md) with the React 19 baseline and mobile-first PWA convergence plan.
+
+---
+
+## Phase 1: Mobile-First Domain, Data, Services & UI Overhaul
+
+Execute via parallel workstreams against the locked Phase 0 contracts (exact file ownership in [`docs/PARITY.md`](./docs/PARITY.md) §6.3):
+
+- [ ] **1.1 Seed Datasets & Discovery Content (`WS-1`)**
+  - Port the 127 mobile seed taxa (71 core animal/root, 25 Xenarthra/sloth, 31 plant/microbe/invertebrate) under `src/data/seedTaxa/` with kebab-case IDs, optional stratigraphic ranges, and Wikimedia CC attribution metadata.
+  - Graft web-only fossil taxa (`homo-denisova`, `homo-floresiensis`, `dimetrodon`, etc.) and maintain legacy underscore ID aliases for deep links.
+  - Port `src/data/discoveryContent.ts` (6 journeys / 42 stops, 14 evolutionary leaps, 12 Who's Closer challenges).
+- [ ] **1.2 Pure Taxonomy Engine & Extinction Invariants (`WS-2`)**
+  - Port `src/domain/extinctionInference.ts` and `src/domain/taxonomyDatabase.ts`: 220+ known extinct clades/genera, living-fossil/relatives text guards, 2-pass `absorbTaxa` aliasing/re-parenting, 3-pass upward/downward extinction propagation (skipping `luca`), 6-key extant-first search ranking, `getAncestryToLuca`, and `computeMrcaComparison`.
+  - Port all taxonomy invariants from `TaxonomyDatabaseTest.kt` into `tests/taxonomyDatabase.test.ts` (`node:test`).
+- [ ] **1.3 13-Host Scientific API Gateway & Online Repository (`WS-3`)**
+  - Expand `src/services/scientificApiClient.ts` to the 13-host allowlist (9 JSON API + 4 media CDN hosts), browser-safe CORS (`origin=*`, no custom `User-Agent`), timeouts, and bounded provenance logging.
+  - Implement `src/services/onlineTaxonomyService.ts` (4-way concurrent iNaturalist + GBIF search, parallel Wikipedia REST summary hydration, `buildAncestryPathToLuca`, sibling/descendant fetch, non-representative diagram filter, per-photo CC license filtering).
+  - Update `src/services/thumbnailService.ts` for attribution propagation and `images.unsplash.com` rejection.
+- [ ] **1.4 Mobile-First Design System & Core Explore UI (`WS-4`)**
+  - Port bio-emerald/cyan/amber dark & light palettes into `src/styles/mobileTheme.css` with accessible distinct light-mode container tokens and `>= 48px` touch targets.
+  - Build `DomainBadge`, `ExtinctionBadge`, `SpeciesImage` (offline CC0 SVG fallback, `CLS = 0`, visible attribution), `BottomModeDock`, `ExploreStage` (`SpeciesSpotlightCard` + `SpatialCrossroadsView` + `ActiveJourneyBanner`), and `LineageCladogramSheet`.
+- [ ] **1.5 Discovery Modes, Overlay Sheets & URL-State Codec (`WS-5`)**
+  - Implement `JourneysScreen` (6 tours, 14 leaps, canonical sister-clade splits), `WhosCloserGameScreen`, `FieldGuideScreen` (mastery progress, 6-domain filter cards, collection tabs, desktop `>= 900px` Rank Matrix lens), `MrcaCompareModal` (+ OTOL v3 verification), `SearchOverlaySheet`, `PaleoMapSheet` (GPlates + PBDB + 4,200→0 Ma scrubber), and `AboutProvenanceSheet`.
+  - Upgrade `src/domain/urlState.ts` to implement `PwaRouteState` + `resolveBackAction`.
+- [ ] **1.6 Seam Integration & Full Verification (Milestone 2)**
+  - Implement `src/state/useCladeExplorerController.ts`, rewire `src/App.tsx`, update `index.html` CSP to the 13-host policy, remove superseded legacy stage components, update `tests/seedIntegrity.test.ts` & `tests/reactRender.test.ts` (including `ExtinctionBadge` visibility assertions), and pass `npm run verify`.
+
+---
+
+## Phase 2: Installable PWA & Touch Ergonomics
+
+- [ ] **2.1 Web App Manifest & Icons**
+  - Add `public/manifest.webmanifest` (`display: "standalone"`, maskable icons, theme colors, start URL).
+  - Add `<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />` and safe-area inset handling across notched devices.
+- [ ] **2.2 Offline Service Worker**
+  - Implement a lightweight Service Worker (Workbox / `vite-plugin-pwa` or minimal hand-rolled `sw.js`) providing offline app-shell caching and bounded stale-while-revalidate caching for scientific API responses and CC-licensed thumbnails.
+- [ ] **2.3 Automated PWA & Accessibility Checks**
+  - Run headless browser Lighthouse PWA and accessibility audits: installable, offline reload works, zero console/CSP errors, `>= 48px` tap targets, and contrast checks in both light and dark modes.
+
+---
+
+## Phase 3: Public-Readiness, Legal Disclaimers, CI & History Scrub
+
+- [ ] **3.1 License, Legal Disclaimers & Attribution Audit**
+  - Add root `LICENSE` (`MIT`).
+  - Polish `README.md` (overview, screenshot, live link, dev commands, attributions, educational/no-warranty/wildlife-safety disclaimer, zero-tracking privacy note).
+  - Confirm `AboutProvenanceSheet` surfaces the same disclaimers, privacy disclosure, MIT license, and live provenance ledger in-app.
+- [ ] **3.2 CI Verification & Dependabot**
+  - Add `.github/workflows/ci.yml` running `npm ci && npm run verify` with required status check name `test-and-syntax`.
   - Add `.github/dependabot.yml` for grouped npm updates.
-- [ ] **1.2 CloudFront CSP Alignment & OIDC Deploy Workflow**
-  - Coordinate with `deployment-config` so the CloudFront Response Headers Policy for `clade.kosterman.com` matches the exact `index.html` Content Security Policy allowlist (Open Tree of Life, Paleobiology Database, GPlates Web Service, Wikimedia/Wikipedia, PhyloPic, and inline/data assets as required—zero analytics or third-party trackers).
-  - Create `.github/workflows/deploy.yml` using keyless GitHub Actions OIDC (`aws-actions/configure-aws-credentials@v4`) to sync `dist/` to `s3://<static-site-bucket>/` (immutable cache headers on `assets/**`, `must-revalidate` on `index.html`) and invalidate CloudFront.
-- [ ] **1.3 Flip Repository to `PUBLIC`**
-  - Polish `README.md` with architecture summary, screenshot, and live `https://clade.kosterman.com` badge.
-  - Flip visibility once `clade.kosterman.com` is live and verified:
-    ```bash
-    gh repo edit jkos21/clade-explorer --visibility public --accept-visibility-change-consequences \
-      --description "Interactive phylogenetic Tree of Life and deep-time 2D paleogeography explorer" \
-      --homepage "https://clade.kosterman.com"
-    ```
-  - Enable GitHub Secret Scanning & Push Protection once public.
+- [ ] **3.3 Full Git-History Scrub & Secret Scan**
+  - Back up the repo, rewrite history with `git filter-repo` to purge legacy infra identifiers, local paths, and parent-directory links, and verify `gitleaks detect --source . -v` plus history grep return zero matches.
 
 ---
 
-## Phase 2: Installable PWA Foundation & Mobile Ergonomics
+## Phase 4: Static CDN Deployment & Live Edge Verification
 
-- [ ] **2.1 Web App Manifest & Service Worker**
-  - Add `public/manifest.webmanifest` (`display: "standalone"`, adaptive icons, theme colors, `viewport-fit=cover` safe-area insets for notched phones/tablets).
-  - Implement a lightweight Service Worker (e.g., `vite-plugin-pwa` / Workbox) providing:
-    - Instant offline app-shell loading.
-    - Stale-while-revalidate IndexedDB/CacheStorage caching for deterministic taxonomy/OTOL/PBDB responses and GPlates coastlines so revisited clades work offline.
-- [ ] **2.2 Touch-First Responsive Layout**
-  - Adapt the 3-way desktop split into a fluid mobile/tablet bottom-sheet or tabbed pane layout (Cladogram $\leftrightarrow$ Deep-Time Map $\leftrightarrow$ Lineage/Taxon Detail) with 48px+ touch targets, pinch-to-zoom SVG/canvas pan gestures, and top status-bar safe-area padding.
+- [ ] **4.1 Provider-Neutral Deploy Workflow**
+  - Add `.github/workflows/deploy.yml` deploying `dist/` via keyless GitHub Actions OIDC and repository secrets (immutable caching on `assets/**`; `max-age=0, must-revalidate` and invalidation on `index.html`, `sw.js`, and `manifest.webmanifest`).
+- [ ] **4.2 Live Edge & Browser Verification (`https://clade.kosterman.com`)**
+  - Confirm `HTTP/2 200` with matching 13-host CSP, `worker-src 'self' blob:`, `manifest-src 'self'`, HSTS, and zero CSP violations or console errors in a real browser.
 
 ---
 
-## Phase 3: Feature Convergence with `clade-explorer-mobile`
+## Phase 5: Device Sign-Off, Public Release & Native App Archival
 
-Port the highest-value mobile features and taxonomy logic from `clade-explorer-mobile` (`v8.0.2`) into this unified web codebase:
-
-- [ ] **3.1 Cross-Repo Parity Audit**
-  - Review the parity spec produced in `clade-explorer-mobile` Phase 2 (or inspect `clade-explorer-mobile/app/src/main/` directly).
-- [ ] **3.2 Taxonomy & Extinction Propagation Enhancements**
-  - Ensure fossil/extinct status inference and upward/downward lineage propagation (e.g., *Archaeopteryx* and stem-group fossil lineages fixed in mobile `v8.0.2`) are unified and covered by `tests/*.test.ts`.
-- [ ] **3.3 Rich Taxon Media & Dual-Taxon MRCA Comparison UX**
-  - Integrate mobile's streamlined two-species MRCA ("How are X and Y related?") flow and iNaturalist / GBIF / Wikipedia summary & wildlife photo cards (updating CSP allowlist strictly if iNaturalist/GBIF read-only endpoints are added).
-- [ ] **3.4 Android & iOS Device Verification $\rightarrow$ Retire Native Repo**
-  - Verify installable PWA performance, offline caching, back-gesture navigation, and deep-link sharing on Google Pixel (Android Chrome) and iOS/iPadOS Safari.
-  - Once parity is signed off, trigger archival of `jkos21/clade-explorer-mobile`.
+- [ ] **5.1 Physical Device Verification**
+  - Verify install, offline mode, back-gesture navigation, and deep-link sharing on Android Chrome and iOS Safari.
+- [ ] **5.2 Flip Repository Public & Harden Settings**
+  - Flip repository visibility to `PUBLIC` with description, homepage `https://clade.kosterman.com`, and topics; enable Secret Scanning, Push Protection, and branch protection (`test-and-syntax`, strict, linear history, squash merges).
+- [ ] **5.3 Retire Native Android Companion**
+  - Add a banner in `clade-explorer-mobile` pointing users to `https://clade.kosterman.com`, complete private-repo archival and credential cleanup, and update portfolio status notes.

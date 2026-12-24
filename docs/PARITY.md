@@ -2,8 +2,7 @@
 
 > **Source of truth:** `clade-explorer-mobile` (`v8.0.2`, `versionCode 10`) defines the feature set, taxonomy invariants, dataset breadth, and mobile-first information architecture for the unified **Clade Explorer PWA** (`https://clade.kosterman.com`).
 > **Scope:** Target architecture for Phase 1–2 convergence. Existing web-only strengths (deep-time PaleoMap, OTOL v3 synthetic MRCA verification, provenance audit log, offline CC0 silhouettes, URL deep-linking) are integrated into the mobile-first experience rather than dropped.
-> **Locked contracts:** [`src/domain/contracts.ts`](../src/domain/contracts.ts) · [`src/services/contracts.ts`](../src/services/contracts.ts) · [`src/domain/routeContracts.ts`](../src/domain/routeContracts.ts)
-> *(Note: relative links stay strictly inside this repository.)*
+> **Locked contracts:** `src/domain/contracts.ts` · `src/services/contracts.ts` · `src/domain/routeContracts.ts`
 
 ---
 
