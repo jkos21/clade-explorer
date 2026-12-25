@@ -24,6 +24,10 @@
     1. **Tests (`tests/*.test.ts`)**: Use `node:test` + `node:assert/strict`, runnable via `node --experimental-strip-types`. Keep pure helper logic in `.ts` modules and use `React.createElement` + `renderToStaticMarkup` (`react-dom/server`) with an in-process `.tsx` loader in `tests/reactRender.test.ts`. Build fixture trees with `tests/fixtures.ts` (`makeNode`, `makeRegistry`) rather than mutating `SEED_TAXA` or `CANONICAL_CLADES`.
 1. **Offline-First Curated Backbone**:
     1. `src/data/seedTaxa/` (127 mobile seed taxa + grafted web fossil additions), `src/data/discoveryContent.ts`, and `src/data/canonicalSplits.ts` must always render immediately with zero network dependency. Live external API calls enrich and expand nodes on demand into the bounded absorbed-taxa cache (`MAX_ABSORBED_TAXA_CACHE = 200`).
+    1. **Bundled Seed Media Precedence & Taxonomic Match Guards**: In `hydrateAbsorbedCache` and `absorbTaxa`, curated same-origin `/images/taxa/*` seed assets (plus `objectPosition` / `heroObjectPosition`) must never be overwritten by stale `localStorage` entries, and non-bundled Wikimedia URLs must normalize through `normalizeWikimediaImageUrl`. Reject `FUZZY`/`NONE` GBIF matches and cross-kingdom mismatches during live enrichment.
+1. **Service Worker Auto-Reload Safety (`src/services/registerServiceWorker.ts`, `src/services/serviceWorkerPolicy.ts`)**:
+    1. Because `public/sw.js` serves navigation HTML network-first, never query `navigator.serviceWorker.controller`'s build ID eagerly on `.register()` resolution (during upgrades the old controller reports `OLD_BUILD_ID` against new HTML and triggers an infinite reload loop).
+    1. Gate `controllerchange` build-ID queries on `hasObservedWorkerUpdate` and route every automatic reload through `shouldAutoReloadForBuildChange` (one-shot `sessionStorage` guard per `incomingBuildId` + `SW_AUTO_RELOAD_COOLDOWN_MS = 15_000`).
 
 ## 2. Security, Privacy & Observability Guardrails
 

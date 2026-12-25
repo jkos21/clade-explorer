@@ -2,10 +2,10 @@
 
 ## 1. Network Boundary & Content Security Policy
 
-1. **Strict Origin Allowlist (13 HTTPS Hosts)**: All runtime network requests are restricted to the `ALLOWED_SCIENTIFIC_HOSTS` set in `src/services/scientificApiClient.ts` (9 JSON API hosts + 4 media CDN hosts):
+1. **Strict Origin Allowlist (14 HTTPS Hosts)**: All runtime network requests are restricted to the `ALLOWED_SCIENTIFIC_HOSTS` set in `src/services/scientificApiClient.ts` (9 JSON API hosts + 5 media CDN hosts):
     1. `api.inaturalist.org` (iNaturalist Taxa & Observations API, CC0/CC-BY/CC-BY-NC photos with `license_code != null`)
     1. `api.gbif.org` (GBIF Backbone Taxonomy)
-    1. `en.wikipedia.org` (Wikipedia REST summaries & MediaWiki `pageimages` with `origin=*`)
+    1. `en.wikipedia.org` (MediaWiki Action API `pageimages` with `pilicense=free` and `origin=*`)
     1. `commons.wikimedia.org` (Wikimedia Commons search & `extmetadata` license/artist tags with `origin=*`)
     1. `paleobiodb.org` (Paleobiology Database Data Service v1.2)
     1. `api.opentreeoflife.org` (Open Tree of Life API v3 TNRS & MRCA)
@@ -13,9 +13,12 @@
     1. `api.phylopic.org` (PhyloPic v2 silhouettes API)
     1. `macrostrat.org` (Macrostrat chronostratigraphic intervals)
     1. `upload.wikimedia.org` (Wikimedia Commons media CDN)
+    1. `thumb.wikimedia.org` (Allowlisted Wikimedia thumbnail host; rewrite runtime `<img>` URLs to `upload.wikimedia.org` via `normalizeWikimediaImageUrl` while CloudFront's HTTP CSP header lacks it)
     1. `images.phylopic.org` (PhyloPic silhouettes CDN)
     1. `inaturalist-open-data.s3.amazonaws.com` (iNaturalist open-data media CDN)
     1. `static.inaturalist.org` (iNaturalist static media CDN)
+1. **HTTP CSP Header vs. `<meta>` CSP Intersection**: Browsers enforce the *intersection* of CloudFront's HTTP `Content-Security-Policy` response header and `index.html`'s `<meta>` CSP. Never rely on a host appearing only in `index.html`—either update CloudFront's Response Headers Policy first or canonicalize runtime URLs to hosts permitted by both.
+1. **Strict Open-License Media Only**: Never include ARR or unlicensed media. Require `pilicense=free` on MediaWiki `pageimages` calls, `license_code != null` on iNaturalist photos, verified CC/PD `extmetadata` on Commons files, and visible per-item license/attribution captions.
 1. **Zero Credentials / Zero Tracking**: Do not introduce API keys, cookies, `localStorage` tracking identifiers, or third-party telemetry SDKs. Never send custom `User-Agent` headers in browser `fetch()` requests.
 1. **Request Isolation**: Every `fetch` request in `scientificApiClient.ts` must attach an `AbortSignal.timeout` guard (8,000 ms default, 10,000 ms for GPlates/OTOL) and sanitize query parameters via `URLSearchParams`.
 
