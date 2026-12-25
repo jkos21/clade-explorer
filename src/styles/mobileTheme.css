@@ -43,11 +43,11 @@
   --extant-green: #10b981;
   --extant-green-text-light: #047857;
   --extant-green-bg-light: #d1fae5;
-  --extant-green-bg-dark: rgba(16, 185, 129, 0.16);
+  --extant-green-bg-dark: #073827;
   --extinct-crimson: #f43f5e;
   --extinct-crimson-text-light: #be123c;
   --extinct-crimson-bg-light: #ffe4e6;
-  --extinct-crimson-bg-dark: rgba(244, 63, 94, 0.18);
+  --extinct-crimson-bg-dark: #4c1122;
   --extinct-amber: #fb923c;
 
   /* Light Mode Active Tokens (Default) */
@@ -132,9 +132,9 @@
     --bio-tertiary-container: var(--bio-amber-container-dark);
     --bio-on-tertiary-container: var(--bio-amber-on-container-dark);
 
-    --extant-text: #34d399;
+    --extant-text: #6ee7b7;
     --extant-bg: var(--extant-green-bg-dark);
-    --extinct-text: #fb7185;
+    --extinct-text: #fda4af;
     --extinct-bg: var(--extinct-crimson-bg-dark);
 
     --glass-bg: rgba(11, 20, 16, 0.68);
@@ -173,9 +173,9 @@
   --bio-tertiary-container: var(--bio-amber-container-dark);
   --bio-on-tertiary-container: var(--bio-amber-on-container-dark);
 
-  --extant-text: #34d399;
+  --extant-text: #6ee7b7;
   --extant-bg: var(--extant-green-bg-dark);
-  --extinct-text: #fb7185;
+  --extinct-text: #fda4af;
   --extinct-bg: var(--extinct-crimson-bg-dark);
 
   --glass-bg: rgba(11, 20, 16, 0.68);
@@ -504,75 +504,75 @@ button {
 }
 
 .domain-badge[data-domain="ANIMAL"] {
-  --domain-badge-fg: #1d4ed8;
-  --domain-badge-bg: rgba(37, 99, 235, 0.12);
-  --domain-badge-border: rgba(29, 78, 216, 0.34);
+  --domain-badge-fg: #1e40af;
+  --domain-badge-bg: #dbeafe;
+  --domain-badge-border: rgba(29, 78, 216, 0.38);
 }
 .domain-badge[data-domain="PLANT"] {
-  --domain-badge-fg: #047857;
-  --domain-badge-bg: rgba(4, 120, 87, 0.12);
-  --domain-badge-border: rgba(4, 120, 87, 0.34);
+  --domain-badge-fg: #065f46;
+  --domain-badge-bg: #d1fae5;
+  --domain-badge-border: rgba(4, 120, 87, 0.38);
 }
 .domain-badge[data-domain="FUNGI"] {
-  --domain-badge-fg: #7e22ce;
-  --domain-badge-bg: rgba(126, 34, 206, 0.12);
-  --domain-badge-border: rgba(126, 34, 206, 0.34);
+  --domain-badge-fg: #6b21a8;
+  --domain-badge-bg: #f3e8ff;
+  --domain-badge-border: rgba(126, 34, 206, 0.38);
 }
 .domain-badge[data-domain="BACTERIA"] {
-  --domain-badge-fg: #be185d;
-  --domain-badge-bg: rgba(190, 24, 93, 0.12);
-  --domain-badge-border: rgba(190, 24, 93, 0.34);
+  --domain-badge-fg: #9d174d;
+  --domain-badge-bg: #fce7f3;
+  --domain-badge-border: rgba(190, 24, 93, 0.38);
 }
 .domain-badge[data-domain="ARCHAEA"] {
   --domain-badge-fg: #92400e;
-  --domain-badge-bg: rgba(180, 83, 9, 0.14);
-  --domain-badge-border: rgba(146, 64, 14, 0.36);
+  --domain-badge-bg: #fef3c7;
+  --domain-badge-border: rgba(146, 64, 14, 0.4);
 }
 .domain-badge[data-domain="PROTIST"] {
-  --domain-badge-fg: #0f766e;
-  --domain-badge-bg: rgba(15, 118, 110, 0.12);
-  --domain-badge-border: rgba(15, 118, 110, 0.34);
+  --domain-badge-fg: #115e59;
+  --domain-badge-bg: #ccfbf1;
+  --domain-badge-border: rgba(15, 118, 110, 0.38);
 }
 .domain-badge[data-domain="ROOT"] {
-  --domain-badge-fg: #4338ca;
-  --domain-badge-bg: rgba(67, 56, 202, 0.12);
-  --domain-badge-border: rgba(67, 56, 202, 0.34);
+  --domain-badge-fg: #3730a3;
+  --domain-badge-bg: #e0e7ff;
+  --domain-badge-border: rgba(67, 56, 202, 0.38);
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .domain-badge[data-domain="ANIMAL"] {
     --domain-badge-fg: #93c5fd;
-    --domain-badge-bg: rgba(59, 130, 246, 0.22);
+    --domain-badge-bg: #172554;
     --domain-badge-border: rgba(147, 197, 253, 0.42);
   }
   :root:not([data-theme="light"]) .domain-badge[data-domain="PLANT"] {
     --domain-badge-fg: #6ee7b7;
-    --domain-badge-bg: rgba(16, 185, 129, 0.22);
+    --domain-badge-bg: #064e3b;
     --domain-badge-border: rgba(110, 231, 183, 0.42);
   }
   :root:not([data-theme="light"]) .domain-badge[data-domain="FUNGI"] {
     --domain-badge-fg: #d8b4fe;
-    --domain-badge-bg: rgba(168, 85, 247, 0.22);
+    --domain-badge-bg: #3b0764;
     --domain-badge-border: rgba(216, 180, 254, 0.42);
   }
   :root:not([data-theme="light"]) .domain-badge[data-domain="BACTERIA"] {
     --domain-badge-fg: #f9a8d4;
-    --domain-badge-bg: rgba(236, 72, 153, 0.22);
+    --domain-badge-bg: #500724;
     --domain-badge-border: rgba(249, 168, 212, 0.42);
   }
   :root:not([data-theme="light"]) .domain-badge[data-domain="ARCHAEA"] {
     --domain-badge-fg: #fcd34d;
-    --domain-badge-bg: rgba(245, 158, 11, 0.22);
+    --domain-badge-bg: #451a03;
     --domain-badge-border: rgba(252, 211, 77, 0.42);
   }
   :root:not([data-theme="light"]) .domain-badge[data-domain="PROTIST"] {
     --domain-badge-fg: #5eead4;
-    --domain-badge-bg: rgba(20, 184, 166, 0.22);
+    --domain-badge-bg: #042f2e;
     --domain-badge-border: rgba(94, 234, 212, 0.42);
   }
   :root:not([data-theme="light"]) .domain-badge[data-domain="ROOT"] {
     --domain-badge-fg: #c7d2fe;
-    --domain-badge-bg: rgba(99, 102, 241, 0.24);
+    --domain-badge-bg: #1e1b4b;
     --domain-badge-border: rgba(199, 210, 254, 0.44);
   }
 }
@@ -580,43 +580,43 @@ button {
 [data-theme="dark"] .domain-badge[data-domain="ANIMAL"],
 .spotlight-hero-stage .domain-badge[data-domain="ANIMAL"] {
   --domain-badge-fg: #93c5fd;
-  --domain-badge-bg: rgba(30, 58, 138, 0.72);
+  --domain-badge-bg: #172554;
   --domain-badge-border: rgba(147, 197, 253, 0.45);
 }
 [data-theme="dark"] .domain-badge[data-domain="PLANT"],
 .spotlight-hero-stage .domain-badge[data-domain="PLANT"] {
   --domain-badge-fg: #6ee7b7;
-  --domain-badge-bg: rgba(6, 78, 59, 0.78);
+  --domain-badge-bg: #064e3b;
   --domain-badge-border: rgba(110, 231, 183, 0.45);
 }
 [data-theme="dark"] .domain-badge[data-domain="FUNGI"],
 .spotlight-hero-stage .domain-badge[data-domain="FUNGI"] {
   --domain-badge-fg: #d8b4fe;
-  --domain-badge-bg: rgba(88, 28, 135, 0.74);
+  --domain-badge-bg: #3b0764;
   --domain-badge-border: rgba(216, 180, 254, 0.45);
 }
 [data-theme="dark"] .domain-badge[data-domain="BACTERIA"],
 .spotlight-hero-stage .domain-badge[data-domain="BACTERIA"] {
   --domain-badge-fg: #f9a8d4;
-  --domain-badge-bg: rgba(131, 24, 67, 0.74);
+  --domain-badge-bg: #500724;
   --domain-badge-border: rgba(249, 168, 212, 0.45);
 }
 [data-theme="dark"] .domain-badge[data-domain="ARCHAEA"],
 .spotlight-hero-stage .domain-badge[data-domain="ARCHAEA"] {
   --domain-badge-fg: #fcd34d;
-  --domain-badge-bg: rgba(120, 53, 15, 0.78);
+  --domain-badge-bg: #451a03;
   --domain-badge-border: rgba(252, 211, 77, 0.45);
 }
 [data-theme="dark"] .domain-badge[data-domain="PROTIST"],
 .spotlight-hero-stage .domain-badge[data-domain="PROTIST"] {
   --domain-badge-fg: #5eead4;
-  --domain-badge-bg: rgba(17, 94, 89, 0.78);
+  --domain-badge-bg: #042f2e;
   --domain-badge-border: rgba(94, 234, 212, 0.45);
 }
 [data-theme="dark"] .domain-badge[data-domain="ROOT"],
 .spotlight-hero-stage .domain-badge[data-domain="ROOT"] {
   --domain-badge-fg: #c7d2fe;
-  --domain-badge-bg: rgba(49, 46, 129, 0.78);
+  --domain-badge-bg: #1e1b4b;
   --domain-badge-border: rgba(199, 210, 254, 0.45);
 }
 
