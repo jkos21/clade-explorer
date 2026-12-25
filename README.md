@@ -1,65 +1,88 @@
-# 🦖 Clade Explorer — Evolutionary Slices, Rank Windows & Paleogeography
+# Clade Explorer — Tree of Life, Evolutionary Journeys & Paleogeography
 
-**Clade Explorer** is a local-first, privacy-hardened interactive web application for exploring **phylogenetic tree slices**, **taxonomic rank windows** (Order $\rightarrow$ Family $\rightarrow$ Subfamily $\rightarrow$ Genus $\rightarrow$ Species), **sister-clade dichotomies** (e.g., *Synapsida* vs. *Sauropsida*, *Archosauria* vs. *Lepidosauria*, *Tyrannosauridae* within *Theropoda*), and **synchronized deep-time Earth paleogeography**.
+**Live App:** [https://clade.kosterman.com](https://clade.kosterman.com) *(deployment tracked in Phase 4)*
 
----
-
-## ✨ Core Capabilities
-
-* **🪟 Taxonomic Rank Windows ("Lenses into Every Level")**:
-  * Step cleanly across taxonomic levels (*Superfamily* $\rightarrow$ *Family* $\rightarrow$ *Subfamily* $\rightarrow$ *Tribe* $\rightarrow$ *Genus* $\rightarrow$ *Species*) in synchronized Miller/Bento columns.
-  * Pick *Tyrannosaurus rex* to immediately see its sibling species (*T. mcraeensis*), sister genera in **Tyrannosaurinae** (*Tarbosaurus*, *Zhuchengtyrannus*, *Daspletosaurus*), and sibling subfamily **Albertosaurinae** (*Albertosaurus*, *Gorgosaurus*).
-* **🌿 Collapsible Clade Slices ("Nodes in Context")**:
-  * Collapse **Tyrannosauridae** into a single node inside **Tyrannosauroidea** and **Coelurosauria** to inspect how tyrannosaurs relate to other **Theropoda** (**Maniraptora** / Dromaeosaurs & Birds, **Ornithomimosauria**, **Allosauroidea**, **Spinosauridae**) without drowning in millions of unrelated branches.
-* **⚖️ Sister-Clade Split Inspector ("Fork Landmarks")**:
-  * Dedicated comparison views for landmark evolutionary divergences:
-    * **Amniota (~312 Ma)**: **Synapsida / Therapsida** (mammal line) vs. **Sauropsida** (reptile/bird line).
-    * **Sauria (~260 Ma)**: **Archosauria** (crocodilians, pterosaurs, dinosaurs, birds) vs. **Lepidosauria** (tuataras, lizards, snakes, mosasaurs).
-    * **Archosauria (~248 Ma)**: **Pseudosuchia** (crocodilian line) vs. **Avemetatarsalia** (pterosaur + dinosaur/bird line).
-    * **Dinosauria (~235 Ma)**: **Saurischia** (*Theropoda* + *Sauropodomorpha*) vs. **Ornithischia** (armored, duck-billed, and horned dinosaurs).
-* **🌍 Synchronized Earth Timeline & Paleogeography**:
-  * Selecting any species, genus, or family snaps the [ICS International Chronostratigraphic Chart](https://stratigraphy.org/chart/) timeline to its geological window (e.g., *68–66 Ma, Late Cretaceous Maastrichtian*), renders continental plates via the [GPlates Web Service](https://www.gplates.org/), and plots fossil localities from the [Paleobiology Database (PBDB)](https://paleobiodb.org/data1.2/).
-* **🔒 Security, Privacy & Full Observability**:
-  * Zero telemetry, zero API keys, and a strict Content Security Policy (`connect-src` allowlist).
-  * Offline-first canonical backbone (`src/data/canonicalSplits.ts`) paired with an auditable scientific API gateway (`src/services/scientificApiClient.ts`) that records provenance, latency, and cache state for every request.
+**Clade Explorer** is a 100% static, installable, offline-first Progressive Web App (PWA) for exploring the **Tree of Life** from LUCA to living and fossil species. Built with React 19, TypeScript, and Vite, it combines a curated 146-taxon evolutionary backbone with live open-science lookups, guided evolutionary journeys, an interactive MRCA challenge game, and a synchronized 2D deep-time paleogeographic atlas (`4,200 Ma → 0 Ma`).
 
 ---
 
-## 📂 Repository Structure
+## Core Modes & Overlay Sheets
+
+### 4 Root Modes
+- **Explore:** Spotlight hero card (synapomorphies, vital pills, natural history summary, extinction status, and open-license media attribution) paired with a 4-section spatial crossroads (*Immediate Ancestor → Diverging Daughter Lineages → Sister Lineages → Deep Time-Lapse Ribbon*).
+- **Journeys:** 6 guided evolutionary tours (42 curated stops), 14 major evolutionary leaps, and landmark sister-clade splits (e.g., *Synapsida* vs. *Sauropsida*, *Archosauria* vs. *Lepidosauria*, *Saurischia* vs. *Ornithischia*).
+- **Who's Closer?:** 12 phylogenetically verified Most Recent Common Ancestor (MRCA) challenges with score, streak, explanations, and one-tap launch into the MRCA Comparator.
+- **Field Guide:** Discovery mastery progress across 6 non-ROOT domains (`ANIMAL`, `PLANT`, `FUNGI`, `BACTERIA`, `ARCHAEA`, `PROTIST`), collection tabs (`Discovered`, `Bookmarked`, `Milestones`, `All Taxa`), and a 5-column desktop **Rank Matrix** lens.
+
+### 5 Overlay Sheets (Plus Inline Desktop Paleogeographic Panel)
+- **Search:** Debounced 4-way iNaturalist + GBIF + local search with extant-first ranking, domain/extinct/bookmarked filters, and an *All Results* dialog.
+- **MRCA Comparator:** Dual-organism divergence finder comparing shared LUCA ancestry paths and branching splits, with optional live **Open Tree of Life v3** synthetic MRCA verification.
+- **Lineage Cladogram:** Full step-by-step ancestry rail from LUCA to the focal taxon.
+- **2D Paleogeographic Atlas (`4,200 Ma → 0 Ma`):** Equirectangular atlas with offline continental outlines, live **GPlates** tectonic coastline reconstructions, **PBDB** fossil `paleolat`/`paleolng` localities, and URL-synced age/period scrubbing.
+- **About & Live Provenance Ledger:** Educational/no-warranty/wildlife-safety disclaimers, privacy disclosure, MIT & third-party licensing, the 13-host allowlist, and a live `ScientificProvenanceEntry` audit log with one-click cache reset.
+
+---
+
+## Offline-First PWA & Zero-Backend Privacy Notice
+
+- **Installable & Offline-Ready:** Ships with a Web App Manifest (`public/manifest.webmanifest`), first-party MIT icons, notched safe-area insets, and a zero-dependency Service Worker (`public/sw.js`) that precaches the app shell and hashed `/assets/*` bundles. All 146 curated seed and fossil taxa, 6 tours, 14 leaps, 12 challenges, offline PaleoMap outlines, and CC0 SVG silhouettes work completely offline.
+- **Zero Backend / Zero Tracking:** There is no custom application server, database, account system, cookie, analytics/tracking script, or personal data (PII) collection. Discovery progress, bookmarks, game score/streak, and bounded cached taxa/thumbnails stay exclusively in your browser's local storage and Service Worker caches.
+- **Direct Scientific API Transparency:** When you search or resolve taxa online, your browser **contacts the 13 allowlisted public scientific API and media CDN hosts directly** (those external services receive standard HTTP request metadata such as your visitor IP address). Requests honor debouncing, timeouts, and local caching. Use **Clear Local Cache** inside **About & Provenance** (`?sheet=about`) at any time to purge cached scientific data.
+
+---
+
+## Strict 13-Host Scientific Allowlist & Attributions
+
+Every external `fetch` routes through [`src/services/scientificApiClient.ts`](./src/services/scientificApiClient.ts) and is enforced by the Content Security Policy in [`index.html`](./index.html). Third-party taxonomic records, fossil occurrences, maps, and media remain the property of their respective creators and repositories:
+
+- **iNaturalist** (`api.inaturalist.org`, `inaturalist-open-data.s3.amazonaws.com`, `static.inaturalist.org`): Open-licensed photos only (CC0, CC-BY, CC-BY-NC; All-Rights-Reserved photos with null license are excluded).
+- **GBIF Backbone Taxonomy** (`api.gbif.org`): Taxonomic hierarchy & nomenclature (CC0 / CC-BY).
+- **Wikipedia & Wikimedia Commons** (`en.wikipedia.org`, `commons.wikimedia.org`, `upload.wikimedia.org`): Encyclopedic summaries and media with extracted `extmetadata` artist & license tags (CC BY-SA / Public Domain).
+- **Paleobiology Database (PBDB v1.2)** (`paleobiodb.org`): Stratigraphic ranges & fossil paleocoordinates (CC BY 4.0).
+- **Open Tree of Life (OTOL v3)** (`api.opentreeoflife.org`): Synthetic tree MRCA & TNRS verification (CC0).
+- **GPlates Web Service & Macrostrat** (`gws.gplates.org`, `macrostrat.org`): Plate coastline reconstructions & chronostratigraphy (CC BY 4.0).
+- **PhyloPic v2 & Curated Silhouettes** (`api.phylopic.org`, `images.phylopic.org`): Organism silhouettes (CC0 / CC-BY / CC0 1.0).
+
+Independent open-source project with no Google, Android, or Google Play endorsement or affiliation.
+
+---
+
+## Educational Use, No Warranty & Wildlife Safety Disclaimer
+
+Clade Explorer is provided strictly for **educational and informational purposes** on an **"as is"** basis, **without warranty of any kind** (express or implied). There is **no guarantee of scientific accuracy, completeness, or current taxonomic consensus**.
+
+**Not for safety, medical, or wildlife-identification decisions:** never rely on this application to identify wild organisms. **Do not eat, forage, or handle wildlife (including plants, fungi, animals, or microbes) based on this app.**
+
+---
+
+## Repository Structure
 
 ```text
 clade-explorer/
-├── ARCHITECTURE.md                              # Deep-dive domain & system architecture spec
-├── AGENTS.md                                    # Always-on Antigravity agent guidelines
-├── GEMINI.md                                    # Project-level declarative rules
-├── .agent/
-│   ├── rules/
-│   │   ├── security-and-privacy.md              # CSP, allowlist, & zero-telemetry rules
-│   │   └── phylogenetic-domain-model.md         # Cladistics, rank windows, & time-slice rules
-│   ├── skills/
-│   │   ├── pbdb-paleo-query/SKILL.md            # Paleobiology Database API v1.2 skill
-│   │   ├── gplates-paleogeography/SKILL.md      # GPlates & Macrostrat paleogeography skill
-│   │   └── otol-phylopic-resolver/SKILL.md      # Open Tree of Life & PhyloPic API skill
-│   └── workflows/
-│       └── dev-verify.md                        # Verification & build workflow
+├── index.html                        # Entry HTML with strict 13-host CSP & PWA meta tags
+├── public/
+│   ├── manifest.webmanifest          # Standalone installable PWA manifest & shortcuts
+│   ├── sw.js                         # Zero-dependency offline Service Worker (13-host bounded SWR)
+│   ├── favicon.svg                   # First-party vector icon
+│   ├── apple-touch-icon.png          # 180×180 iOS home-screen icon
+│   └── icons/                        # 192×192, 512×512, maskable 512×512, and SVG icons
+├── scripts/
+│   └── generatePwaIcons.mjs          # Deterministic zero-dependency PNG/SVG icon generator
 ├── src/
-│   ├── domain/                                  # Pure, side-effect-free domain logic
-│   │   ├── geochronology.ts                     # Timeline scale, period bounds, temporal state
-│   │   └── phylogeny.ts                         # Tree traversal, MRCA, near neighbors, search
-│   ├── types/
-│   │   └── lineage.ts                           # Core TypeScript domain & provenance schemas
-│   ├── data/
-│   │   ├── canonicalSplits.ts                   # Offline-first seed of key splits & Tyrannosauridae
-│   │   ├── extendedTaxa.ts                      # Denisovans, Neanderthals, megafauna
-│   │   └── taxonSilhouettes.ts                  # Offline CC0 SVG archetypes
-│   ├── services/
-│   │   ├── scientificApiClient.ts               # Allowlisted, provenance-logged API gateway
-│   │   └── thumbnailService.ts                  # MediaWiki batching & thumbnail caching
-│   ├── views/                                   # Stage renderers (Zoom, Matrix, Map, Splits, Popover)
-│   ├── main.ts                                  # App orchestration & event wiring
-│   └── styles.css
-├── tests/                                       # Native node:test unit test suite
-├── index.html                                   # App entry with strict CSP header
+│   ├── main.tsx                      # React 19 entry + production Service Worker registration
+│   ├── App.tsx                       # 4-mode locked-viewport shell & 5 overlay sheets
+│   ├── state/
+│   │   └── useCladeExplorerController.ts
+│   ├── components/                   # Explore, Journeys, Game, Field Guide, Modals, Sheets, Badges
+│   ├── domain/                       # Pure taxonomy, extinction inference, geochronology, URL codec
+│   ├── services/                     # 13-host API client, online repo, thumbnails, SW policy
+│   ├── data/                         # 146 seed/fossil taxa, journeys, leaps, challenges, silhouettes
+│   └── styles/mobileTheme.css        # Accessible dark/light tokens, safe-area insets, >=48px targets
+├── tests/                            # Native node:test suite (domain, render, SW, hygiene)
+├── docs/PARITY.md                    # Mobile-to-PWA parity specification
+├── ARCHITECTURE.md                   # System architecture reference
+├── ROADMAP.md                        # Delivery roadmap
+├── LICENSE                           # MIT License
 ├── package.json
 ├── tsconfig.json
 └── vite.config.ts
@@ -67,11 +90,25 @@ clade-explorer/
 
 ---
 
-## 🚀 Quickstart (Antigravity Handoff)
+## Local Development & Verification
 
 ```bash
+git clone https://github.com/jkos21/clade-explorer.git
 cd clade-explorer
 npm install
-npm run typecheck
 npm run dev
 ```
+
+Verification commands:
+
+```bash
+npm run verify      # TypeScript strict check + node:test suite + Vite production build
+npm run test:spec   # Per-test verbose specification output
+npm run preview     # Preview built dist/ bundle locally
+```
+
+---
+
+## License
+
+Application source code is licensed under the [MIT License](./LICENSE).
