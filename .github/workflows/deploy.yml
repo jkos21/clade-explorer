@@ -1,0 +1,107 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: ${{ github.repository }}-deploy
+  cancel-in-progress: false
+
+env:
+  SITE_DIR: dist
+
+jobs:
+  deploy:
+    name: Verify & deploy
+    runs-on: ubuntu-latest
+    env:
+      AWS_DEPLOY_ROLE_ARN: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+      AWS_S3_BUCKET: ${{ secrets.AWS_S3_BUCKET }}
+      AWS_S3_PREFIX: ${{ secrets.AWS_S3_PREFIX }}
+      AWS_CLOUDFRONT_DISTRIBUTION_ID: ${{ secrets.AWS_CLOUDFRONT_DISTRIBUTION_ID }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck, test, and build
+        run: npm run verify
+
+      - name: Notice when deploy secrets are not yet configured
+        if: ${{ env.AWS_DEPLOY_ROLE_ARN == '' || env.AWS_S3_BUCKET == '' || env.AWS_S3_PREFIX == '' || env.AWS_CLOUDFRONT_DISTRIBUTION_ID == '' }}
+        run: |
+          echo "::notice::Skipping deployment because one or more required secrets (AWS_DEPLOY_ROLE_ARN, AWS_S3_BUCKET, AWS_S3_PREFIX, AWS_CLOUDFRONT_DISTRIBUTION_ID) are not configured yet."
+
+      - name: Configure AWS credentials via GitHub OIDC
+        if: ${{ env.AWS_DEPLOY_ROLE_ARN != '' && env.AWS_S3_BUCKET != '' && env.AWS_S3_PREFIX != '' && env.AWS_CLOUDFRONT_DISTRIBUTION_ID != '' }}
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - name: Upload static assets
+        if: ${{ env.AWS_DEPLOY_ROLE_ARN != '' && env.AWS_S3_BUCKET != '' && env.AWS_S3_PREFIX != '' && env.AWS_CLOUDFRONT_DISTRIBUTION_ID != '' }}
+        run: |
+          set -euo pipefail
+          PREFIX="${AWS_S3_PREFIX#/}"
+          PREFIX="${PREFIX%/}"
+          if [ -z "${PREFIX}" ]; then
+            echo "::error::AWS_S3_PREFIX must not be empty after trimming slashes."
+            exit 1
+          fi
+          if [ ! -d "${SITE_DIR}" ]; then
+            echo "::error::SITE_DIR '${SITE_DIR}' does not exist."
+            exit 1
+          fi
+          DEST="s3://${AWS_S3_BUCKET}/${PREFIX}"
+
+          if [ -d "${SITE_DIR}/assets" ]; then
+            aws s3 sync "${SITE_DIR}/assets/" "${DEST}/assets/" \
+              --delete \
+              --cache-control "public, max-age=31536000, immutable"
+          fi
+
+          aws s3 sync "${SITE_DIR}/" "${DEST}/" \
+            --delete \
+            --exclude "assets/*" \
+            --exclude "index.html" \
+            --exclude "sw.js" \
+            --exclude "manifest.webmanifest" \
+            --cache-control "public, max-age=3600"
+
+          aws s3 cp "${SITE_DIR}/index.html" "${DEST}/index.html" \
+            --content-type "text/html; charset=utf-8" \
+            --cache-control "public, max-age=0, must-revalidate"
+
+          if [ -f "${SITE_DIR}/sw.js" ]; then
+            aws s3 cp "${SITE_DIR}/sw.js" "${DEST}/sw.js" \
+              --content-type "application/javascript; charset=utf-8" \
+              --cache-control "public, max-age=0, must-revalidate"
+          fi
+
+          if [ -f "${SITE_DIR}/manifest.webmanifest" ]; then
+            aws s3 cp "${SITE_DIR}/manifest.webmanifest" "${DEST}/manifest.webmanifest" \
+              --content-type "application/manifest+json; charset=utf-8" \
+              --cache-control "public, max-age=0, must-revalidate"
+          fi
+
+      - name: Invalidate CDN cache
+        if: ${{ env.AWS_DEPLOY_ROLE_ARN != '' && env.AWS_S3_BUCKET != '' && env.AWS_S3_PREFIX != '' && env.AWS_CLOUDFRONT_DISTRIBUTION_ID != '' }}
+        run: |
+          aws cloudfront create-invalidation \
+            --distribution-id "${AWS_CLOUDFRONT_DISTRIBUTION_ID}" \
+            --paths "/*"
