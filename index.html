@@ -21,6 +21,28 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; manifest-src 'self'; worker-src 'self' blob:; img-src 'self' data: blob: https://upload.wikimedia.org https://thumb.wikimedia.org https://images.phylopic.org https://inaturalist-open-data.s3.amazonaws.com https://static.inaturalist.org; connect-src 'self' https://api.inaturalist.org https://api.gbif.org https://en.wikipedia.org https://commons.wikimedia.org https://paleobiodb.org https://api.opentreeoflife.org https://gws.gplates.org https://api.phylopic.org https://macrostrat.org https://upload.wikimedia.org https://thumb.wikimedia.org https://images.phylopic.org https://inaturalist-open-data.s3.amazonaws.com https://static.inaturalist.org;"
     />
+    <style>
+      html,
+      body {
+        margin: 0;
+        background: #0B1410;
+        color: #ECFDF5;
+        font-family: system-ui, -apple-system, sans-serif;
+      }
+      #app:empty::before {
+        min-height: 100dvh;
+        display: grid;
+        place-items: center;
+        content: "Clade Explorer — Loading Tree of Life…";
+        font-size: 0.95rem;
+        font-weight: 600;
+        letter-spacing: 0.01em;
+        color: #A7F3D0;
+        padding: 24px;
+        text-align: center;
+      }
+    </style>
+    <script src="/boot-guard.js"></script>
     <title>Clade Explorer — Tree of Life, Evolutionary Journeys &amp; Paleogeography</title>
   </head>
   <body>

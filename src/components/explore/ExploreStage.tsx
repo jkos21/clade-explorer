@@ -97,6 +97,7 @@ export function ExploreStage(props: ExploreStageProps): ReactElement {
         isCachedTaxon={isCachedTaxon}
         onSelectTaxon={onSelectTaxon}
         onOpenLineageSheet={onOpenLineageSheet}
+        onOpenPaleoMapSheet={onOpenPaleoMapSheet}
         onOpenCompareWith={onOpenCompareWith}
       />
     </div>

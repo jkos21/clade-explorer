@@ -2234,20 +2234,29 @@ input[type="search"]::-webkit-search-cancel-button {
   margin: auto;
 }
 
+.app-paleomap-aside > *,
+.modal-sheet-body > *,
+.paleomap-surface > * {
+  flex-shrink: 0;
+}
+
 .paleomap-inline-panel {
+  flex-shrink: 0;
   background-color: var(--bio-surface);
   border: 1px solid var(--bio-outline);
   border-radius: 20px;
-  overflow: hidden;
+  overflow: visible;
 }
 
 .paleomap-surface {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 16px 18px;
+  padding: 16px 18px calc(20px + env(safe-area-inset-bottom, 0px));
   max-height: 90dvh;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
 }
 
 .paleomap-surface.is-inline {
@@ -2261,11 +2270,12 @@ input[type="search"]::-webkit-search-cancel-button {
   align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 
 .paleomap-header-main {
-  flex: 1 1 220px;
+  flex: 1 1 0;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -2338,6 +2348,7 @@ input[type="search"]::-webkit-search-cancel-button {
 }
 
 .paleomap-close-btn {
+  flex-shrink: 0;
   min-width: 48px;
   min-height: 48px;
   border-radius: 12px;
@@ -2583,6 +2594,10 @@ input[type="search"]::-webkit-search-cancel-button {
 
 .paleomap-canvas-wrap {
   position: relative;
+  flex-shrink: 0;
+  width: 100%;
+  aspect-ratio: 2 / 1;
+  min-height: 150px;
   border-radius: 14px;
   overflow: hidden;
   border: 1px solid var(--bio-outline);
@@ -2745,8 +2760,10 @@ input[type="search"]::-webkit-search-cancel-button {
 
 .paleomap-pill-strip {
   display: flex;
+  flex-shrink: 0;
   gap: 6px;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
   padding-bottom: 4px;
 }
 

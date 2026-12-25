@@ -537,87 +537,6 @@ function PaleoMapInnerContent({
         </div>
       </div>
 
-      {/* Locality Lens & Layer Toolbar */}
-      <div className="paleomap-toolbar">
-        <div className="paleomap-toolbar-group" role="group" aria-label="Locality filter">
-          <button
-            type="button"
-            className={`paleomap-chip-btn${localityMode === 'horizon' ? ' is-active' : ''}`}
-            onClick={() => setLocalityMode('horizon')}
-            data-testid="paleomap_mode_horizon"
-          >
-            Active Horizon ({horizonItems.length})
-          </button>
-          <button
-            type="button"
-            className={`paleomap-chip-btn${localityMode === 'focal' ? ' is-active' : ''}`}
-            onClick={() => setLocalityMode('focal')}
-            data-testid="paleomap_mode_focal"
-          >
-            Focal Lineage ({focalItems.length})
-          </button>
-          <button
-            type="button"
-            className={`paleomap-chip-btn${localityMode === 'all' ? ' is-active' : ''}`}
-            onClick={() => setLocalityMode('all')}
-            data-testid="paleomap_mode_all"
-          >
-            All Eras ({allItems.length})
-          </button>
-        </div>
-
-        <div className="paleomap-toolbar-group" role="group" aria-label="Map layers">
-          <button
-            type="button"
-            className={`paleomap-chip-btn${showDriftVectors ? ' is-active' : ''}`}
-            onClick={() => setShowDriftVectors((prev) => !prev)}
-            aria-pressed={showDriftVectors}
-          >
-            Drift Vectors
-          </button>
-          <button
-            type="button"
-            className={`paleomap-chip-btn${useGplatesLayer ? ' is-active' : ''}`}
-            onClick={() => setUseGplatesLayer((prev) => !prev)}
-            aria-pressed={useGplatesLayer}
-          >
-            GPlates {gplatesIsFresh ? `${gplatesAgeMa} Ma` : 'MERDITH2021'}
-          </button>
-        </div>
-      </div>
-
-      {/* Action Buttons: Live PBDB + GPlates */}
-      <div className="paleomap-actions-row">
-        <button
-          type="button"
-          onClick={onFetchPbdbLocalities}
-          disabled={isLoadingPbdb}
-          data-testid="paleomap_fetch_pbdb_button"
-          className="paleomap-action-btn"
-        >
-          {isLoadingPbdb
-            ? 'Loading PBDB Fossils…'
-            : `🔄 Refresh PBDB Fossils for ${taxonShortName}`}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            setUseGplatesLayer(true);
-            onFetchGplatesCoastlines();
-          }}
-          disabled={isLoadingGplates || scrubbedAgeMa > 750}
-          data-testid="paleomap_fetch_gplates_button"
-          className="paleomap-action-btn"
-        >
-          {scrubbedAgeMa > 750
-            ? 'GPlates covers 0–750 Ma'
-            : isLoadingGplates
-              ? 'Loading GPlates Coastlines…'
-              : `🌍 Sync Live ${Math.min(750, Math.round(scrubbedAgeMa))} Ma GPlates`}
-        </button>
-      </div>
-
       {/* Interactive Zoomable & Pannable 2D Equirectangular SVG Map */}
       <div className="paleomap-canvas-wrap">
         <div className="paleomap-zoom-controls" role="group" aria-label="Map zoom controls">
@@ -896,6 +815,87 @@ function PaleoMapInnerContent({
           </button>
         </section>
       )}
+
+      {/* Locality Lens & Layer Toolbar */}
+      <div className="paleomap-toolbar">
+        <div className="paleomap-toolbar-group" role="group" aria-label="Locality filter">
+          <button
+            type="button"
+            className={`paleomap-chip-btn${localityMode === 'horizon' ? ' is-active' : ''}`}
+            onClick={() => setLocalityMode('horizon')}
+            data-testid="paleomap_mode_horizon"
+          >
+            Active Horizon ({horizonItems.length})
+          </button>
+          <button
+            type="button"
+            className={`paleomap-chip-btn${localityMode === 'focal' ? ' is-active' : ''}`}
+            onClick={() => setLocalityMode('focal')}
+            data-testid="paleomap_mode_focal"
+          >
+            Focal Lineage ({focalItems.length})
+          </button>
+          <button
+            type="button"
+            className={`paleomap-chip-btn${localityMode === 'all' ? ' is-active' : ''}`}
+            onClick={() => setLocalityMode('all')}
+            data-testid="paleomap_mode_all"
+          >
+            All Eras ({allItems.length})
+          </button>
+        </div>
+
+        <div className="paleomap-toolbar-group" role="group" aria-label="Map layers">
+          <button
+            type="button"
+            className={`paleomap-chip-btn${showDriftVectors ? ' is-active' : ''}`}
+            onClick={() => setShowDriftVectors((prev) => !prev)}
+            aria-pressed={showDriftVectors}
+          >
+            Drift Vectors
+          </button>
+          <button
+            type="button"
+            className={`paleomap-chip-btn${useGplatesLayer ? ' is-active' : ''}`}
+            onClick={() => setUseGplatesLayer((prev) => !prev)}
+            aria-pressed={useGplatesLayer}
+          >
+            GPlates {gplatesIsFresh ? `${gplatesAgeMa} Ma` : 'MERDITH2021'}
+          </button>
+        </div>
+      </div>
+
+      {/* Action Buttons: Live PBDB + GPlates */}
+      <div className="paleomap-actions-row">
+        <button
+          type="button"
+          onClick={onFetchPbdbLocalities}
+          disabled={isLoadingPbdb}
+          data-testid="paleomap_fetch_pbdb_button"
+          className="paleomap-action-btn"
+        >
+          {isLoadingPbdb
+            ? 'Loading PBDB Fossils…'
+            : `🔄 Refresh PBDB Fossils for ${taxonShortName}`}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setUseGplatesLayer(true);
+            onFetchGplatesCoastlines();
+          }}
+          disabled={isLoadingGplates || scrubbedAgeMa > 750}
+          data-testid="paleomap_fetch_gplates_button"
+          className="paleomap-action-btn"
+        >
+          {scrubbedAgeMa > 750
+            ? 'GPlates covers 0–750 Ma'
+            : isLoadingGplates
+              ? 'Loading GPlates Coastlines…'
+              : `🌍 Sync Live ${Math.min(750, Math.round(scrubbedAgeMa))} Ma GPlates`}
+        </button>
+      </div>
 
       {/* Map Legend & Configuration Summary */}
       <div className="paleomap-legend-row">

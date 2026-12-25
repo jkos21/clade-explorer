@@ -71,7 +71,6 @@ jobs:
 
           if [ -d "${SITE_DIR}/assets" ]; then
             aws s3 sync "${SITE_DIR}/assets/" "${DEST}/assets/" \
-              --delete \
               --cache-control "public, max-age=31536000, immutable"
           fi
 

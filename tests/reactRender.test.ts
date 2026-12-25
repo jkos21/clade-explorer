@@ -47,6 +47,7 @@ register(`data:text/javascript;base64,${Buffer.from(loaderSource, 'utf8').toStri
 
 const [
   { BottomModeDock },
+  { ExploreStage },
   { SpeciesSpotlightCard },
   { SpatialCrossroadsView },
   { SearchOverlaySheet },
@@ -56,8 +57,10 @@ const [
   { AboutProvenanceSheet },
   { LineageCladogramSheet },
   { PaleoMapSheet },
+  { AppErrorBoundary },
 ] = await Promise.all([
   import('../src/components/shell/BottomModeDock.tsx'),
+  import('../src/components/explore/ExploreStage.tsx'),
   import('../src/components/explore/SpeciesSpotlightCard.tsx'),
   import('../src/components/explore/SpatialCrossroadsView.tsx'),
   import('../src/components/modals/SearchOverlaySheet.tsx'),
@@ -67,6 +70,7 @@ const [
   import('../src/components/sheets/AboutProvenanceSheet.tsx'),
   import('../src/components/sheets/LineageCladogramSheet.tsx'),
   import('../src/components/sheets/PaleoMapSheet.tsx'),
+  import('../src/components/common/AppErrorBoundary.tsx'),
 ]);
 
 const noop = (): void => {};
@@ -457,6 +461,9 @@ describe('PaleoMapSheet dynamic 2D atlas SSR rendering', () => {
     assert.ok(cretaceousHtml.includes('data-testid="paleomap_period_select"'));
     assert.ok(cretaceousHtml.includes('data-testid="paleomap_temporal_badge"'));
     assert.ok(cretaceousHtml.includes('data-testid="paleomap_locality_inspector"'));
+    const canvasIdx = cretaceousHtml.indexOf('paleomap-canvas-wrap');
+    const toolbarIdx = cretaceousHtml.indexOf('paleomap-toolbar');
+    assert.ok(canvasIdx !== -1 && toolbarIdx !== -1 && canvasIdx < toolbarIdx, 'Map canvas must render before toolbar controls');
     assert.ok(cretaceousHtml.includes('Maastrichtian'));
     assert.ok(cretaceousHtml.includes('class="gplates-overlay"'));
     assert.ok(cretaceousHtml.includes('Tyrannosaurus rex'));
@@ -485,5 +492,39 @@ describe('PaleoMapSheet dynamic 2D atlas SSR rendering', () => {
     assert.ok(permianInlineHtml.includes('Dimetrodon grandis'));
     assert.ok(permianInlineHtml.includes('class="atlas-landmasses"'));
     assert.equal(permianInlineHtml.includes('class="gplates-overlay"'), false, 'Stale 67 Ma GPlates paths must not render at 280 Ma');
+  });
+
+  test('ExploreStage renders timelapse PaleoMap launcher and AppErrorBoundary renders children', () => {
+    const human = SEED_TAXA_BY_ID['homo-sapiens']!;
+    const exploreHtml = renderToStaticMarkup(
+      createElement(
+        AppErrorBoundary,
+        null,
+        createElement(ExploreStage, {
+          selectedTaxon: human,
+          parentTaxon: taxonomyDatabase.getParentTaxon(human.id),
+          directChildren: taxonomyDatabase.getChildren(human.id),
+          sisterTaxa: taxonomyDatabase.getSisterTaxa(human.id),
+          ancestrySteps: taxonomyDatabase.getAncestryToLuca(human.id),
+          isBookmarked: true,
+          isLoadingDetails: false,
+          canNavigateBack: false,
+          navigationHistory: [human],
+          onNavigateBack: noop,
+          onSelectFromHistory: noop,
+          onToggleBookmark: noop,
+          onOpenSearchSheet: noop,
+          onOpenCompareModal: noop,
+          onOpenLineageSheet: noop,
+          onOpenPaleoMapSheet: noop,
+          onOpenAboutSheet: noop,
+          onSelectRandomTaxon: noop,
+          onSelectTaxon: noop,
+          onOpenCompareWith: noop,
+        }),
+      ),
+    );
+    assert.ok(exploreHtml.includes('data-testid="timelapse_open_paleomap_button"'));
+    assert.ok(exploreHtml.includes('data-testid="selected_taxon_overview_banner"'));
   });
 });

@@ -85,6 +85,7 @@ export const SW_CURRENT_CACHES = [
 export const SW_PRECACHE_SHELL_URLS = [
   '/',
   '/index.html',
+  '/boot-guard.js',
   '/manifest.webmanifest',
   '/favicon.svg',
   '/apple-touch-icon.png',
