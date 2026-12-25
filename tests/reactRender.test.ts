@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { register } from 'node:module';
+import { resolve } from 'node:path';
 import { describe, test } from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -51,6 +53,7 @@ const [
   { MrcaCompareModal },
   { WhosCloserGameScreen },
   { AboutProvenanceSheet },
+  { LineageCladogramSheet },
 ] = await Promise.all([
   import('../src/components/shell/BottomModeDock.tsx'),
   import('../src/components/explore/SpeciesSpotlightCard.tsx'),
@@ -60,6 +63,7 @@ const [
   import('../src/components/modals/MrcaCompareModal.tsx'),
   import('../src/components/game/WhosCloserGameScreen.tsx'),
   import('../src/components/sheets/AboutProvenanceSheet.tsx'),
+  import('../src/components/sheets/LineageCladogramSheet.tsx'),
 ]);
 
 const noop = (): void => {};
@@ -345,5 +349,64 @@ describe('R4 Compliance: AboutProvenanceSheet', () => {
     assert.ok(html.includes('https://api.opentreeoflife.org/v3/tree_of_life/mrca'));
     assert.ok(html.includes('data-testid="refresh_app_button"'));
     assert.ok(html.includes('data-testid="clear_local_cache_button"'));
+  });
+});
+
+describe('LineageCladogramSheet native dialog and flex sizing', () => {
+  test('renders native modal dialog markup with all ancestry steps and extinction badges', () => {
+    const human = SEED_TAXA_BY_ID['homo-sapiens']!;
+    const humanSteps = taxonomyDatabase.getAncestryToLuca(human.id);
+    const humanHtml = renderToStaticMarkup(
+      createElement(LineageCladogramSheet, {
+        selectedTaxon: human,
+        ancestrySteps: humanSteps,
+        onSelectTaxon: noop,
+        onDismiss: noop,
+      }),
+    );
+
+    assert.ok(humanHtml.startsWith('<dialog '), 'Expected native <dialog> root element');
+    assert.ok(humanHtml.includes('pwa-dialog-sheet'));
+    assert.ok(humanHtml.includes('lineage-dialog-sheet'));
+    assert.ok(humanHtml.includes('closedby="any"'));
+    assert.ok(humanHtml.includes('data-testid="lineage_cladogram_modal"'));
+    assert.ok(humanHtml.includes('data-testid="close_lineage_sheet_button"'));
+    assert.equal(humanHtml.includes('role="dialog"'), false, 'Native <dialog> must omit role="dialog"');
+    assert.equal(humanHtml.includes('aria-modal'), false, 'Native <dialog> must omit aria-modal');
+    assert.ok(humanHtml.includes('Alive (Extant)'));
+
+    for (const step of humanSteps) {
+      assert.ok(
+        humanHtml.includes(`data-testid="ancestry_step_${step.taxon.id}"`),
+        `Missing ancestry step for ${step.taxon.id}`,
+      );
+    }
+
+    const trex = SEED_TAXA_BY_ID['tyrannosaurus-rex']!;
+    const trexSteps = taxonomyDatabase.getAncestryToLuca(trex.id);
+    const trexHtml = renderToStaticMarkup(
+      createElement(LineageCladogramSheet, {
+        selectedTaxon: trex,
+        ancestrySteps: trexSteps,
+        onSelectTaxon: noop,
+        onDismiss: noop,
+      }),
+    );
+    assert.ok(trexHtml.includes('Extinct'));
+    for (const step of trexSteps) {
+      assert.ok(
+        trexHtml.includes(`data-testid="ancestry_step_${step.taxon.id}"`),
+        `Missing ancestry step for ${step.taxon.id}`,
+      );
+    }
+  });
+
+  test('.modal-sheet-body uses flex: 1 1 auto so height: auto flex column never collapses to 0px', () => {
+    const css = readFileSync(resolve(import.meta.dirname, '..', 'src/styles/mobileTheme.css'), 'utf8');
+    const match = css.match(/\.modal-sheet-body\s*\{([^}]*)\}/);
+    assert.ok(match, 'Expected .modal-sheet-body rule in src/styles/mobileTheme.css');
+    const bodyRule = match[1]!;
+    assert.ok(bodyRule.includes('flex: 1 1 auto;'), '.modal-sheet-body must use flex: 1 1 auto;');
+    assert.equal(bodyRule.includes('flex: 1 1 0;'), false, '.modal-sheet-body must not use flex: 1 1 0;');
   });
 });

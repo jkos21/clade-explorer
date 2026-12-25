@@ -1,4 +1,4 @@
-import type { ReactElement } from 'react';
+import { useEffect, useId, useRef, type ReactElement } from 'react';
 import type { AncestryStep, TaxonNode } from '../../domain/contracts.ts';
 import { getRankLabel, getTaxonShortName } from '../../domain/taxonomyDatabase.ts';
 import { DomainBadge } from '../common/DomainBadge.tsx';
@@ -13,19 +13,67 @@ export interface LineageCladogramSheetProps {
 
 export function LineageCladogramSheet(props: LineageCladogramSheetProps): ReactElement {
   const { selectedTaxon, ancestrySteps, onSelectTaxon, onDismiss } = props;
+  const headingId = useId();
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+
+    if (typeof dialog.showModal === 'function' && !dialog.open) {
+      try {
+        dialog.showModal();
+      } catch {
+        // Ignore in SSR/unsupported DOM
+      }
+    }
+
+    let pressedOutside = false;
+    const isOutside = (e: PointerEvent): boolean => {
+      const r = dialog.getBoundingClientRect();
+      return (
+        e.clientX < r.left ||
+        e.clientX > r.right ||
+        e.clientY < r.top ||
+        e.clientY > r.bottom
+      );
+    };
+
+    const handlePointerDown = (e: PointerEvent): void => {
+      pressedOutside = isOutside(e);
+    };
+    const handlePointerUp = (e: PointerEvent): void => {
+      if (pressedOutside && isOutside(e)) {
+        onDismiss();
+      }
+      pressedOutside = false;
+    };
+
+    if (!('closedBy' in HTMLDialogElement.prototype)) {
+      dialog.addEventListener('pointerdown', handlePointerDown);
+      dialog.addEventListener('pointerup', handlePointerUp);
+    }
+
+    return () => {
+      dialog.removeEventListener('pointerdown', handlePointerDown);
+      dialog.removeEventListener('pointerup', handlePointerUp);
+      if (dialog.open && typeof dialog.close === 'function') {
+        dialog.close();
+      }
+    };
+  }, [onDismiss]);
 
   return (
-    <div
-      className="modal-sheet-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="lineage-sheet-title"
+    <dialog
+      ref={dialogRef}
+      className="pwa-dialog-sheet lineage-dialog-sheet"
+      aria-labelledby={headingId}
       data-testid="lineage_cladogram_modal"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) {
-          onDismiss();
-        }
+      onCancel={(e) => {
+        e.preventDefault();
+        onDismiss();
       }}
+      {...({ closedby: 'any' } as Record<string, string>)}
     >
       <div className="modal-sheet lineage-sheet">
         <header className="modal-sheet-header">
@@ -36,7 +84,7 @@ export function LineageCladogramSheet(props: LineageCladogramSheetProps): ReactE
               </svg>
             </div>
             <div>
-              <h1 id="lineage-sheet-title" className="modal-sheet-title">
+              <h1 id={headingId} className="modal-sheet-title">
                 Full Evolutionary Cladogram
               </h1>
               <p className="modal-sheet-subtitle">
@@ -142,6 +190,6 @@ export function LineageCladogramSheet(props: LineageCladogramSheetProps): ReactE
           </ol>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }
