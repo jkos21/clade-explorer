@@ -1,551 +1,1602 @@
+import { resolveLegacyTaxonId } from '../data/seedTaxa/legacyIdAliases.ts';
+import type { TaxonNode } from '../domain/contracts.ts';
+import { PERIOD_BOUNDS } from '../domain/geochronology.ts';
+import type {
+  GeologicalPeriodFilter,
+  PaleoLocality,
+} from '../types/lineage.ts';
+
 /**
- * High-Fidelity Recognizable Paleogeographic Continent Outlines (0–4,200 Ma)
+ * Continuous Multi-Keyframe 2D Paleogeographic Atlas Engine (0–4,200 Ma)
  *
- * Provides recognizable continental coastlines and supercontinent configurations
- * for Equirectangular projection (viewBox: 0 0 720 360).
- *
- * Coordinate mapping:
+ * Pure, zero-DOM cartographic & paleocoordinate projection module for
+ * Equirectangular projection (viewBox: 0 0 720 360):
  *   x = ((lng + 180) / 360) * 720  [-180° to +180° -> 0 to 720]
  *   y = ((90 - lat) / 180) * 360   [+90° to -90°   -> 0 to 360]
  */
 
+export const MAP_WIDTH = 720;
+export const MAP_HEIGHT = 360;
+
+export interface PaleogeographyRenderOptions {
+  readonly hideOfflineLandmasses?: boolean;
+  readonly showBiomes?: boolean;
+  readonly showGraticule?: boolean;
+}
+
 export interface PaleogeographyEraData {
+  readonly configurationName: string;
+  readonly eraSummary: string;
+  readonly epochLabel: string;
+  readonly icsStageLabel: string;
+  readonly icsColorHex: string;
+  readonly climateState: string;
+  readonly seaLevelLabel: string;
+  readonly svgContent: string;
+}
+
+export type LocalityFilterMode = 'horizon' | 'focal' | 'all';
+export type LocalityTemporalStatus = 'contemporaneous' | 'relict-fossil' | 'associated';
+
+export interface ProjectedLocality {
+  readonly lat: number;
+  readonly lng: number;
+  readonly x: number;
+  readonly y: number;
+  readonly paleoX: number;
+  readonly paleoY: number;
+  readonly modernX: number;
+  readonly modernY: number;
+  readonly driftKm: number;
+}
+
+export interface HorizonFilterOptions {
+  readonly scrubbedAgeMa: number;
+  readonly periodFilter: GeologicalPeriodFilter;
+  readonly focalTaxon: Pick<TaxonNode, 'id' | 'scientificName' | 'ancestorPathIds' | 'stratigraphy'>;
+  readonly mode: LocalityFilterMode;
+}
+
+export interface FilteredLocalityItem {
+  readonly locality: PaleoLocality;
+  readonly projected: ProjectedLocality;
+  readonly isFocalMatch: boolean;
+  readonly temporalStatus: LocalityTemporalStatus;
+  readonly ageDeltaMa: number;
+}
+
+export interface LocalityCluster {
+  readonly id: string;
+  readonly x: number;
+  readonly y: number;
+  readonly primary: FilteredLocalityItem;
+  readonly members: readonly FilteredLocalityItem[];
+  readonly count: number;
+  readonly hasFocal: boolean;
+  readonly labelSide: 'right' | 'left' | 'none';
+}
+
+// ============================================================================
+// Coordinate Projection & Drift Geometry Helpers
+// ============================================================================
+
+export function toSvgX(lng: number): number {
+  return Number((((lng + 180) / 360) * MAP_WIDTH).toFixed(1));
+}
+
+export function toSvgY(lat: number): number {
+  const clampedLat = Math.max(-90, Math.min(90, lat));
+  return Number((((90 - clampedLat) / 180) * MAP_HEIGHT).toFixed(1));
+}
+
+function normalizeLng(lng: number): number {
+  let out = ((lng + 180) % 360 + 360) % 360 - 180;
+  if (out === -180 && lng > 0) out = 180;
+  return out;
+}
+
+function shortestLngDelta(fromLng: number, toLng: number): number {
+  let delta = ((toLng - fromLng + 540) % 360) - 180;
+  if (delta < -180) delta += 360;
+  return delta;
+}
+
+function interpolateLng(fromLng: number, toLng: number, t: number): number {
+  return normalizeLng(fromLng + shortestLngDelta(fromLng, toLng) * t);
+}
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
+}
+
+function smoothstep(t: number): number {
+  const c = clamp(t, 0, 1);
+  return c * c * (3 - 2 * c);
+}
+
+export function computeGreatCircleDriftKm(
+  lat1: number,
+  lng1: number,
+  lat2: number,
+  lng2: number,
+): number {
+  const R = 6371;
+  const toRad = (deg: number): number => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(shortestLngDelta(lng1, lng2));
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(Math.max(0, 1 - a)));
+  return Math.round(R * c);
+}
+
+/**
+ * Projects a fossil/evolutionary locality onto the globe at `scrubbedAgeMa`.
+ * - At `scrubbedAgeMa >= loc.ageMa` (or `loc.ageMa <= 0`), uses reconstructed `(paleoLat, paleoLng)`.
+ * - At `scrubbedAgeMa <= 0`, uses modern dig-site `(modernLat, modernLng)`.
+ * - In between, smoothly interpolates plate motion along the shortest longitude arc.
+ */
+export function projectLocalityAtAge(
+  loc: PaleoLocality,
+  scrubbedAgeMa: number,
+): ProjectedLocality {
+  const hasModern =
+    Number.isFinite(loc.modernLat) &&
+    Number.isFinite(loc.modernLng) &&
+    Math.abs(loc.modernLat) <= 90 &&
+    Math.abs(loc.modernLng) <= 180;
+  const modernLat = hasModern ? loc.modernLat : loc.paleoLat;
+  const modernLng = hasModern ? loc.modernLng : loc.paleoLng;
+  const paleoLat = clamp(loc.paleoLat, -90, 90);
+  const paleoLng = normalizeLng(loc.paleoLng);
+
+  let lat = paleoLat;
+  let lng = paleoLng;
+
+  if (loc.ageMa > 0) {
+    if (scrubbedAgeMa <= 0) {
+      lat = modernLat;
+      lng = modernLng;
+    } else if (scrubbedAgeMa < loc.ageMa) {
+      const u = clamp(scrubbedAgeMa / loc.ageMa, 0, 1);
+      lat = lerp(modernLat, paleoLat, u);
+      lng = interpolateLng(modernLng, paleoLng, u);
+    }
+  } else {
+    lat = modernLat;
+    lng = modernLng;
+  }
+
+  return {
+    lat: Number(lat.toFixed(2)),
+    lng: Number(lng.toFixed(2)),
+    x: toSvgX(lng),
+    y: toSvgY(lat),
+    paleoX: toSvgX(paleoLng),
+    paleoY: toSvgY(paleoLat),
+    modernX: toSvgX(modernLng),
+    modernY: toSvgY(modernLat),
+    driftKm: computeGreatCircleDriftKm(paleoLat, paleoLng, modernLat, modernLng),
+  };
+}
+
+/**
+ * Antimeridian-safe curved SVG path showing continental drift from paleo-position to modern dig site.
+ */
+export function buildDriftArcSvgPath(
+  paleoX: number,
+  paleoY: number,
+  modernX: number,
+  modernY: number,
+): string {
+  const rawDx = modernX - paleoX;
+  const dy = modernY - paleoY;
+  if (Math.hypot(rawDx, dy) < 1.5) return '';
+
+  // Handle antimeridian wrap cleanly with two edge-clipped segments
+  if (Math.abs(rawDx) > MAP_WIDTH / 2) {
+    const wrappedDx = rawDx > 0 ? rawDx - MAP_WIDTH : rawDx + MAP_WIDTH;
+    const edgeStart = rawDx > 0 ? 0 : MAP_WIDTH;
+    const edgeEnd = rawDx > 0 ? MAP_WIDTH : 0;
+    const t = Math.abs(edgeStart - paleoX) / Math.max(1, Math.abs(wrappedDx));
+    const midY = clamp(paleoY + dy * t, 2, MAP_HEIGHT - 2);
+    return `M${paleoX.toFixed(1)},${paleoY.toFixed(1)} L${edgeStart.toFixed(1)},${midY.toFixed(1)} M${edgeEnd.toFixed(1)},${midY.toFixed(1)} L${modernX.toFixed(1)},${modernY.toFixed(1)}`;
+  }
+
+  const dist = Math.hypot(rawDx, dy);
+  const mx = (paleoX + modernX) / 2;
+  const my = (paleoY + modernY) / 2;
+  const lift = Math.min(26, dist * 0.16);
+  const nx = -dy / dist;
+  const ny = rawDx / dist;
+  const cx = mx + nx * lift;
+  const cy = clamp(my + ny * lift, 4, MAP_HEIGHT - 4);
+  return `M${paleoX.toFixed(1)},${paleoY.toFixed(1)} Q${cx.toFixed(1)},${cy.toFixed(1)} ${modernX.toFixed(1)},${modernY.toFixed(1)}`;
+}
+
+// ============================================================================
+// Horizon Filtering & Collision-Free Spatial Clustering
+// ============================================================================
+
+export function filterLocalitiesForHorizon(
+  localities: readonly PaleoLocality[],
+  options: HorizonFilterOptions,
+): FilteredLocalityItem[] {
+  const { scrubbedAgeMa, periodFilter, focalTaxon, mode } = options;
+  const genusToken = (focalTaxon.scientificName.split('(')[0]?.trim().split(' ')[0] ?? '').toLowerCase();
+  const sciLower = focalTaxon.scientificName.split('(')[0]?.trim().toLowerCase() ?? '';
+  const ancestorSet = new Set(focalTaxon.ancestorPathIds);
+  const windowMa = Math.max(10, scrubbedAgeMa * 0.18);
+  const focalEarlyAgeMa = focalTaxon.stratigraphy?.earlyAgeMa ?? scrubbedAgeMa;
+
+  const [periodStartMa, periodEndMa] = PERIOD_BOUNDS[periodFilter];
+
+  const isFocal = (loc: PaleoLocality): boolean => {
+    if (loc.cladeId) {
+      const resolved = resolveLegacyTaxonId(loc.cladeId);
+      if (loc.cladeId === focalTaxon.id || resolved === focalTaxon.id) return true;
+      if (ancestorSet.has(resolved) && resolved !== 'luca' && resolved !== 'cellular-organisms') {
+        return false; // Ancestor matches are handled below only when exact focal has none? Keep exact match strict.
+      }
+    }
+    const locLower = loc.taxonName.trim().toLowerCase();
+    if (sciLower && locLower === sciLower) return true;
+    if (genusToken.length >= 4 && locLower.includes(genusToken)) return true;
+    return false;
+  };
+
+  const evaluate = (loc: PaleoLocality): FilteredLocalityItem => {
+    const focalMatch = isFocal(loc);
+    const ageDeltaMa = Math.abs(loc.ageMa - scrubbedAgeMa);
+    const inPeriod =
+      periodFilter === 'all'
+        ? ageDeltaMa <= windowMa
+        : loc.ageMa <= periodStartMa + 2 && loc.ageMa >= Math.max(0, periodEndMa - 2);
+
+    let temporalStatus: LocalityTemporalStatus = 'associated';
+    if (inPeriod || ageDeltaMa <= windowMa) {
+      temporalStatus = 'contemporaneous';
+    } else if (scrubbedAgeMa < loc.ageMa - windowMa) {
+      temporalStatus = 'relict-fossil';
+    }
+
+    return {
+      locality: loc,
+      projected: projectLocalityAtAge(loc, scrubbedAgeMa),
+      isFocalMatch: focalMatch,
+      temporalStatus,
+      ageDeltaMa,
+    };
+  };
+
+  const evaluated = localities.map(evaluate);
+
+  let selected: FilteredLocalityItem[];
+  if (mode === 'all') {
+    selected = evaluated;
+  } else if (mode === 'focal') {
+    const exactFocal = evaluated.filter((item) => item.isFocalMatch);
+    if (exactFocal.length > 0) {
+      selected = exactFocal;
+    } else {
+      // Check ancestor lineage fossils before falling back to closest-in-time sites
+      const lineageMatches = evaluated.filter((item) => {
+        if (!item.locality.cladeId) return false;
+        const resolved = resolveLegacyTaxonId(item.locality.cladeId);
+        return (
+          ancestorSet.has(resolved) &&
+          resolved !== 'luca' &&
+          resolved !== 'cellular-organisms' &&
+          resolved !== 'eukaryota' &&
+          resolved !== 'amorphea'
+        );
+      });
+      if (lineageMatches.length > 0) {
+        selected = lineageMatches;
+      } else {
+        selected = [...evaluated].sort((a, b) => a.ageDeltaMa - b.ageDeltaMa).slice(0, 8);
+      }
+    }
+  } else {
+    // 'horizon' mode: contemporaneous window + focal relict fossils when scrubbing younger than FAD
+    selected = evaluated.filter((item) => {
+      if (item.temporalStatus === 'contemporaneous') return true;
+      if (item.isFocalMatch && scrubbedAgeMa <= focalEarlyAgeMa + windowMa) return true;
+      return false;
+    });
+
+    // Special handling for deep Precambrian / sparse gaps: show closest landmarks so map is never empty
+    if (selected.length === 0 && evaluated.length > 0) {
+      selected = [...evaluated].sort((a, b) => a.ageDeltaMa - b.ageDeltaMa).slice(0, 4);
+    }
+  }
+
+  return selected.sort((a, b) => {
+    if (a.isFocalMatch !== b.isFocalMatch) return a.isFocalMatch ? -1 : 1;
+    if (a.temporalStatus !== b.temporalStatus) {
+      if (a.temporalStatus === 'contemporaneous') return -1;
+      if (b.temporalStatus === 'contemporaneous') return 1;
+    }
+    return a.ageDeltaMa - b.ageDeltaMa;
+  });
+}
+
+export function clusterProjectedLocalities(
+  items: readonly FilteredLocalityItem[],
+  cellSizePx = 16,
+  maxLabels = 8,
+): LocalityCluster[] {
+  const clusterRadius = Math.max(4, cellSizePx);
+  const groups: {
+    sumX: number;
+    sumY: number;
+    members: FilteredLocalityItem[];
+  }[] = [];
+
+  for (const item of items) {
+    let matchedGroup: (typeof groups)[number] | null = null;
+    let bestDist = clusterRadius;
+    for (const group of groups) {
+      const cx = group.sumX / group.members.length;
+      const cy = group.sumY / group.members.length;
+      const dist = Math.hypot(item.projected.x - cx, item.projected.y - cy);
+      if (dist <= bestDist) {
+        bestDist = dist;
+        matchedGroup = group;
+      }
+    }
+    if (matchedGroup) {
+      matchedGroup.members.push(item);
+      matchedGroup.sumX += item.projected.x;
+      matchedGroup.sumY += item.projected.y;
+    } else {
+      groups.push({
+        sumX: item.projected.x,
+        sumY: item.projected.y,
+        members: [item],
+      });
+    }
+  }
+
+  const rawClusters = groups.map((group, idx) => {
+    const sorted = [...group.members].sort((a, b) => {
+      if (a.isFocalMatch !== b.isFocalMatch) return a.isFocalMatch ? -1 : 1;
+      if (a.temporalStatus !== b.temporalStatus) {
+        if (a.temporalStatus === 'contemporaneous') return -1;
+        if (b.temporalStatus === 'contemporaneous') return 1;
+      }
+      return a.ageDeltaMa - b.ageDeltaMa;
+    });
+    const avgX = group.sumX / sorted.length;
+    const avgY = group.sumY / sorted.length;
+    return {
+      id: `cluster_${idx}_${sorted[0]!.locality.occurrenceId}`,
+      x: Number(avgX.toFixed(1)),
+      y: Number(avgY.toFixed(1)),
+      primary: sorted[0]!,
+      members: sorted,
+      count: sorted.length,
+      hasFocal: sorted.some((m) => m.isFocalMatch),
+      labelSide: 'none' as 'right' | 'left' | 'none',
+    };
+  });
+
+  // Prioritize focal and contemporaneous clusters for labels
+  rawClusters.sort((a, b) => {
+    if (a.hasFocal !== b.hasFocal) return a.hasFocal ? -1 : 1;
+    if (a.primary.temporalStatus !== b.primary.temporalStatus) {
+      if (a.primary.temporalStatus === 'contemporaneous') return -1;
+      if (b.primary.temporalStatus === 'contemporaneous') return 1;
+    }
+    if (b.count !== a.count) return b.count - a.count;
+    return a.primary.ageDeltaMa - b.primary.ageDeltaMa;
+  });
+
+  interface Rect {
+    left: number;
+    right: number;
+    top: number;
+    bottom: number;
+  }
+
+  const placedRects: Rect[] = [];
+  const overlaps = (r: Rect): boolean =>
+    placedRects.some(
+      (p) => !(r.right < p.left || r.left > p.right || r.bottom < p.top || r.top > p.bottom),
+    );
+
+  let labeledCount = 0;
+  for (const cluster of rawClusters) {
+    if (labeledCount >= maxLabels) break;
+    const labelText =
+      cluster.count > 1
+        ? `${cluster.primary.locality.taxonName} (+${cluster.count - 1})`
+        : `${cluster.primary.locality.taxonName} (${cluster.primary.locality.ageMa} Ma)`;
+    const approxWidth = Math.min(138, labelText.length * 4.9 + 10);
+    const halfH = 7;
+
+    const rightRect: Rect = {
+      left: cluster.x + 8,
+      right: cluster.x + 8 + approxWidth,
+      top: cluster.y - halfH,
+      bottom: cluster.y + halfH,
+    };
+    const leftRect: Rect = {
+      left: cluster.x - 8 - approxWidth,
+      right: cluster.x - 8,
+      top: cluster.y - halfH,
+      bottom: cluster.y + halfH,
+    };
+
+    if (rightRect.right < MAP_WIDTH - 4 && !overlaps(rightRect)) {
+      cluster.labelSide = 'right';
+      placedRects.push(rightRect);
+      labeledCount += 1;
+    } else if (leftRect.left > 4 && !overlaps(leftRect)) {
+      cluster.labelSide = 'left';
+      placedRects.push(leftRect);
+      labeledCount += 1;
+    }
+  }
+
+  return rawClusters;
+}
+
+// ============================================================================
+// Detailed Tectonic Plates & 18 Keyframe Horizons (0–4,200 Ma)
+// ============================================================================
+
+type LonLat = readonly [number, number];
+
+interface PlatePose {
+  readonly lng: number;
+  readonly lat: number;
+  readonly rotDeg: number;
+  readonly scale?: number;
+  readonly opacity?: number;
+}
+
+interface PlateDefinition {
+  readonly id: string;
+  readonly anchorLng: number;
+  readonly anchorLat: number;
+  readonly label?: string;
+  readonly polygons: readonly (readonly LonLat[])[];
+  readonly poseAt: Readonly<Record<number, PlatePose>>;
+}
+
+const KEYFRAMES = [
+  0, 15, 45, 68, 95, 152, 215, 260, 310, 375, 455, 510, 560, 700, 1000, 1800, 3200, 4200,
+] as const;
+
+type KeyframeAge = (typeof KEYFRAMES)[number];
+
+function makeAbsolutePoly(
+  anchorLng: number,
+  anchorLat: number,
+  coords: readonly LonLat[],
+): LonLat[] {
+  return coords.map(([lng, lat]) => [lng - anchorLng, lat - anchorLat] as const);
+}
+
+/**
+ * 15 recognizable continental plates & terranes with detailed multi-vertex coastlines.
+ * Defined in local degree offsets around each plate's modern geographic anchor.
+ */
+const PLATES: readonly PlateDefinition[] = [
+  // 1. Laramidia (Western North America — Alaska through Rockies & Baja/Mexico)
+  {
+    id: 'laramidia',
+    anchorLng: -115,
+    anchorLat: 48,
+    polygons: [
+      makeAbsolutePoly(-115, 48, [
+        [-164, 59], [-166, 63], [-163, 66], [-156, 71], [-141, 70], [-128, 70],
+        [-114, 68], [-108, 63], [-106, 56], [-104, 49], [-102, 42], [-102, 35],
+        [-101, 29], [-100, 22], [-96, 17], [-92, 14], [-97, 16], [-104, 19],
+        [-109, 24], [-112, 31], [-114, 29], [-110, 23], [-113, 25], [-117, 33],
+        [-122, 37], [-124, 43], [-125, 49], [-131, 55], [-138, 59], [-149, 61],
+        [-156, 57], [-161, 55],
+      ]),
+    ],
+    poseAt: {
+      0: { lng: -115, lat: 48, rotDeg: 0 },
+      15: { lng: -113, lat: 48, rotDeg: -1 },
+      45: { lng: -107, lat: 49, rotDeg: -4 },
+      68: { lng: -101, lat: 51, rotDeg: -8 },
+      95: { lng: -94, lat: 52, rotDeg: -12 },
+      152: { lng: -73, lat: 43, rotDeg: -22 },
+      215: { lng: -54, lat: 24, rotDeg: -34 },
+      260: { lng: -43, lat: 14, rotDeg: -42 },
+      310: { lng: -36, lat: 4, rotDeg: -48 },
+      375: { lng: -50, lat: -6, rotDeg: -52 },
+      455: { lng: -74, lat: -10, rotDeg: -44 },
+      510: { lng: -92, lat: 8, rotDeg: -32 },
+      560: { lng: -102, lat: -18, rotDeg: -28 },
+      700: { lng: -26, lat: 12, rotDeg: -18 },
+      1000: { lng: -12, lat: 6, rotDeg: 10 },
+      1800: { lng: -28, lat: 16, rotDeg: 22, scale: 0.72 },
+      3200: { lng: -52, lat: -8, rotDeg: 35, scale: 0.42 },
+      4200: { lng: -52, lat: -8, rotDeg: 35, scale: 0.25, opacity: 0.3 },
+    },
+  },
+  // 2. Appalachia / Core Laurentia (Eastern North America — Shield, Hudson Bay, Florida, Yucatan)
+  {
+    id: 'appalachia',
+    anchorLng: -84,
+    anchorLat: 45,
+    polygons: [
+      makeAbsolutePoly(-84, 45, [
+        [-106, 63], [-96, 68], [-82, 70], [-74, 65], [-66, 62], [-56, 53],
+        [-59, 46], [-66, 44], [-70, 42], [-74, 40], [-76, 35], [-81, 30],
+        [-80, 25], [-83, 25], [-84, 30], [-90, 29], [-96, 28], [-98, 23],
+        [-94, 18], [-88, 21], [-87, 16], [-83, 12], [-78, 8], [-82, 9],
+        [-92, 14], [-97, 17], [-100, 22], [-101, 29], [-102, 35], [-102, 42],
+        [-104, 49], [-106, 56],
+      ]),
+      // Baffin / Arctic Archipelago hint
+      makeAbsolutePoly(-84, 45, [
+        [-84, 72], [-76, 73], [-68, 69], [-64, 64], [-72, 65], [-79, 68],
+      ]),
+    ],
+    poseAt: {
+      0: { lng: -84, lat: 45, rotDeg: 0 },
+      15: { lng: -82, lat: 45, rotDeg: -1 },
+      45: { lng: -76, lat: 46, rotDeg: -4 },
+      68: { lng: -69, lat: 47, rotDeg: -8 },
+      95: { lng: -62, lat: 48, rotDeg: -12 },
+      152: { lng: -44, lat: 39, rotDeg: -22 },
+      215: { lng: -26, lat: 22, rotDeg: -34 },
+      260: { lng: -15, lat: 12, rotDeg: -42 },
+      310: { lng: -8, lat: 2, rotDeg: -48 },
+      375: { lng: -22, lat: -8, rotDeg: -52 },
+      455: { lng: -46, lat: -12, rotDeg: -44 },
+      510: { lng: -64, lat: 4, rotDeg: -32 },
+      560: { lng: -72, lat: -20, rotDeg: -28 },
+      700: { lng: 2, lat: 10, rotDeg: -18 },
+      1000: { lng: 16, lat: 4, rotDeg: 10 },
+      1800: { lng: -2, lat: 14, rotDeg: 22, scale: 0.72 },
+      3200: { lng: -32, lat: -10, rotDeg: 35, scale: 0.42 },
+      4200: { lng: -32, lat: -10, rotDeg: 35, scale: 0.25, opacity: 0.3 },
+    },
+  },
+  // 3. Greenland
+  {
+    id: 'greenland',
+    anchorLng: -42,
+    anchorLat: 72,
+    label: 'Greenland',
+    polygons: [
+      makeAbsolutePoly(-42, 72, [
+        [-58, 76], [-52, 81], [-36, 83], [-20, 81], [-19, 74], [-22, 70],
+        [-30, 66], [-42, 60], [-48, 62], [-52, 68], [-56, 72],
+      ]),
+    ],
+    poseAt: {
+      0: { lng: -42, lat: 72, rotDeg: 0 },
+      15: { lng: -39, lat: 72, rotDeg: -2 },
+      45: { lng: -32, lat: 71, rotDeg: -6 },
+      68: { lng: -27, lat: 70, rotDeg: -10 },
+      95: { lng: -24, lat: 69, rotDeg: -14 },
+      152: { lng: -12, lat: 60, rotDeg: -24 },
+      215: { lng: -2, lat: 46, rotDeg: -34 },
+      260: { lng: 8, lat: 36, rotDeg: -40 },
+      310: { lng: 14, lat: 24, rotDeg: -45 },
+      375: { lng: -2, lat: 12, rotDeg: -48 },
+      455: { lng: -26, lat: 8, rotDeg: -42 },
+      510: { lng: -46, lat: 20, rotDeg: -30 },
+      560: { lng: -54, lat: -2, rotDeg: -25 },
+      700: { lng: 20, lat: 26, rotDeg: -16 },
+      1000: { lng: 34, lat: 20, rotDeg: 8, scale: 0.9 },
+      1800: { lng: 16, lat: 28, rotDeg: 18, scale: 0.7 },
+      3200: { lng: -14, lat: 4, rotDeg: 25, scale: 0.4, opacity: 0.4 },
+      4200: { lng: -14, lat: 4, rotDeg: 25, scale: 0.2, opacity: 0.2 },
+    },
+  },
+  // 4. South America
+  {
+    id: 'south_america',
+    anchorLng: -60,
+    anchorLat: -18,
+    label: 'South America',
+    polygons: [
+      makeAbsolutePoly(-60, -18, [
+        [-78, 9], [-72, 12], [-64, 10], [-56, 6], [-50, 1], [-44, -2],
+        [-36, -6], [-35, -10], [-39, -15], [-41, -22], [-48, -26], [-52, -33],
+        [-58, -38], [-64, -42], [-66, -48], [-68, -55], [-73, -53], [-75, -46],
+        [-73, -38], [-71, -28], [-70, -18], [-76, -12], [-81, -5], [-78, 2],
+      ]),
+    ],
+    poseAt: {
+      0: { lng: -60, lat: -18, rotDeg: 0 },
+      15: { lng: -56, lat: -18, rotDeg: 1 },
+      45: { lng: -49, lat: -19, rotDeg: 2 },
+      68: { lng: -44, lat: -20, rotDeg: 3 },
+      95: { lng: -38, lat: -22, rotDeg: 5 },
+      152: { lng: -26, lat: -26, rotDeg: 9 },
+      215: { lng: -22, lat: -30, rotDeg: 12 },
+      260: { lng: -20, lat: -34, rotDeg: 14 },
+      310: { lng: -16, lat: -40, rotDeg: 16 },
+      375: { lng: -28, lat: -46, rotDeg: 12 },
+      455: { lng: -20, lat: -52, rotDeg: -10 },
+      510: { lng: -10, lat: -48, rotDeg: -22 },
+      560: { lng: -38, lat: -36, rotDeg: -26 },
+      700: { lng: -76, lat: -18, rotDeg: -18 },
+      1000: { lng: -66, lat: -12, rotDeg: -10 },
+      1800: { lng: -78, lat: -6, rotDeg: 12, scale: 0.72 },
+      3200: { lng: -96, lat: 8, rotDeg: 24, scale: 0.42 },
+      4200: { lng: -96, lat: 8, rotDeg: 24, scale: 0.25, opacity: 0.3 },
+    },
+  },
+  // 5. Africa
+  {
+    id: 'africa',
+    anchorLng: 20,
+    anchorLat: 4,
+    label: 'Africa',
+    polygons: [
+      makeAbsolutePoly(20, 4, [
+        [-6, 35], [4, 37], [11, 36], [13, 33], [20, 32], [25, 31],
+        [33, 31], [37, 22], [43, 12], [51, 11], [48, 4], [41, -3],
+        [40, -12], [35, -20], [31, -28], [26, -33], [18, -34], [15, -26],
+        [12, -16], [13, -6], [9, 3], [2, 6], [-8, 5], [-16, 12],
+        [-17, 19], [-13, 27], [-9, 32],
+      ]),
+    ],
+    poseAt: {
+      0: { lng: 20, lat: 4, rotDeg: 0 },
+      15: { lng: 18, lat: 2, rotDeg: -1 },
+      45: { lng: 14, lat: -2, rotDeg: -3 },
+      68: { lng: 10, lat: -6, rotDeg: -4 },
+      95: { lng: 6, lat: -10, rotDeg: -6 },
+      152: { lng: 6, lat: -17, rotDeg: -8 },
+      215: { lng: 8, lat: -24, rotDeg: -10 },
+      260: { lng: 8, lat: -28, rotDeg: -12 },
+      310: { lng: 10, lat: -36, rotDeg: -14 },
+      375: { lng: 2, lat: -44, rotDeg: -18 },
+      455: { lng: 16, lat: -52, rotDeg: -26 },
+      510: { lng: 28, lat: -46, rotDeg: -34 },
+      560: { lng: 8, lat: -32, rotDeg: -28 },
+      700: { lng: -32, lat: -26, rotDeg: -16 },
+      1000: { lng: -26, lat: -20, rotDeg: -8 },
+      1800: { lng: -12, lat: -16, rotDeg: 14, scale: 0.72 },
+      3200: { lng: 8, lat: -22, rotDeg: 28, scale: 0.44 },
+      4200: { lng: 8, lat: -22, rotDeg: 28, scale: 0.25, opacity: 0.3 },
+    },
+  },
+  // 6. Madagascar
+  {
+    id: 'madagascar',
+    anchorLng: 47,
+    anchorLat: -19,
+    polygons: [
+      makeAbsolutePoly(47, -19, [
+        [49, -12], [50, -16], [48, -22], [45, -25], [43, -22], [44, -17], [47, -13],
+      ]),
+    ],
+    poseAt: {
+      0: { lng: 47, lat: -19, rotDeg: 0 },
+      15: { lng: 45, lat: -21, rotDeg: -1 },
+      45: { lng: 42, lat: -25, rotDeg: -3 },
+      68: { lng: 39, lat: -28, rotDeg: -4 },
+      95: { lng: 36, lat: -32, rotDeg: -6 },
+      152: { lng: 34, lat: -38, rotDeg: -8 },
+      215: { lng: 36, lat: -44, rotDeg: -10 },
+      260: { lng: 36, lat: -48, rotDeg: -12 },
+      310: { lng: 38, lat: -54, rotDeg: -14 },
+      375: { lng: 30, lat: -60, rotDeg: -18 },
+      455: { lng: 44, lat: -64, rotDeg: -26 },
+      510: { lng: 56, lat: -58, rotDeg: -32 },
+      560: { lng: 38, lat: -48, rotDeg: -26 },
+      700: { lng: -4, lat: -44, rotDeg: -16 },
+      1000: { lng: 2, lat: -38, rotDeg: -8, opacity: 0.7 },
+      1800: { lng: 14, lat: -34, rotDeg: 0, opacity: 0 },
+      3200: { lng: 14, lat: -34, rotDeg: 0, opacity: 0 },
+      4200: { lng: 14, lat: -34, rotDeg: 0, opacity: 0 },
+    },
+  },
+  // 7. Arabia
+  {
+    id: 'arabia',
+    anchorLng: 45,
+    anchorLat: 23,
+    polygons: [
+      makeAbsolutePoly(45, 23, [
+        [35, 30], [42, 32], [49, 29], [56, 25], [59, 22], [53, 16],
+        [44, 13], [41, 18], [38, 24],
+      ]),
+    ],
+    poseAt: {
+      0: { lng: 45, lat: 23, rotDeg: 0 },
+      15: { lng: 43, lat: 21, rotDeg: -1 },
+      45: { lng: 38, lat: 15, rotDeg: -4 },
+      68: { lng: 34, lat: 10, rotDeg: -5 },
+      95: { lng: 29, lat: 6, rotDeg: -6 },
+      152: { lng: 28, lat: -1, rotDeg: -8 },
+      215: { lng: 30, lat: -8, rotDeg: -10 },
+      260: { lng: 30, lat: -12, rotDeg: -12 },
+      310: { lng: 32, lat: -20, rotDeg: -14 },
+      375: { lng: 26, lat: -28, rotDeg: -18 },
+      455: { lng: 42, lat: -36, rotDeg: -24 },
+      510: { lng: 54, lat: -30, rotDeg: -30 },
+      560: { lng: 36, lat: -20, rotDeg: -26 },
+      700: { lng: -2, lat: -16, rotDeg: -16 },
+      1000: { lng: 4, lat: -10, rotDeg: -8 },
+      1800: { lng: 14, lat: -6, rotDeg: 0, opacity: 0.5 },
+      3200: { lng: 14, lat: -6, rotDeg: 0, opacity: 0 },
+      4200: { lng: 14, lat: -6, rotDeg: 0, opacity: 0 },
+    },
+  },
+  // 8. Europe / Baltica (including Iberia, Italy, Scandinavia, British Isles)
+  {
+    id: 'europe',
+    anchorLng: 16,
+    anchorLat: 52,
+    label: 'Europe',
+    polygons: [
+      makeAbsolutePoly(16, 52, [
+        [-9, 37], [-9, 43], [-2, 43], [-4, 48], [3, 51], [8, 54],
+        [10, 57], [14, 54], [20, 55], [24, 59], [29, 60], [21, 63],
+        [24, 66], [19, 63], [16, 57], [11, 59], [5, 61], [10, 65],
+        [18, 69], [28, 70], [42, 67], [58, 68], [60, 56], [52, 48],
+        [44, 44], [38, 46], [30, 46], [26, 42], [23, 38], [19, 40],
+        [16, 43], [18, 40], [15, 38], [12, 42], [9, 44], [3, 43],
+        [-2, 36], [-6, 36],
+      ]),
+      // Great Britain
+      makeAbsolutePoly(16, 52, [
+        [-5, 50], [1, 51], [1, 53], [-2, 55], [-3, 58], [-6, 57], [-5, 53],
+      ]),
+    ],
+    poseAt: {
+      0: { lng: 16, lat: 52, rotDeg: 0 },
+      15: { lng: 15, lat: 51, rotDeg: 0 },
+      45: { lng: 14, lat: 48, rotDeg: -2 },
+      68: { lng: 12, lat: 45, rotDeg: -4 },
+      95: { lng: 10, lat: 42, rotDeg: -6 },
+      152: { lng: 16, lat: 38, rotDeg: -10 },
+      215: { lng: 20, lat: 30, rotDeg: -16 },
+      260: { lng: 22, lat: 24, rotDeg: -20 },
+      310: { lng: 24, lat: 14, rotDeg: -24 },
+      375: { lng: 18, lat: 2, rotDeg: -28 },
+      455: { lng: 8, lat: -16, rotDeg: -36 },
+      510: { lng: -2, lat: -28, rotDeg: -42 },
+      560: { lng: 60, lat: -24, rotDeg: -32 },
+      700: { lng: 76, lat: -16, rotDeg: -22 },
+      1000: { lng: 58, lat: -18, rotDeg: -16 },
+      1800: { lng: 42, lat: -12, rotDeg: 8, scale: 0.72 },
+      3200: { lng: 26, lat: 12, rotDeg: 20, scale: 0.44 },
+      4200: { lng: 26, lat: 12, rotDeg: 20, scale: 0.25, opacity: 0.3 },
+    },
+  },
+  // 9. Siberia & Northern Eurasia
+  {
+    id: 'siberia',
+    anchorLng: 102,
+    anchorLat: 61,
+    label: 'Siberia',
+    polygons: [
+      makeAbsolutePoly(102, 61, [
+        [58, 68], [66, 70], [82, 72], [104, 75], [126, 73], [148, 71],
+        [168, 67], [178, 65], [164, 59], [156, 52], [142, 54], [136, 48],
+        [124, 50], [108, 49], [92, 48], [78, 50], [66, 52], [58, 58],
+      ]),
+    ],
+    poseAt: {
+      0: { lng: 102, lat: 61, rotDeg: 0 },
+      15: { lng: 101, lat: 60, rotDeg: 0 },
+      45: { lng: 99, lat: 59, rotDeg: -2 },
+      68: { lng: 96, lat: 58, rotDeg: -4 },
+      95: { lng: 94, lat: 58, rotDeg: -5 },
+      152: { lng: 88, lat: 57, rotDeg: -6 },
+      215: { lng: 84, lat: 54, rotDeg: -8 },
+      260: { lng: 76, lat: 48, rotDeg: -10 },
+      310: { lng: 68, lat: 42, rotDeg: -12 },
+      375: { lng: 76, lat: 36, rotDeg: -18 },
+      455: { lng: 88, lat: 24, rotDeg: -26 },
+      510: { lng: 98, lat: 14, rotDeg: -32 },
+      560: { lng: 112, lat: 24, rotDeg: -28 },
+      700: { lng: 102, lat: 28, rotDeg: -18 },
+      1000: { lng: 74, lat: 28, rotDeg: -12 },
+      1800: { lng: 62, lat: 24, rotDeg: 6, scale: 0.72 },
+      3200: { lng: 72, lat: 22, rotDeg: 18, scale: 0.42 },
+      4200: { lng: 72, lat: 22, rotDeg: 18, scale: 0.25, opacity: 0.3 },
+    },
+  },
+  // 10. Central, South-East & East Asia (China, Tibet, Indochina, Mongolia)
+  {
+    id: 'east_asia',
+    anchorLng: 104,
+    anchorLat: 36,
+    label: 'East Asia',
+    polygons: [
+      makeAbsolutePoly(104, 36, [
+        [52, 48], [66, 52], [78, 50], [92, 48], [108, 49], [124, 50],
+        [136, 48], [130, 41], [127, 36], [122, 39], [121, 31], [119, 24],
+        [110, 20], [108, 13], [104, 10], [101, 14], [100, 6], [103, 2],
+        [99, 10], [96, 17], [90, 22], [86, 28], [76, 31], [68, 28],
+        [60, 26], [52, 29], [46, 36], [48, 43],
+      ]),
+    ],
+    poseAt: {
+      0: { lng: 104, lat: 36, rotDeg: 0 },
+      15: { lng: 103, lat: 36, rotDeg: 0 },
+      45: { lng: 101, lat: 36, rotDeg: -2 },
+      68: { lng: 98, lat: 37, rotDeg: -4 },
+      95: { lng: 96, lat: 38, rotDeg: -5 },
+      152: { lng: 92, lat: 38, rotDeg: -6 },
+      215: { lng: 94, lat: 34, rotDeg: -8 },
+      260: { lng: 96, lat: 24, rotDeg: -10 },
+      310: { lng: 98, lat: 14, rotDeg: -12 },
+      375: { lng: 108, lat: 8, rotDeg: -16 },
+      455: { lng: 118, lat: 2, rotDeg: -20 },
+      510: { lng: 120, lat: -8, rotDeg: -24 },
+      560: { lng: 132, lat: -6, rotDeg: -22 },
+      700: { lng: 124, lat: 4, rotDeg: -14 },
+      1000: { lng: 96, lat: 6, rotDeg: -8, scale: 0.85 },
+      1800: { lng: 86, lat: 8, rotDeg: 6, scale: 0.65 },
+      3200: { lng: 94, lat: 12, rotDeg: 18, scale: 0.4, opacity: 0.45 },
+      4200: { lng: 94, lat: 12, rotDeg: 18, scale: 0.2, opacity: 0.2 },
+    },
+  },
+  // 11. India (dramatic northward dash from Gondwana across the Tethys!)
+  {
+    id: 'india',
+    anchorLng: 78,
+    anchorLat: 20,
+    label: 'India',
+    polygons: [
+      makeAbsolutePoly(78, 20, [
+        [68, 24], [73, 28], [79, 29], [86, 27], [89, 22], [85, 19],
+        [80, 12], [77, 8], [74, 14], [72, 21],
+      ]),
+    ],
+    poseAt: {
+      0: { lng: 78, lat: 20, rotDeg: 0 },
+      15: { lng: 77, lat: 16, rotDeg: -2 },
+      45: { lng: 74, lat: 6, rotDeg: -5 },
+      68: { lng: 64, lat: -14, rotDeg: -10 },
+      95: { lng: 52, lat: -32, rotDeg: -16 },
+      152: { lng: 48, lat: -44, rotDeg: -22 },
+      215: { lng: 50, lat: -50, rotDeg: -26 },
+      260: { lng: 52, lat: -52, rotDeg: -28 },
+      310: { lng: 56, lat: -56, rotDeg: -30 },
+      375: { lng: 50, lat: -62, rotDeg: -34 },
+      455: { lng: 64, lat: -64, rotDeg: -38 },
+      510: { lng: 76, lat: -58, rotDeg: -42 },
+      560: { lng: 60, lat: -48, rotDeg: -34 },
+      700: { lng: 14, lat: -44, rotDeg: -20 },
+      1000: { lng: 22, lat: -36, rotDeg: -12 },
+      1800: { lng: 32, lat: -30, rotDeg: 8, scale: 0.72 },
+      3200: { lng: 42, lat: -24, rotDeg: 18, scale: 0.45, opacity: 0.45 },
+      4200: { lng: 42, lat: -24, rotDeg: 18, scale: 0.25, opacity: 0.25 },
+    },
+  },
+  // 12. Sundaland & Japan Arcs
+  {
+    id: 'sundaland_arcs',
+    anchorLng: 118,
+    anchorLat: 2,
+    polygons: [
+      // Borneo
+      makeAbsolutePoly(118, 2, [
+        [109, 1], [116, 6], [118, 2], [116, -3], [111, -3],
+      ]),
+      // Sumatra / Java arc
+      makeAbsolutePoly(118, 2, [
+        [96, 5], [104, -5], [115, -8], [114, -9], [103, -6], [95, 3],
+      ]),
+      // Japan Honshu/Hokkaido
+      makeAbsolutePoly(118, 2, [
+        [131, 32], [137, 35], [141, 39], [144, 44], [141, 43], [139, 37], [133, 33],
+      ]),
+    ],
+    poseAt: {
+      0: { lng: 118, lat: 2, rotDeg: 0 },
+      15: { lng: 117, lat: 2, rotDeg: 0 },
+      45: { lng: 115, lat: 2, rotDeg: -2 },
+      68: { lng: 112, lat: 3, rotDeg: -4 },
+      95: { lng: 110, lat: 4, rotDeg: -5 },
+      152: { lng: 106, lat: 4, rotDeg: -6 },
+      215: { lng: 108, lat: 0, rotDeg: -8 },
+      260: { lng: 110, lat: -8, rotDeg: -10, opacity: 0.7 },
+      310: { lng: 112, lat: -16, rotDeg: -12, opacity: 0.5 },
+      375: { lng: 120, lat: -22, rotDeg: -14, opacity: 0 },
+      455: { lng: 120, lat: -22, rotDeg: 0, opacity: 0 },
+      510: { lng: 120, lat: -22, rotDeg: 0, opacity: 0 },
+      560: { lng: 120, lat: -22, rotDeg: 0, opacity: 0 },
+      700: { lng: 120, lat: -22, rotDeg: 0, opacity: 0 },
+      1000: { lng: 120, lat: -22, rotDeg: 0, opacity: 0 },
+      1800: { lng: 120, lat: -22, rotDeg: 0, opacity: 0 },
+      3200: { lng: 120, lat: -22, rotDeg: 0, opacity: 0 },
+      4200: { lng: 120, lat: -22, rotDeg: 0, opacity: 0 },
+    },
+  },
+  // 13. Australia & New Guinea
+  {
+    id: 'australia',
+    anchorLng: 134,
+    anchorLat: -25,
+    label: 'Australia',
+    polygons: [
+      makeAbsolutePoly(134, -25, [
+        [114, -22], [122, -17], [131, -12], [136, -12], [139, -17], [142, -11],
+        [146, -18], [153, -27], [150, -37], [141, -38], [134, -34], [126, -33],
+        [115, -34], [113, -27],
+      ]),
+      // Tasmania
+      makeAbsolutePoly(134, -25, [
+        [145, -41], [148, -41], [147, -43], [145, -43],
+      ]),
+      // New Guinea
+      makeAbsolutePoly(134, -25, [
+        [132, -2], [141, -3], [150, -10], [148, -11], [138, -8], [132, -5],
+      ]),
+    ],
+    poseAt: {
+      0: { lng: 134, lat: -25, rotDeg: 0 },
+      15: { lng: 132, lat: -32, rotDeg: -2 },
+      45: { lng: 126, lat: -45, rotDeg: -6 },
+      68: { lng: 118, lat: -54, rotDeg: -10 },
+      95: { lng: 110, lat: -58, rotDeg: -14 },
+      152: { lng: 102, lat: -58, rotDeg: -20 },
+      215: { lng: 96, lat: -56, rotDeg: -26 },
+      260: { lng: 96, lat: -54, rotDeg: -30 },
+      310: { lng: 102, lat: -50, rotDeg: -36 },
+      375: { lng: 112, lat: -28, rotDeg: -28 },
+      455: { lng: 124, lat: -8, rotDeg: -18 },
+      510: { lng: 122, lat: 8, rotDeg: -12 },
+      560: { lng: 122, lat: 14, rotDeg: -8 },
+      700: { lng: 64, lat: 12, rotDeg: 10 },
+      1000: { lng: 74, lat: 8, rotDeg: 16 },
+      1800: { lng: 118, lat: -10, rotDeg: 20, scale: 0.72 },
+      3200: { lng: 132, lat: -16, rotDeg: 28, scale: 0.44 },
+      4200: { lng: 132, lat: -16, rotDeg: 28, scale: 0.25, opacity: 0.3 },
+    },
+  },
+  // 14. Zealandia (New Zealand)
+  {
+    id: 'zealandia',
+    anchorLng: 172,
+    anchorLat: -41,
+    polygons: [
+      makeAbsolutePoly(172, -41, [
+        [173, -35], [178, -37], [176, -41], [173, -40],
+      ]),
+      makeAbsolutePoly(172, -41, [
+        [173, -41], [171, -46], [167, -45], [170, -42],
+      ]),
+    ],
+    poseAt: {
+      0: { lng: 172, lat: -41, rotDeg: 0 },
+      15: { lng: 170, lat: -45, rotDeg: -2 },
+      45: { lng: 162, lat: -52, rotDeg: -6 },
+      68: { lng: 150, lat: -58, rotDeg: -10 },
+      95: { lng: 140, lat: -60, rotDeg: -14 },
+      152: { lng: 132, lat: -60, rotDeg: -18 },
+      215: { lng: 126, lat: -58, rotDeg: -22 },
+      260: { lng: 126, lat: -56, rotDeg: -26, opacity: 0.7 },
+      310: { lng: 132, lat: -52, rotDeg: -30, opacity: 0 },
+      375: { lng: 132, lat: -52, rotDeg: 0, opacity: 0 },
+      455: { lng: 132, lat: -52, rotDeg: 0, opacity: 0 },
+      510: { lng: 132, lat: -52, rotDeg: 0, opacity: 0 },
+      560: { lng: 132, lat: -52, rotDeg: 0, opacity: 0 },
+      700: { lng: 132, lat: -52, rotDeg: 0, opacity: 0 },
+      1000: { lng: 132, lat: -52, rotDeg: 0, opacity: 0 },
+      1800: { lng: 132, lat: -52, rotDeg: 0, opacity: 0 },
+      3200: { lng: 132, lat: -52, rotDeg: 0, opacity: 0 },
+      4200: { lng: 132, lat: -52, rotDeg: 0, opacity: 0 },
+    },
+  },
+  // 15. Antarctica
+  {
+    id: 'antarctica',
+    anchorLng: 20,
+    anchorLat: -78,
+    label: 'Antarctica',
+    polygons: [
+      makeAbsolutePoly(20, -78, [
+        [-64, -64], [-56, -68], [-32, -73], [-8, -71], [18, -70], [48, -68],
+        [78, -69], [108, -67], [138, -66], [166, -71], [172, -78], [164, -84],
+        [-164, -84], [-132, -75], [-98, -72], [-72, -71],
+      ]),
+    ],
+    poseAt: {
+      0: { lng: 20, lat: -78, rotDeg: 0 },
+      15: { lng: 20, lat: -78, rotDeg: 0 },
+      45: { lng: 20, lat: -78, rotDeg: 0 },
+      68: { lng: 22, lat: -76, rotDeg: -2 },
+      95: { lng: 24, lat: -74, rotDeg: -4 },
+      152: { lng: 26, lat: -72, rotDeg: -6 },
+      215: { lng: 28, lat: -70, rotDeg: -8 },
+      260: { lng: 30, lat: -68, rotDeg: -10 },
+      310: { lng: 36, lat: -66, rotDeg: -14 },
+      375: { lng: 42, lat: -62, rotDeg: -18 },
+      455: { lng: 54, lat: -54, rotDeg: -22 },
+      510: { lng: 64, lat: -44, rotDeg: -24 },
+      560: { lng: 52, lat: -36, rotDeg: -20 },
+      700: { lng: 14, lat: -22, rotDeg: -10, scale: 0.72 },
+      1000: { lng: 22, lat: -18, rotDeg: -4, scale: 0.68 },
+      1800: { lng: 48, lat: -28, rotDeg: 10, scale: 0.56 },
+      3200: { lng: 64, lat: -36, rotDeg: 20, scale: 0.36, opacity: 0.45 },
+      4200: { lng: 64, lat: -36, rotDeg: 20, scale: 0.2, opacity: 0.25 },
+    },
+  },
+];
+
+function interpolatePose(plate: PlateDefinition, ageMa: number): Required<PlatePose> {
+  const clamped = clamp(ageMa, 0, 4200);
+  let lower: KeyframeAge = 0;
+  let upper: KeyframeAge = 4200;
+
+  for (let i = 0; i < KEYFRAMES.length - 1; i++) {
+    const a = KEYFRAMES[i]!;
+    const b = KEYFRAMES[i + 1]!;
+    if (clamped >= a && clamped <= b) {
+      lower = a;
+      upper = b;
+      break;
+    }
+  }
+
+  const pA = plate.poseAt[lower]!;
+  const pB = plate.poseAt[upper]!;
+  const t = upper === lower ? 0 : smoothstep((clamped - lower) / (upper - lower));
+
+  return {
+    lng: interpolateLng(pA.lng, pB.lng, t),
+    lat: lerp(pA.lat, pB.lat, t),
+    rotDeg: lerp(pA.rotDeg, pB.rotDeg, t),
+    scale: lerp(pA.scale ?? 1, pB.scale ?? 1, t),
+    opacity: lerp(pA.opacity ?? 1, pB.opacity ?? 1, t),
+  };
+}
+
+function transformPoint(
+  dlng: number,
+  dlat: number,
+  pose: Required<PlatePose>,
+): [number, number] {
+  const rad = (pose.rotDeg * Math.PI) / 180;
+  const cosR = Math.cos(rad);
+  const sinR = Math.sin(rad);
+  const sx = dlng * pose.scale;
+  const sy = dlat * pose.scale;
+  const rx = sx * cosR - sy * sinR;
+  const ry = sx * sinR + sy * cosR;
+  return [pose.lng + rx, clamp(pose.lat + ry, -89.2, 89.2)];
+}
+
+function buildPolygonPath(points: readonly [number, number][], lngShift = 0): string {
+  if (points.length < 3) return '';
+  const coords: string[] = [];
+  for (let i = 0; i < points.length; i++) {
+    const [rawLng, lat] = points[i]!;
+    const x = (((rawLng + lngShift + 180) / 360) * MAP_WIDTH).toFixed(1);
+    const y = toSvgY(lat).toFixed(1);
+    coords.push(`${i === 0 ? 'M' : 'L'}${x},${y}`);
+  }
+  return `${coords.join(' ')} Z`;
+}
+
+function getBiomeFillForLatitude(absLat: number, ageMa: number, showBiomes: boolean): string {
+  if (!showBiomes) return '#273a4c';
+  if (ageMa > 500) {
+    // Barren Precambrian / Early Paleozoic crust (reddish/basaltic cratons)
+    if (absLat < 22) return '#4a3d46';
+    if (absLat < 45) return '#3a3848';
+    return '#303b4f';
+  }
+  if (ageMa > 300) {
+    // Early terrestrial greening & coal forests
+    if (absLat < 20) return '#2f5241';
+    if (absLat < 40) return '#5c523b';
+    return '#3c4c57';
+  }
+  // Phanerozoic vegetated world
+  if (absLat < 16) return '#2c5a44'; // Equatorial rainforest
+  if (absLat < 33) return '#64593f'; // Subtropical arid belt
+  if (absLat < 56) return '#385149'; // Temperate forest/steppe
+  return '#4b5b6b'; // Boreal/polar highland
+}
+
+function getEraMetadata(ageMa: number): {
   configurationName: string;
   eraSummary: string;
   epochLabel: string;
-  svgContent: string;
-}
-
-export function getPaleogeographyEraData(ageMa: number): PaleogeographyEraData {
+  icsStageLabel: string;
+  icsColorHex: string;
+  climateState: string;
+  seaLevelLabel: string;
+} {
+  if (ageMa > 2500) {
+    return {
+      configurationName: 'Archean–Hadean Protocontinents & Mirovia Ocean (2,500–4,200 Ma)',
+      eraSummary: 'Early volcanic island arcs, cratonic nuclei & anoxic primordial hydrosphere',
+      epochLabel: 'Precambrian Cratons',
+      icsStageLabel: ageMa > 3800 ? 'Eoarchean / Hadean' : 'Archean Eon',
+      icsColorHex: '#AE027E',
+      climateState: 'Hot Greenhouse / Faint Young Sun',
+      seaLevelLabel: 'Global Ocean World',
+    };
+  }
+  if (ageMa > 800) {
+    return {
+      configurationName: 'Proterozoic Rodinia / Nuna Supercontinent & Mirovia Ocean (800–2,500 Ma)',
+      eraSummary: 'Equatorial Rodinia / Columbia supercontinent cratons surrounded by Mirovia Superocean',
+      epochLabel: 'Precambrian Cratons',
+      icsStageLabel: ageMa > 1600 ? 'Paleo–Mesoproterozoic' : 'Tonian (Rodinia)',
+      icsColorHex: '#FE3A65',
+      climateState: ageMa > 2100 ? 'Huronian Icehouse Transition' : 'Boring Billion Warm',
+      seaLevelLabel: 'Shallow Cratonic Shelves',
+    };
+  }
+  if (ageMa > 635) {
+    return {
+      configurationName: 'Cryogenian Breakup of Rodinia — Snowball Earth (635–800 Ma)',
+      eraSummary: 'Rifting Rodinia cratons locked under widespread low-latitude glaciation',
+      epochLabel: 'Precambrian Cratons',
+      icsStageLabel: 'Cryogenian Period',
+      icsColorHex: '#FECC5C',
+      climateState: 'Snowball Earth Glaciation',
+      seaLevelLabel: 'Extreme Lowstand (−150 m)',
+    };
+  }
   if (ageMa > 541) {
     return {
-      configurationName: 'Precambrian Cratons, Rodinia / Pannotia & Mirovia Ocean (4,200–541 Ma)',
-      eraSummary: 'Equatorial Rodinia / Pannotia Supercontinent surrounded by global Mirovia Superocean',
+      configurationName: 'Ediacaran Pannotia & Early Cratonic Seas (541–635 Ma)',
+      eraSummary: 'Post-Snowball warming around fragmenting Pannotia hosting early soft-bodied animals',
       epochLabel: 'Precambrian Cratons',
-      svgContent: getPrecambrianSvg(),
+      icsStageLabel: 'Ediacaran Period',
+      icsColorHex: '#FED96A',
+      climateState: 'Post-Glacial Greenhouse',
+      seaLevelLabel: 'Rising Shelves (+60 m)',
     };
   }
-
+  if (ageMa > 485) {
+    return {
+      configurationName: 'Cambrian Iapetus Ocean & Gondwana Shelves (485–541 Ma)',
+      eraSummary: 'Laurentia, Baltica & Siberia scattered equatorially while Gondwana spans the south',
+      epochLabel: 'Cambrian Seas',
+      icsStageLabel: 'Cambrian Period',
+      icsColorHex: '#7FA056',
+      climateState: 'Warm Greenhouse',
+      seaLevelLabel: 'High (+140 m)',
+    };
+  }
+  if (ageMa > 419) {
+    return {
+      configurationName: 'Ordovician–Silurian Closing Iapetus & Gondwana (419–485 Ma)',
+      eraSummary: 'Baltica & Laurentia converge to form Euramerica across the closing Iapetus Ocean',
+      epochLabel: 'Iapetus Closure',
+      icsStageLabel: ageMa > 443.8 ? 'Ordovician' : 'Silurian',
+      icsColorHex: '#B3E1B6',
+      climateState: ageMa > 440 && ageMa < 452 ? 'Hirnantian Icehouse' : 'Warm Greenhouse',
+      seaLevelLabel: 'Very High (+180 m)',
+    };
+  }
+  if (ageMa > 358.9) {
+    return {
+      configurationName: 'Devonian Euramerica ("Age of Fishes") & Gondwana (359–419 Ma)',
+      eraSummary: 'Newly fused Euramerica near the equator separated from southern Gondwana by the Rheic Ocean',
+      epochLabel: 'Devonian Continents',
+      icsStageLabel: 'Devonian Period',
+      icsColorHex: '#CB8C37',
+      climateState: 'Warm / Early Forests',
+      seaLevelLabel: 'High (+120 m)',
+    };
+  }
+  if (ageMa > 298.9) {
+    return {
+      configurationName: 'Carboniferous Assembly of Pangaea & Coal Forests (299–359 Ma)',
+      eraSummary: 'Gondwana collides with Euramerica, raising the Central Pangaean Mountains',
+      epochLabel: 'Pangaea Assembly',
+      icsStageLabel: 'Carboniferous Period',
+      icsColorHex: '#67A599',
+      climateState: 'Karoo Icehouse (High O₂)',
+      seaLevelLabel: 'Fluctuating Glacio-eustatic',
+    };
+  }
   if (ageMa > 251.9) {
     return {
-      configurationName: 'Late Paleozoic Supercontinent Pangaea & Panthalassa Superocean (252–541 Ma)',
-      eraSummary: 'C-shaped Pangaea uniting all continents, indented by the tropical Tethys Ocean',
+      configurationName: 'Late Paleozoic Supercontinent Pangaea & Panthalassa Superocean (252–299 Ma)',
+      eraSummary: 'C-shaped Pangaea uniting Earth’s landmasses, indented by the tropical Paleo-Tethys Ocean',
       epochLabel: 'Pangaea Supercontinent',
-      svgContent: getPangaeaSvg(),
+      icsStageLabel: 'Permian Period',
+      icsColorHex: '#F04028',
+      climateState: ageMa > 275 ? 'Cooling → Aridification' : 'Hot Arid Supercontinent',
+      seaLevelLabel: 'Lowstand (−40 m)',
     };
   }
-
+  if (ageMa > 201.4) {
+    return {
+      configurationName: 'Triassic Pangaea at Peak Unity & Expanding Tethys (201–252 Ma)',
+      eraSummary: 'Unified supercontinent beginning early Atlantic rifting alongside a vast tropical Tethys',
+      epochLabel: 'Laurasia & Gondwana',
+      icsStageLabel: 'Triassic Period',
+      icsColorHex: '#812B92',
+      climateState: 'Hot Megamonsoonal',
+      seaLevelLabel: 'Low (+10 m)',
+    };
+  }
   if (ageMa > 145) {
     return {
-      configurationName: 'Mesozoic Laurasia & Gondwana Supercontinents (145–252 Ma)',
-      eraSummary: 'Laurasia in the north and Gondwana in the south, split by the expanding Tethys Sea',
+      configurationName: 'Jurassic Laurasia & Gondwana Split by Tethys Sea (145–201 Ma)',
+      eraSummary: 'Central Atlantic opens between North America and Africa as Laurasia and Gondwana divide',
       epochLabel: 'Laurasia & Gondwana',
-      svgContent: getMesozoicSplitSvg(),
+      icsStageLabel: 'Jurassic Period',
+      icsColorHex: '#34B2C9',
+      climateState: 'Warm Humid Greenhouse',
+      seaLevelLabel: 'High (+100 m)',
     };
   }
-
   if (ageMa > 66) {
     return {
       configurationName: 'Late Cretaceous Island Continents & Seaways (66–145 Ma)',
       eraSummary: 'Laramidia & Appalachia divided by Western Interior Seaway; South Atlantic unzipping',
       epochLabel: 'Cretaceous Seaways',
-      svgContent: getCretaceousSvg(),
+      icsStageLabel: 'Cretaceous Period',
+      icsColorHex: '#7FC64E',
+      climateState: 'Peak Greenhouse (Ice-Free)',
+      seaLevelLabel: 'Peak Highstand (+200 m)',
     };
   }
-
+  if (ageMa > 23) {
+    return {
+      configurationName: 'Paleogene Drifting Continents & Closing Tethys (23–66 Ma)',
+      eraSummary: 'India races north to collide with Eurasia; Australia separates from Antarctica',
+      epochLabel: 'Modern Continents',
+      icsStageLabel: 'Paleogene Period',
+      icsColorHex: '#FD9A52',
+      climateState: ageMa > 34 ? 'Warm Eocene Greenhouse' : 'Oligocene Cooling',
+      seaLevelLabel: 'Falling (+50 m)',
+    };
+  }
+  if (ageMa > 2.58) {
+    return {
+      configurationName: 'Neogene Modernizing Continents & Himalayan Rise (2.6–23 Ma)',
+      eraSummary: 'Panama Isthmus forms; Mediterranean and Alpine-Himalayan belts reshape global circulation',
+      epochLabel: 'Modern Continents',
+      icsStageLabel: 'Neogene Period',
+      icsColorHex: '#FFE619',
+      climateState: 'Cooling Grasslands',
+      seaLevelLabel: 'Near Modern (+20 m)',
+    };
+  }
   return {
-    configurationName: 'Modern Cenozoic Continents (0–66 Ma)',
-    eraSummary: 'Recognizable modern continental coastlines, drifting continents & polar caps',
+    configurationName: 'Modern Cenozoic Continents (0–2.6 Ma)',
+    eraSummary: 'Recognizable modern continental coastlines, active tectonic margins & polar ice sheets',
     epochLabel: 'Modern Continents',
-    svgContent: getModernCenozoicSvg(),
+    icsStageLabel: ageMa > 0.012 ? 'Pleistocene Epoch' : 'Holocene / Modern',
+    icsColorHex: '#FFF2AE',
+    climateState: ageMa > 0.012 ? 'Quaternary Ice Age Cycles' : 'Interglacial Present',
+    seaLevelLabel: ageMa > 0.015 ? 'Glacial Lowstand (−60 to −120 m)' : 'Modern Baseline (0 m)',
   };
 }
 
-/**
- * Modern Cenozoic (0–66 Ma): High-fidelity, recognizable continental outlines
- */
-function getModernCenozoicSvg(): string {
-  return `
-    <!-- Ocean Backdrop Labels -->
-    <text x="130" y="210" fill="#1e3a5f" font-size="11" font-style="italic" font-weight="600">Pacific Ocean</text>
-    <text x="640" y="160" fill="#1e3a5f" font-size="10" font-style="italic" font-weight="600">Pacific</text>
-    <text x="290" y="150" fill="#1e3a5f" font-size="11" font-style="italic" font-weight="600">Atlantic Ocean</text>
-    <text x="490" y="240" fill="#1e3a5f" font-size="11" font-style="italic" font-weight="600">Indian Ocean</text>
-    <text x="360" y="24" fill="#1e3a5f" font-size="10" font-style="italic" font-weight="600" text-anchor="middle">Arctic Ocean</text>
+function renderGraticule(): string {
+  const latLines = [-60, -30, 0, 30, 60];
+  const lngLines = [-120, -60, 0, 60, 120];
+  const parts: string[] = [];
 
-    <!-- North America (Alaska, Hudson Bay, California/Baja, Florida, Central America) -->
-    <g class="continent-north-america">
-      <path
-        d="M 32,54
-           Q 46,38 60,38
-           L 100,42 L 140,40 L 170,32 L 200,40
-           L 214,48 L 226,62
-           L 204,64 L 186,84 L 176,74 L 194,58
-           L 232,68 L 246,78 L 236,90
-           L 224,94 L 216,104 L 208,114
-           L 202,134 L 196,134 L 194,122
-           L 178,120 L 166,130
-           L 178,136 L 174,142
-           L 164,152 L 178,162 L 194,166 L 198,162
-           L 170,154 L 150,140
-           L 134,136 L 130,122 L 138,122 L 138,114
-           L 118,106 L 114,94
-           L 108,82 L 100,72
-           L 82,66 L 56,66
-           L 36,60 Z"
-        fill="#1e293b"
-        stroke="#64748b"
-        stroke-width="1.2"
-      />
-      <!-- Greenland -->
-      <path
-        d="M 264,28 Q 288,24 300,38 L 294,62 L 272,66 L 258,48 Z"
-        fill="#1e293b"
-        stroke="#64748b"
-        stroke-width="1.1"
-      />
-      <text x="150" y="90" fill="#cbd5e1" font-size="10.5" font-weight="600">North America</text>
-      <text x="270" y="48" fill="#94a3b8" font-size="8.5">Greenland</text>
-    </g>
-
-    <!-- South America (Caribbean, Amazon/Brazil bulge, Andes, Rio de la Plata, Patagonia, Cape Horn) -->
-    <g class="continent-south-america">
-      <path
-        d="M 198,162
-           L 216,158 L 238,162 L 256,170
-           L 278,180 L 292,192 L 286,210
-           L 272,228 L 260,244
-           L 248,252 L 240,256
-           L 234,272 L 228,284
-           L 224,292 L 218,290 L 222,282
-           L 218,266 L 214,240 L 212,216
-           L 204,204 L 196,190
-           L 200,176 Z"
-        fill="#1e293b"
-        stroke="#64748b"
-        stroke-width="1.2"
-      />
-      <text x="240" y="215" fill="#cbd5e1" font-size="10.5" font-weight="600">South America</text>
-    </g>
-
-    <!-- Africa (Gibraltar, Mediterranean, Red Sea, Horn, Cape of Good Hope, Gulf of Guinea, West Africa Bulge) -->
-    <g class="continent-africa">
-      <path
-        d="M 348,108
-           L 374,106 L 396,114 L 418,116
-           L 426,122 L 438,142 L 448,154
-           L 464,158 L 458,168 L 444,180
-           L 438,198 L 434,222 L 424,240
-           L 412,250 L 398,250 L 388,242
-           L 380,224 L 376,196
-           L 374,180 L 366,172 L 350,172
-           L 338,172 L 324,156 L 326,140
-           L 334,124 L 344,112 Z"
-        fill="#1e293b"
-        stroke="#64748b"
-        stroke-width="1.2"
-      />
-      <!-- Madagascar -->
-      <path
-        d="M 450,204 L 458,212 L 454,232 L 446,226 Z"
-        fill="#1e293b"
-        stroke="#64748b"
-        stroke-width="1"
-      />
-      <text x="385" y="185" fill="#cbd5e1" font-size="11" font-weight="600">Africa</text>
-    </g>
-
-    <!-- Eurasia (Iberia, British Isles, Scandinavia, Italy, Arabia, India, Siberia, China, Japan, SE Asia) -->
-    <g class="continent-eurasia">
-      <!-- Main Eurasia Landmass -->
-      <path
-        d="M 360,108
-           L 366,94 L 380,88 L 394,76 L 410,54
-           L 430,48 L 470,42 L 520,36 L 570,30 L 620,38 L 670,44 L 712,48
-           L 716,56 L 702,68 L 696,82 L 686,76 L 670,72 L 650,82
-           L 634,92 L 620,104 L 604,116 L 590,132
-           L 576,140 L 580,158 L 568,172 L 562,152
-           L 540,128 L 480,90 L 430,76 L 380,80
-           L 370,96 L 360,108 Z"
-        fill="#1e293b"
-        stroke="#64748b"
-        stroke-width="1.2"
-      />
-      <!-- Iberian Peninsula -->
-      <path d="M 346,110 L 358,108 L 362,118 L 346,122 Z" fill="#1e293b" stroke="#64748b" stroke-width="1" />
-      <!-- British Isles -->
-      <path d="M 350,70 L 358,68 L 356,82 L 348,82 Z" fill="#1e293b" stroke="#64748b" stroke-width="1" />
-      <path d="M 342,72 L 346,72 L 344,80 L 340,78 Z" fill="#1e293b" stroke="#64748b" stroke-width="1" />
-      <!-- Scandinavia -->
-      <path d="M 380,44 L 406,38 L 412,56 L 394,76 L 382,68 Z" fill="#1e293b" stroke="#64748b" stroke-width="1.1" />
-      <!-- Italy Boot -->
-      <path d="M 382,92 L 392,94 L 388,104 L 382,98 Z" fill="#1e293b" stroke="#64748b" stroke-width="1" />
-      <!-- Arabian Peninsula -->
-      <path d="M 432,122 L 456,120 L 472,138 L 458,154 L 440,146 Z" fill="#1e293b" stroke="#64748b" stroke-width="1.1" />
-      <!-- Indian Subcontinent (Triangular Wedge) -->
-      <path d="M 496,128 L 536,126 L 538,140 L 518,166 L 500,142 Z" fill="#1e293b" stroke="#64748b" stroke-width="1.1" />
-      <!-- Japan Arc -->
-      <path d="M 628,94 L 642,92 L 646,104 L 634,112 Z" fill="#1e293b" stroke="#64748b" stroke-width="1" />
-      <!-- Indonesian Arc / New Guinea -->
-      <path d="M 552,176 L 566,188 L 562,192 L 548,180 Z" fill="#1e293b" stroke="#64748b" stroke-width="0.9" />
-      <path d="M 576,172 L 594,170 L 594,186 L 578,186 Z" fill="#1e293b" stroke="#64748b" stroke-width="0.9" />
-      <path d="M 626,184 L 662,188 L 658,198 L 624,192 Z" fill="#1e293b" stroke="#64748b" stroke-width="0.9" />
-
-      <text x="490" y="80" fill="#cbd5e1" font-size="12" font-weight="600">Eurasia</text>
-      <text x="510" y="146" fill="#cbd5e1" font-size="9" font-weight="600">India</text>
-      <text x="444" y="138" fill="#94a3b8" font-size="8">Arabia</text>
-    </g>
-
-    <!-- Australia & Tasmania -->
-    <g class="continent-australia">
-      <path
-        d="M 632,204 L 646,202 L 650,214 L 638,216 L 632,210
-           L 612,212 L 592,218 L 588,230
-           L 590,244 L 602,254
-           L 618,248 L 634,248
-           L 646,258 L 658,256
-           L 664,242 L 664,222 L 652,214 Z"
-        fill="#1e293b"
-        stroke="#64748b"
-        stroke-width="1.2"
-      />
-      <!-- Tasmania -->
-      <path d="M 650,264 L 656,264 L 654,272 L 648,270 Z" fill="#1e293b" stroke="#64748b" stroke-width="1" />
-      <text x="620" y="235" fill="#cbd5e1" font-size="10.5" font-weight="600">Australia</text>
-    </g>
-
-    <!-- Antarctica Polar Cap & Peninsula -->
-    <g class="continent-antarctica">
-      <path
-        d="M 224,306 L 232,308 L 230,320 L 222,322 Z"
-        fill="#1e293b"
-        stroke="#64748b"
-        stroke-width="1.1"
-      />
-      <path
-        d="M 100,336
-           Q 240,326 360,332
-           Q 480,328 620,336
-           L 680,358 L 40,358 Z"
-        fill="#1a2538"
-        stroke="#64748b"
-        stroke-width="1.2"
-      />
-      <text x="360" y="348" fill="#cbd5e1" font-size="10" font-weight="600" text-anchor="middle">Antarctica</text>
-    </g>
-  `;
+  for (const lat of latLines) {
+    const y = toSvgY(lat).toFixed(1);
+    const isEquator = lat === 0;
+    const label = lat === 0 ? '0°' : lat > 0 ? `${lat}°N` : `${Math.abs(lat)}°S`;
+    parts.push(
+      `<line x1="0" y1="${y}" x2="${MAP_WIDTH}" y2="${y}" stroke="${isEquator ? '#2d4b6e' : '#182b42'}" stroke-dasharray="${isEquator ? '5 4' : '2 5'}" stroke-width="${isEquator ? '1' : '0.7'}" />`,
+      `<text x="5" y="${(Number(y) - 3).toFixed(1)}" fill="#4e7094" font-size="6.8" font-weight="600">${label}</text>`,
+    );
+  }
+  for (const lng of lngLines) {
+    const x = toSvgX(lng).toFixed(1);
+    const isPrime = lng === 0;
+    const label = lng === 0 ? '0°' : lng > 0 ? `${lng}°E` : `${Math.abs(lng)}°W`;
+    parts.push(
+      `<line x1="${x}" y1="0" x2="${x}" y2="${MAP_HEIGHT}" stroke="${isPrime ? '#2d4b6e' : '#182b42'}" stroke-dasharray="${isPrime ? '4 4' : '2 5'}" stroke-width="${isPrime ? '0.9' : '0.7'}" />`,
+      `<text x="${(Number(x) + 3).toFixed(1)}" y="${MAP_HEIGHT - 5}" fill="#4e7094" font-size="6.5" font-weight="600">${label}</text>`,
+    );
+  }
+  return `<g class="atlas-graticule" pointer-events="none">${parts.join('')}</g>`;
 }
 
-/**
- * Late Cretaceous (66–145 Ma):
- * Laramidia & Appalachia separated by Western Interior Seaway, young South Atlantic opening
- */
-function getCretaceousSvg(): string {
-  return `
-    <!-- Cretaceous Seaways Background -->
-    <text x="360" y="24" fill="#1e3a5f" font-size="10" font-style="italic" font-weight="600" text-anchor="middle">Boreal Sea</text>
-    <text x="490" y="160" fill="#1e3a5f" font-size="12" font-style="italic" font-weight="600">Tethys Ocean</text>
-    <text x="630" y="180" fill="#1e3a5f" font-size="11" font-style="italic" font-weight="600">Panthalassa</text>
-
-    <!-- Western Interior Seaway Ribbon -->
-    <path
-      d="M 120,44 L 175,44 L 195,142 L 145,152 Z"
-      fill="rgba(14, 165, 233, 0.22)"
-      stroke="#0284c7"
-      stroke-width="1.5"
-      stroke-dasharray="5 3"
-    />
-    <text x="162" y="76" fill="#38bdf8" font-size="9" font-weight="700" text-anchor="middle" transform="rotate(76, 162, 76)">
-      Western Interior Seaway
-    </text>
-
-    <!-- Laramidia (Western North America from Alaska to Mexico) -->
-    <g class="landmass-laramidia">
-      <path
-        d="M 34,52
-           Q 48,40 70,42
-           L 115,48 L 122,86 L 126,118 L 140,152
-           L 126,156 L 108,136 L 102,112 L 86,84
-           L 54,68 L 34,60 Z"
-        fill="#1e3a5f"
-        stroke="#38bdf8"
-        stroke-width="1.4"
-      />
-      <text x="82" y="102" fill="#ffffff" font-size="10.5" font-weight="700">Laramidia</text>
-      <text x="82" y="114" fill="#93c5fd" font-size="8">(T-rex &amp; Triceratops)</text>
-    </g>
-
-    <!-- Appalachia (Eastern North America) -->
-    <g class="landmass-appalachia">
-      <path
-        d="M 180,48
-           L 225,52 L 235,78 L 228,102 L 215,124 L 194,136
-           L 182,122 L 176,92 L 176,64 Z"
-        fill="#1e3a5f"
-        stroke="#38bdf8"
-        stroke-width="1.4"
-      />
-      <text x="204" y="92" fill="#ffffff" font-size="10.5" font-weight="700">Appalachia</text>
-    </g>
-
-    <!-- South America & Africa (Young South Atlantic Rifting Apart) -->
-    <g class="landmass-south-america-cretaceous">
-      <path
-        d="M 194,166
-           L 220,164 L 238,174 L 246,192 L 238,222
-           L 228,252 L 218,284 L 210,278 L 204,242
-           L 194,208 L 192,180 Z"
-        fill="#1b2a47"
-        stroke="#64748b"
-        stroke-width="1.2"
-      />
-      <text x="210" y="222" fill="#cbd5e1" font-size="9.5" font-weight="600">South America</text>
-    </g>
-
-    <!-- Young South Atlantic Seaway -->
-    <text x="268" y="228" fill="#38bdf8" font-size="8.5" font-style="italic">Young South Atlantic</text>
-
-    <g class="landmass-africa-cretaceous">
-      <path
-        d="M 304,122
-           L 348,118 L 388,124 L 412,136 L 424,158
-           L 412,188 L 398,226 L 378,252 L 364,244
-           L 354,212 L 344,188 L 322,176 L 298,154
-           L 296,136 Z"
-        fill="#1b2a47"
-        stroke="#64748b"
-        stroke-width="1.2"
-      />
-      <text x="355" y="185" fill="#cbd5e1" font-size="10.5" font-weight="600">Africa</text>
-    </g>
-
-    <!-- Drifting Indian Island Continent in Tethys Ocean -->
-    <g class="landmass-india-cretaceous">
-      <path
-        d="M 458,212 L 484,204 L 488,224 L 466,236 Z"
-        fill="#2e2042"
-        stroke="#a78bfa"
-        stroke-width="1.3"
-      />
-      <text x="472" y="218" fill="#e9d5ff" font-size="8.5" font-weight="700">India (Drifting)</text>
-    </g>
-
-    <!-- Eurasia Cretaceous Mainland & Island Arc -->
-    <g class="landmass-eurasia-cretaceous">
-      <path
-        d="M 340,94
-           L 380,82 L 430,76 L 490,68 L 560,62 L 630,74 L 684,82
-           L 672,110 L 638,126 L 594,142 L 542,138 L 478,114
-           L 412,108 L 362,104 Z"
-        fill="#1b2a47"
-        stroke="#64748b"
-        stroke-width="1.2"
-      />
-      <text x="510" y="104" fill="#cbd5e1" font-size="11.5" font-weight="600">Eurasia (Asian Mainland)</text>
-      <!-- European Chalk Sea Archipelago -->
-      <circle cx="316" cy="98" r="7" fill="#1b2a47" stroke="#64748b" stroke-width="1" />
-      <circle cx="334" cy="106" r="9" fill="#1b2a47" stroke="#64748b" stroke-width="1" />
-      <text x="325" y="86" fill="#38bdf8" font-size="8" text-anchor="middle">European Archipelago</text>
-    </g>
-
-    <!-- Australia & Antarctica (Still Linked) -->
-    <g class="landmass-east-gondwana">
-      <path
-        d="M 420,298
-           Q 500,284 570,274
-           L 628,266 L 642,284 L 620,314 L 540,332
-           L 440,338 Z"
-        fill="#1b2a47"
-        stroke="#64748b"
-        stroke-width="1.2"
-      />
-      <text x="530" y="306" fill="#cbd5e1" font-size="10" font-weight="600">Australia-Antarctica (East Gondwana)</text>
-    </g>
-  `;
+function renderIceSheets(ageMa: number): string {
+  // Cryogenian Snowball Earth (720–635 Ma)
+  if (ageMa >= 635 && ageMa <= 760) {
+    return `<g class="atlas-ice-sheets" opacity="0.52" pointer-events="none">
+      <rect x="0" y="0" width="${MAP_WIDTH}" height="150" fill="url(#atlasIceNorthGrad)" />
+      <rect x="0" y="210" width="${MAP_WIDTH}" height="150" fill="url(#atlasIceSouthGrad)" />
+      <text x="360" y="18" fill="#dbeafe" font-size="8.5" font-weight="700" text-anchor="middle" letter-spacing="0.06em">SNOWBALL EARTH GLACIATION</text>
+    </g>`;
+  }
+  // Hirnantian icehouse (452–440 Ma)
+  if (ageMa >= 440 && ageMa <= 454) {
+    return `<g class="atlas-ice-sheets" opacity="0.38" pointer-events="none">
+      <ellipse cx="390" cy="340" rx="180" ry="38" fill="#dbeafe" />
+    </g>`;
+  }
+  // Permo-Carboniferous Karoo icehouse (330–265 Ma)
+  if (ageMa >= 265 && ageMa <= 330) {
+    return `<g class="atlas-ice-sheets" opacity="0.34" pointer-events="none">
+      <ellipse cx="390" cy="336" rx="165" ry="40" fill="#dbeafe" />
+    </g>`;
+  }
+  // Oligocene to Quaternary polar caps (34–0 Ma)
+  if (ageMa <= 34) {
+    const northHeight = ageMa <= 2.6 ? 26 : 12;
+    const southHeight = ageMa <= 2.6 ? 34 : 28;
+    return `<g class="atlas-ice-sheets" opacity="${ageMa <= 2.6 ? '0.28' : '0.2'}" pointer-events="none">
+      <rect x="0" y="0" width="${MAP_WIDTH}" height="${northHeight}" fill="#e0f2fe" />
+      <rect x="0" y="${MAP_HEIGHT - southHeight}" width="${MAP_WIDTH}" height="${southHeight}" fill="#e0f2fe" />
+    </g>`;
+  }
+  return '';
 }
 
-/**
- * Mesozoic (145–252 Ma): Laurasia in North & Gondwana in South
- */
-function getMesozoicSplitSvg(): string {
-  return `
-    <text x="140" y="170" fill="#1e3a5f" font-size="13" font-style="italic" font-weight="600">Panthalassa Superocean</text>
-    <text x="580" y="160" fill="#34d399" font-size="12" font-style="italic" font-weight="600">Expanding Tethys Sea</text>
-
-    <!-- Laurasia Supercontinent -->
-    <g class="landmass-laurasia">
-      <path
-        d="M 150,74
-           L 240,64 L 330,58 L 440,62 L 530,72 L 600,90
-           L 580,142 L 510,154 L 430,146 L 360,132 L 280,142
-           L 200,156 L 160,126 Z"
-        fill="#172b4d"
-        stroke="#38bdf8"
-        stroke-width="1.5"
-      />
-      <text x="360" y="105" fill="#ffffff" font-size="14" font-weight="700" text-anchor="middle">
-        LAURASIA SUPERCONTINENT
-      </text>
-      <text x="360" y="122" fill="#93c5fd" font-size="9" text-anchor="middle">
-        (Ancestral North America + Greenland + Eurasia)
-      </text>
-    </g>
-
-    <!-- Tethys Sea Ribbon -->
-    <path
-      d="M 330,148 Q 440,158 560,166"
-      stroke="#34d399"
-      stroke-width="3"
-      stroke-dasharray="6 4"
-      fill="none"
-    />
-    <text x="440" y="180" fill="#34d399" font-size="10" font-weight="600" text-anchor="middle">
-      ◄ Tethys Seaway Dividing Supercontinents ►
-    </text>
-
-    <!-- Gondwana Supercontinent -->
-    <g class="landmass-gondwana">
-      <path
-        d="M 240,192
-           L 320,182 L 410,184 L 490,196 L 560,222
-           L 540,284 L 470,314 L 380,322 L 290,308
-           L 240,268 L 226,226 Z"
-        fill="#1b2a47"
-        stroke="#38bdf8"
-        stroke-width="1.5"
-      />
-      <text x="390" y="250" fill="#ffffff" font-size="14" font-weight="700" text-anchor="middle">
-        GONDWANA SUPERCONTINENT
-      </text>
-      <text x="390" y="267" fill="#93c5fd" font-size="9" text-anchor="middle">
-        (South America + Africa + India + Antarctica + Australia)
-      </text>
-    </g>
-  `;
+function renderOrogenicBelts(ageMa: number): string {
+  const ridges: string[] = [];
+  if (ageMa <= 50) {
+    // Alpine-Himalayan & Cordilleran/Andean mountain ridges
+    ridges.push(
+      '<path d="M510,122 Q538,118 558,128" fill="none" stroke="#a8a29e" stroke-width="1.6" stroke-dasharray="2 2" opacity="0.72" />',
+      '<path d="M214,174 Q218,225 224,278" fill="none" stroke="#a8a29e" stroke-width="1.2" stroke-dasharray="2 2" opacity="0.55" />',
+      '<path d="M126,64 Q142,102 152,138" fill="none" stroke="#a8a29e" stroke-width="1.2" stroke-dasharray="2 2" opacity="0.55" />',
+    );
+  } else if (ageMa >= 230 && ageMa <= 330) {
+    // Central Pangaean / Variscan / Appalachian orogen
+    ridges.push(
+      '<path d="M312,174 Q368,162 418,164" fill="none" stroke="#d6d3d1" stroke-width="1.6" stroke-dasharray="3 2" opacity="0.6" />',
+    );
+  } else if (ageMa >= 370 && ageMa <= 440) {
+    // Caledonian-Acadian orogen
+    ridges.push(
+      '<path d="M324,148 Q356,162 374,186" fill="none" stroke="#d6d3d1" stroke-width="1.5" stroke-dasharray="3 2" opacity="0.58" />',
+    );
+  }
+  return ridges.length > 0 ? `<g class="atlas-orogens" pointer-events="none">${ridges.join('')}</g>` : '';
 }
 
-/**
- * Late Paleozoic Pangaea (252–541 Ma):
- * The iconic unified supercontinent surrounded by global Panthalassa Superocean
- */
-function getPangaeaSvg(): string {
-  return `
-    <text x="120" y="180" fill="#1e3a5f" font-size="14" font-style="italic" font-weight="700">
-      PANTHALASSA SUPEROCEAN
-    </text>
-    <text x="120" y="200" fill="#38bdf8" font-size="10" font-style="italic">
-      (Global Primordial Ocean)
-    </text>
-    <text x="570" y="190" fill="#34d399" font-size="13" font-style="italic" font-weight="600">
-      Tethys Bay
-    </text>
-
-    <!-- Pangaea Giant C-Shaped Crescent -->
-    <g class="landmass-pangaea">
-      <path
-        d="M 270,72
-           L 370,62 L 460,74 L 490,118 L 440,154
-           L 390,172 L 350,188 L 390,214 L 450,232
-           L 470,278 L 420,312 L 330,318 L 260,290
-           L 240,238 L 260,180 L 250,126 Z"
-        fill="#152642"
-        stroke="#38bdf8"
-        stroke-width="1.8"
-      />
-      <!-- Cathaysian / Siberian Blocks on Northeast Flank -->
-      <path
-        d="M 500,82 L 560,94 L 540,132 L 488,122 Z"
-        fill="#152642"
-        stroke="#38bdf8"
-        stroke-width="1.3"
-      />
-      <text x="350" y="140" fill="#ffffff" font-size="17" font-weight="800" text-anchor="middle">
-        PANGAEA SUPERCONTINENT
-      </text>
-      <text x="350" y="160" fill="#93c5fd" font-size="10" font-weight="600" text-anchor="middle">
-        All Earth's Landmasses United (Permian / Carboniferous)
-      </text>
-      <text x="330" y="250" fill="#cbd5e1" font-size="10" text-anchor="middle">
-        Ancestral Core: Laurentia, Gondwana &amp; Baltica
-      </text>
-    </g>
-
-    <!-- Deep Equatorial Tethys Gulf Embayment -->
-    <path
-      d="M 390,172 L 520,186 L 510,212 L 390,214 Z"
-      fill="rgba(52, 211, 153, 0.12)"
-      stroke="#34d399"
-      stroke-width="1.2"
-      stroke-dasharray="4 3"
-    />
-    <text x="450" y="202" fill="#34d399" font-size="9.5" font-weight="600" text-anchor="middle">
-      Paleo-Tethys Embayment
-    </text>
-  `;
+function renderDynamicSeaways(ageMa: number): string {
+  const parts: string[] = [];
+  // Western Interior Seaway (105–67 Ma)
+  if (ageMa >= 67 && ageMa <= 105) {
+    const intensity = ageMa >= 75 && ageMa <= 96 ? 0.34 : 0.22;
+    const t = smoothstep((ageMa - 67) / (95 - 67));
+    const seawayX = lerp(192, 206, clamp(t, 0, 1)).toFixed(1);
+    parts.push(
+      `<path d="M ${Number(seawayX) - 24},42 L ${Number(seawayX) + 22},40 L ${Number(seawayX) + 14},148 L ${Number(seawayX) - 28},148 Z" fill="rgba(56, 189, 248, ${intensity.toFixed(2)})" stroke="#38bdf8" stroke-width="1.1" stroke-dasharray="4 3" />`,
+      `<text x="${seawayX}" y="96" fill="#7dd3fc" font-size="7.4" font-weight="700" text-anchor="middle" transform="rotate(78, ${seawayX}, 96)">Western Interior Seaway</text>`,
+    );
+  }
+  // Young South Atlantic opening indicator (66–130 Ma)
+  if (ageMa >= 66 && ageMa <= 130) {
+    parts.push(
+      '<text x="316" y="236" fill="#7dd3fc" font-size="7.2" font-style="italic" text-anchor="middle">Young South Atlantic</text>',
+    );
+  }
+  // Turgai Seaway (45–155 Ma)
+  if (ageMa >= 45 && ageMa <= 155) {
+    parts.push(
+      '<path d="M 488,52 Q 496,86 486,120" fill="none" stroke="#38bdf8" stroke-width="6" stroke-linecap="round" opacity="0.2" />',
+    );
+  }
+  return parts.length > 0 ? `<g class="atlas-seaways" pointer-events="none">${parts.join('')}</g>` : '';
 }
 
-/**
- * Precambrian (541–4,200 Ma):
- * Rodinia / Pannotia Supercontinent & Mirovia Superocean
- */
-function getPrecambrianSvg(): string {
-  return `
-    <text x="360" y="55" fill="#38bdf8" font-size="13" font-style="italic" font-weight="600" text-anchor="middle">
-      Global Mirovia Superocean (Primordial Hydrosphere)
-    </text>
+function renderContextualLabels(
+  ageMa: number,
+  poses: ReadonlyMap<string, Required<PlatePose>>,
+  hideOfflineLandmasses: boolean,
+): string {
+  const labels: string[] = [];
 
-    <!-- Rodinia / Pannotia Supercontinent Cratonic Collage -->
-    <g class="landmass-rodinia">
-      <!-- Laurentia Central Core -->
-      <path
-        d="M 290,130 L 410,124 L 430,204 L 305,212 Z"
-        fill="#261b36"
-        stroke="#a78bfa"
-        stroke-width="1.6"
-      />
-      <text x="360" y="172" fill="#ffffff" font-size="12" font-weight="700" text-anchor="middle">
-        Laurentia Craton
-      </text>
+  if (ageMa > 800) {
+    labels.push(
+      '<text x="360" y="34" fill="#67a6d6" font-size="10" font-style="italic" font-weight="700" text-anchor="middle" opacity="0.85">Mirovia Superocean</text>',
+      '<text x="360" y="294" fill="#e9d5ff" font-size="10" font-weight="800" text-anchor="middle" letter-spacing="0.08em">RODINIA / PANNOTIA SUPERCONTINENT</text>',
+    );
+    if (!hideOfflineLandmasses) {
+      const laur = poses.get('appalachia');
+      if (laur) {
+        labels.push(
+          `<text x="${toSvgX(laur.lng)}" y="${toSvgY(laur.lat)}" fill="#f8fafc" font-size="8" font-weight="700" text-anchor="middle">Laurentia</text>`,
+        );
+      }
+    }
+  } else if (ageMa > 541) {
+    labels.push(
+      '<text x="360" y="34" fill="#67a6d6" font-size="9.5" font-style="italic" font-weight="700" text-anchor="middle" opacity="0.85">Mirovia / Panthalassic Ocean</text>',
+    );
+  } else if (ageMa > 340) {
+    labels.push(
+      '<text x="128" y="164" fill="#67a6d6" font-size="10" font-style="italic" font-weight="700" text-anchor="middle" opacity="0.78">Panthalassa Ocean</text>',
+      '<text x="498" y="182" fill="#5eead4" font-size="8.5" font-style="italic" font-weight="700" text-anchor="middle" opacity="0.82">Rheic / Tethys</text>',
+    );
+  } else if (ageMa > 251.9) {
+    labels.push(
+      '<text x="115" y="180" fill="#67a6d6" font-size="10.5" font-style="italic" font-weight="700" text-anchor="middle" opacity="0.82">PANTHALASSA</text>',
+      '<text x="530" y="196" fill="#5eead4" font-size="9" font-style="italic" font-weight="700" text-anchor="middle" opacity="0.85">Paleo-Tethys</text>',
+      '<text x="360" y="150" fill="#f8fafc" font-size="11.5" font-weight="800" text-anchor="middle" letter-spacing="0.12em" opacity="0.86">PANGAEA</text>',
+    );
+  } else if (ageMa > 145) {
+    labels.push(
+      '<text x="112" y="184" fill="#67a6d6" font-size="10" font-style="italic" font-weight="700" text-anchor="middle" opacity="0.8">Panthalassa Ocean</text>',
+      '<text x="488" y="176" fill="#5eead4" font-size="9" font-style="italic" font-weight="700" text-anchor="middle" opacity="0.86">Tethys Sea</text>',
+      '<text x="392" y="114" fill="#f8fafc" font-size="9.5" font-weight="800" text-anchor="middle" letter-spacing="0.1em" opacity="0.84">LAURASIA</text>',
+      '<text x="380" y="256" fill="#f8fafc" font-size="9.5" font-weight="800" text-anchor="middle" letter-spacing="0.1em" opacity="0.84">GONDWANA</text>',
+    );
+  } else if (ageMa > 66) {
+    labels.push(
+      '<text x="478" y="162" fill="#5eead4" font-size="9" font-style="italic" font-weight="700" text-anchor="middle" opacity="0.84">Tethys Ocean</text>',
+      '<text x="646" y="192" fill="#67a6d6" font-size="8.5" font-style="italic" font-weight="600" text-anchor="middle" opacity="0.72">Pacific</text>',
+    );
+  } else {
+    labels.push(
+      '<text x="92" y="210" fill="#67a6d6" font-size="9" font-style="italic" font-weight="600" text-anchor="middle" opacity="0.74">Pacific Ocean</text>',
+      '<text x="292" y="148" fill="#67a6d6" font-size="9" font-style="italic" font-weight="600" text-anchor="middle" opacity="0.74">Atlantic Ocean</text>',
+      '<text x="498" y="242" fill="#67a6d6" font-size="9" font-style="italic" font-weight="600" text-anchor="middle" opacity="0.74">Indian Ocean</text>',
+    );
+  }
 
-      <!-- Flanking Amazonia & Baltica Cratons -->
-      <path
-        d="M 180,165 L 275,160 L 285,250 L 195,245 Z"
-        fill="#1e293b"
-        stroke="#818cf8"
-        stroke-width="1.3"
-      />
-      <text x="235" y="210" fill="#cbd5e1" font-size="10" font-weight="600" text-anchor="middle">
-        Amazonia / Baltica
-      </text>
+  if (!hideOfflineLandmasses && ageMa <= 145) {
+    const lar = poses.get('laramidia');
+    const app = poses.get('appalachia');
+    const sa = poses.get('south_america');
+    const af = poses.get('africa');
+    const ind = poses.get('india');
+    const eur = poses.get('europe');
+    const aus = poses.get('australia');
+    const ant = poses.get('antarctica');
 
-      <!-- East Gondwana / Australia / Antarctica Cratons -->
-      <path
-        d="M 445,145 L 545,140 L 530,240 L 440,230 Z"
-        fill="#1e293b"
-        stroke="#818cf8"
-        stroke-width="1.3"
-      />
-      <text x="490" y="195" fill="#cbd5e1" font-size="10" font-weight="600" text-anchor="middle">
-        East Gondwana Craton
-      </text>
+    if (ageMa > 66) {
+      if (lar) {
+        labels.push(
+          `<text x="${toSvgX(lar.lng)}" y="${toSvgY(lar.lat) + 2}" fill="#e2e8f0" font-size="7.5" font-weight="700" text-anchor="middle">Laramidia</text>`,
+        );
+      }
+      if (app) {
+        labels.push(
+          `<text x="${toSvgX(app.lng)}" y="${toSvgY(app.lat) + 2}" fill="#e2e8f0" font-size="7.5" font-weight="700" text-anchor="middle">Appalachia</text>`,
+        );
+      }
+      if (ind) {
+        labels.push(
+          `<text x="${toSvgX(ind.lng)}" y="${toSvgY(ind.lat) + 2}" fill="#f3e8ff" font-size="6.8" font-weight="700" text-anchor="middle">India (Drifting)</text>`,
+        );
+      }
+    } else {
+      if (app) {
+        labels.push(
+          `<text x="${toSvgX(app.lng - 12)}" y="${toSvgY(app.lat - 2)}" fill="#e2e8f0" font-size="8.2" font-weight="700" text-anchor="middle">North America</text>`,
+        );
+      }
+      if (ind) {
+        labels.push(
+          `<text x="${toSvgX(ind.lng)}" y="${toSvgY(ind.lat)}" fill="#e2e8f0" font-size="6.8" font-weight="700" text-anchor="middle">India</text>`,
+        );
+      }
+      const grn = poses.get('greenland');
+      if (grn) {
+        labels.push(
+          `<text x="${toSvgX(grn.lng)}" y="${toSvgY(grn.lat)}" fill="#cbd5e1" font-size="6.4" font-weight="600" text-anchor="middle">Greenland</text>`,
+        );
+      }
+    }
 
-      <!-- Siberia Craton to the North -->
-      <path
-        d="M 330,80 L 420,76 L 415,116 L 335,118 Z"
-        fill="#1e293b"
-        stroke="#818cf8"
-        stroke-width="1.2"
-      />
-      <text x="375" y="100" fill="#cbd5e1" font-size="9" font-weight="600" text-anchor="middle">
-        Siberia Craton
-      </text>
+    if (sa) {
+      labels.push(
+        `<text x="${toSvgX(sa.lng)}" y="${toSvgY(sa.lat)}" fill="#e2e8f0" font-size="7.8" font-weight="700" text-anchor="middle">South America</text>`,
+      );
+    }
+    if (af) {
+      labels.push(
+        `<text x="${toSvgX(af.lng)}" y="${toSvgY(af.lat)}" fill="#e2e8f0" font-size="8.5" font-weight="700" text-anchor="middle">Africa</text>`,
+      );
+    }
+    if (eur) {
+      labels.push(
+        `<text x="${toSvgX(eur.lng + 38)}" y="${toSvgY(eur.lat - 1)}" fill="#e2e8f0" font-size="8.5" font-weight="700" text-anchor="middle">Eurasia</text>`,
+      );
+    }
+    if (aus) {
+      labels.push(
+        `<text x="${toSvgX(aus.lng)}" y="${toSvgY(aus.lat)}" fill="#e2e8f0" font-size="7.6" font-weight="700" text-anchor="middle">Australia</text>`,
+      );
+    }
+    if (ant) {
+      labels.push(
+        `<text x="${toSvgX(ant.lng)}" y="${Math.min(MAP_HEIGHT - 8, toSvgY(ant.lat) + 2)}" fill="#e2e8f0" font-size="7.6" font-weight="700" text-anchor="middle">Antarctica</text>`,
+      );
+    }
+  }
 
-      <text x="360" y="280" fill="#e9d5ff" font-size="15" font-weight="800" text-anchor="middle">
-        RODINIA / PANNOTIA SUPERCONTINENT
-      </text>
-      <text x="360" y="298" fill="#a78bfa" font-size="9.5" text-anchor="middle">
-        Proterozoic Equatorial Supercontinent (4,200–541 Ma)
-      </text>
-    </g>
-  `;
+  return `<g class="atlas-labels" pointer-events="none" style="text-shadow: 0 1px 2px rgba(2, 6, 23, 0.85);">${labels.join('')}</g>`;
+}
+
+export function getPaleogeographyEraData(
+  ageMa: number,
+  options: PaleogeographyRenderOptions = {},
+): PaleogeographyEraData {
+  const safeAge = Number.isFinite(ageMa) ? clamp(ageMa, 0, 4200) : 0;
+  const hideOfflineLandmasses = options.hideOfflineLandmasses ?? false;
+  const showBiomes = options.showBiomes ?? true;
+  const showGraticule = options.showGraticule ?? true;
+
+  const meta = getEraMetadata(safeAge);
+  const poses = new Map<string, Required<PlatePose>>();
+  const plateShelfPaths: string[] = [];
+  const plateLandPaths: string[] = [];
+
+  for (const plate of PLATES) {
+    const pose = interpolatePose(plate, safeAge);
+    poses.set(plate.id, pose);
+    if (hideOfflineLandmasses || pose.opacity <= 0.04) continue;
+
+    const fill = getBiomeFillForLatitude(Math.abs(pose.lat), safeAge, showBiomes);
+    const stroke = safeAge > 800 ? '#a78bfa' : '#7dd3fc';
+    const strokeOpacity = safeAge > 800 ? '0.62' : '0.45';
+
+    for (const poly of plate.polygons) {
+      const transformed = poly.map(([dlng, dlat]) => transformPoint(dlng, dlat, pose));
+      const minLng = Math.min(...transformed.map((p) => p[0]));
+      const maxLng = Math.max(...transformed.map((p) => p[0]));
+      const shifts: number[] = [0];
+      if (minLng < -180) shifts.push(360);
+      if (maxLng > 180) shifts.push(-360);
+
+      for (const shift of shifts) {
+        const d = buildPolygonPath(transformed, shift);
+        if (!d) continue;
+        plateShelfPaths.push(
+          `<path d="${d}" fill="none" stroke="#164e63" stroke-width="5.2" stroke-linejoin="round" opacity="${(pose.opacity * 0.65).toFixed(2)}" />`,
+        );
+        plateLandPaths.push(
+          `<path d="${d}" fill="${fill}" stroke="${stroke}" stroke-width="0.95" stroke-linejoin="round" stroke-opacity="${strokeOpacity}" opacity="${pose.opacity.toFixed(2)}" />`,
+        );
+      }
+    }
+  }
+
+  const defs = `<defs>
+    <radialGradient id="atlasOceanGrad" cx="50%" cy="48%" r="72%">
+      <stop offset="0%" stop-color="#0f2c4c" />
+      <stop offset="55%" stop-color="#091d34" />
+      <stop offset="100%" stop-color="#051120" />
+    </radialGradient>
+    <linearGradient id="atlasIceNorthGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f0f9ff" stop-opacity="0.95" />
+      <stop offset="100%" stop-color="#bae6fd" stop-opacity="0.1" />
+    </linearGradient>
+    <linearGradient id="atlasIceSouthGrad" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0%" stop-color="#f0f9ff" stop-opacity="0.95" />
+      <stop offset="100%" stop-color="#bae6fd" stop-opacity="0.1" />
+    </linearGradient>
+    <clipPath id="atlasWorldClip">
+      <rect x="0" y="0" width="${MAP_WIDTH}" height="${MAP_HEIGHT}" />
+    </clipPath>
+  </defs>`;
+
+  const svgContent = [
+    defs,
+    `<rect x="0" y="0" width="${MAP_WIDTH}" height="${MAP_HEIGHT}" fill="url(#atlasOceanGrad)" />`,
+    showGraticule ? renderGraticule() : '',
+    `<g clip-path="url(#atlasWorldClip)">`,
+    hideOfflineLandmasses ? '' : `<g class="atlas-shelves">${plateShelfPaths.join('')}</g>`,
+    hideOfflineLandmasses ? '' : `<g class="atlas-landmasses">${plateLandPaths.join('')}</g>`,
+    hideOfflineLandmasses ? '' : renderOrogenicBelts(safeAge),
+    renderDynamicSeaways(safeAge),
+    renderIceSheets(safeAge),
+    `</g>`,
+    renderContextualLabels(safeAge, poses, hideOfflineLandmasses),
+  ].join('');
+
+  return {
+    ...meta,
+    svgContent,
+  };
 }

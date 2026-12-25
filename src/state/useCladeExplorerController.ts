@@ -50,9 +50,12 @@ import { clearServiceWorkerRuntimeCaches } from '../services/registerServiceWork
 import {
   ALLOWED_SCIENTIFIC_HOSTS,
   clearScientificCache,
-  fetchGplatesCoastlinesSvgPaths,
+  fetchGplatesPaleogeography,
+  fetchMacrostratInterval,
+  fetchPbdbHorizonLocalities,
   fetchPbdbPaleoLocalities,
   getProvenanceLedger,
+  type MacrostratIntervalSummary,
 } from '../services/scientificApiClient.ts';
 import { clearThumbnailCache } from '../services/thumbnailService.ts';
 import type {
@@ -298,8 +301,10 @@ export interface CladeExplorerController {
   readonly effectiveScrubbedAgeMa: number;
   readonly periodFilter: GeologicalPeriodFilter;
   readonly liveLocalities: readonly PaleoLocality[];
+  readonly gplatesLandPaths: readonly string[];
   readonly gplatesSvgPaths: readonly string[];
   readonly gplatesAgeMa: number | null;
+  readonly macrostratInterval: MacrostratIntervalSummary | null;
   readonly isLoadingPbdb: boolean;
   readonly isLoadingGplates: boolean;
 
@@ -444,12 +449,14 @@ export function useCladeExplorerController(): CladeExplorerController {
     totalAnswered: 0,
   });
 
-  // PaleoMap state
-  const [liveLocalities, setLiveLocalities] = useState<readonly PaleoLocality[]>(
-    () => [...SEED_PALEO_LOCALITIES],
-  );
+  // PaleoMap state (separate slices so live queries never wipe multi-era seed localities)
+  const [focalPbdbLocalities, setFocalPbdbLocalities] = useState<readonly PaleoLocality[]>([]);
+  const [horizonPbdbLocalities, setHorizonPbdbLocalities] = useState<readonly PaleoLocality[]>([]);
+  const [gplatesLandPaths, setGplatesLandPaths] = useState<readonly string[]>([]);
   const [gplatesSvgPaths, setGplatesSvgPaths] = useState<readonly string[]>([]);
   const [gplatesAgeMa, setGplatesAgeMa] = useState<number | null>(null);
+  const [macrostratInterval, setMacrostratInterval] =
+    useState<MacrostratIntervalSummary | null>(null);
   const [isLoadingPbdb, setIsLoadingPbdb] = useState(false);
   const [isLoadingGplates, setIsLoadingGplates] = useState(false);
 
@@ -461,7 +468,10 @@ export function useCladeExplorerController(): CladeExplorerController {
   const compareResolveAbortRef = useRef<AbortController | null>(null);
   const otolAbortRef = useRef<AbortController | null>(null);
   const pbdbAbortRef = useRef<AbortController | null>(null);
+  const pbdbHorizonAbortRef = useRef<AbortController | null>(null);
   const gplatesAbortRef = useRef<AbortController | null>(null);
+  const macrostratAbortRef = useRef<AbortController | null>(null);
+  const replaceStateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const isPopStateUpdateRef = useRef(false);
   const prevPushKeyRef = useRef('');
@@ -542,7 +552,13 @@ export function useCladeExplorerController(): CladeExplorerController {
       compareResolveAbortRef.current?.abort();
       otolAbortRef.current?.abort();
       pbdbAbortRef.current?.abort();
+      pbdbHorizonAbortRef.current?.abort();
       gplatesAbortRef.current?.abort();
+      macrostratAbortRef.current?.abort();
+      if (replaceStateTimerRef.current !== null) {
+        clearTimeout(replaceStateTimerRef.current);
+        replaceStateTimerRef.current = null;
+      }
     };
     // Initial mount resolution only
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -708,13 +724,31 @@ export function useCladeExplorerController(): CladeExplorerController {
     }
 
     const targetUrl = nextSearch || window.location.pathname;
-    if (prevPushKeyRef.current !== pushKey) {
-      window.history.pushState(null, '', targetUrl);
-    } else {
-      window.history.replaceState(null, '', targetUrl);
+    if (replaceStateTimerRef.current !== null) {
+      clearTimeout(replaceStateTimerRef.current);
+      replaceStateTimerRef.current = null;
     }
-    prevPushKeyRef.current = pushKey;
-    prevSearchRef.current = nextSearch;
+
+    if (prevPushKeyRef.current !== pushKey) {
+      try {
+        window.history.pushState(null, '', targetUrl);
+      } catch {
+        // Ignore history rate-limit / sandbox errors
+      }
+      prevPushKeyRef.current = pushKey;
+      prevSearchRef.current = nextSearch;
+    } else {
+      prevPushKeyRef.current = pushKey;
+      prevSearchRef.current = nextSearch;
+      replaceStateTimerRef.current = setTimeout(() => {
+        replaceStateTimerRef.current = null;
+        try {
+          window.history.replaceState(null, '', targetUrl);
+        } catch {
+          // Ignore WebKit/Firefox replaceState rate-limit SecurityError
+        }
+      }, 180);
+    }
   }, [routeState]);
 
   // Derived Taxon & Tree Slices (recomputed whenever selectedTaxonId or topologyRevision changes)
@@ -854,6 +888,150 @@ export function useCladeExplorerController(): CladeExplorerController {
     () => routeState.scrubbedAgeMa ?? getTaxonRepresentativeAgeMa(selectedTaxon),
     [routeState.scrubbedAgeMa, selectedTaxon],
   );
+
+  const liveLocalities = useMemo<readonly PaleoLocality[]>(() => {
+    const merged = new Map<string, PaleoLocality>();
+    for (const loc of focalPbdbLocalities) {
+      merged.set(loc.occurrenceId, loc);
+    }
+    for (const loc of SEED_PALEO_LOCALITIES) {
+      if (!merged.has(loc.occurrenceId)) {
+        merged.set(loc.occurrenceId, loc);
+      }
+    }
+    for (const loc of horizonPbdbLocalities) {
+      if (!merged.has(loc.occurrenceId)) {
+        merged.set(loc.occurrenceId, loc);
+      }
+    }
+    return Array.from(merged.values());
+  }, [focalPbdbLocalities, horizonPbdbLocalities]);
+
+  const isAtlasOpen =
+    routeState.activeSheet === 'paleomap' ||
+    (routeState.mode === 'explore' && isInlinePaleoMapOpen);
+
+  // Auto-sync PBDB focal localities when atlas is open and focal taxon changes
+  useEffect(() => {
+    if (!isAtlasOpen) return;
+    const skipAutoFetchIds = new Set(['luca', 'cellular-organisms', 'bacteria', 'archaea']);
+    if (skipAutoFetchIds.has(selectedTaxon.id)) {
+      setFocalPbdbLocalities([]);
+      return;
+    }
+
+    pbdbAbortRef.current?.abort();
+    const controller = new AbortController();
+    pbdbAbortRef.current = controller;
+    setIsLoadingPbdb(true);
+
+    const cleanName =
+      selectedTaxon.scientificName.split('(')[0]?.trim() ?? selectedTaxon.scientificName;
+
+    void fetchPbdbPaleoLocalities(cleanName, controller.signal)
+      .then((records) => {
+        if (controller.signal.aborted) return;
+        const tagged = records.slice(0, 40).map((loc) => ({
+          ...loc,
+          cladeId: selectedTaxon.id,
+        }));
+        setFocalPbdbLocalities(tagged);
+        setTopologyRevision((rev) => rev + 1);
+      })
+      .catch((error: unknown) => {
+        if (isAbortError(error)) return;
+      })
+      .finally(() => {
+        if (pbdbAbortRef.current === controller) {
+          setIsLoadingPbdb(false);
+        }
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [isAtlasOpen, selectedTaxon.id, selectedTaxon.scientificName]);
+
+  // Auto-sync GPlates coastlines, PBDB horizon occurrences & Macrostrat ICS metadata on scrub
+  useEffect(() => {
+    if (!isAtlasOpen) return;
+
+    const targetGplatesAge =
+      effectiveScrubbedAgeMa <= 750
+        ? Math.max(0, Math.min(750, Math.round(effectiveScrubbedAgeMa)))
+        : null;
+
+    if (targetGplatesAge === null) {
+      gplatesAbortRef.current?.abort();
+      setGplatesLandPaths([]);
+      setGplatesSvgPaths([]);
+      setGplatesAgeMa(null);
+      setIsLoadingGplates(false);
+    }
+
+    if (effectiveScrubbedAgeMa > 580) {
+      pbdbHorizonAbortRef.current?.abort();
+      setHorizonPbdbLocalities([]);
+    }
+
+    const timer = setTimeout(() => {
+      if (targetGplatesAge !== null && gplatesAgeMa !== targetGplatesAge) {
+        gplatesAbortRef.current?.abort();
+        const gpController = new AbortController();
+        gplatesAbortRef.current = gpController;
+        setIsLoadingGplates(true);
+
+        void fetchGplatesPaleogeography(targetGplatesAge, gpController.signal)
+          .then((result) => {
+            if (gpController.signal.aborted) return;
+            setGplatesLandPaths(result.landPolygonPaths);
+            setGplatesSvgPaths(result.coastlinePaths);
+            setGplatesAgeMa(result.ageMa);
+            setTopologyRevision((rev) => rev + 1);
+          })
+          .catch((error: unknown) => {
+            if (isAbortError(error)) return;
+          })
+          .finally(() => {
+            if (gplatesAbortRef.current === gpController) {
+              setIsLoadingGplates(false);
+            }
+          });
+      }
+
+      if (effectiveScrubbedAgeMa >= 0.02 && effectiveScrubbedAgeMa <= 580) {
+        pbdbHorizonAbortRef.current?.abort();
+        const hController = new AbortController();
+        pbdbHorizonAbortRef.current = hController;
+
+        void fetchPbdbHorizonLocalities(effectiveScrubbedAgeMa, hController.signal)
+          .then((records) => {
+            if (hController.signal.aborted) return;
+            setHorizonPbdbLocalities(records.slice(0, 40));
+            setTopologyRevision((rev) => rev + 1);
+          })
+          .catch((error: unknown) => {
+            if (isAbortError(error)) return;
+          });
+      }
+
+      macrostratAbortRef.current?.abort();
+      const mController = new AbortController();
+      macrostratAbortRef.current = mController;
+      void fetchMacrostratInterval(effectiveScrubbedAgeMa, mController.signal)
+        .then((interval) => {
+          if (mController.signal.aborted) return;
+          setMacrostratInterval(interval);
+        })
+        .catch((error: unknown) => {
+          if (isAbortError(error)) return;
+        });
+    }, 320);
+
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [isAtlasOpen, effectiveScrubbedAgeMa, gplatesAgeMa]);
 
   // Actions
   const selectTaxon = useCallback(
@@ -1356,16 +1534,17 @@ export function useCladeExplorerController(): CladeExplorerController {
     pbdbAbortRef.current = controller;
     setIsLoadingPbdb(true);
 
-    const genusOrTaxon =
-      selectedTaxon.scientificName.split('(')[0]?.trim().split(' ')[0] ??
-      selectedTaxon.scientificName;
+    const cleanName =
+      selectedTaxon.scientificName.split('(')[0]?.trim() ?? selectedTaxon.scientificName;
 
-    void fetchPbdbPaleoLocalities(genusOrTaxon, controller.signal)
+    void fetchPbdbPaleoLocalities(cleanName, controller.signal)
       .then((records) => {
         if (controller.signal.aborted) return;
-        if (records.length > 0) {
-          setLiveLocalities(records.slice(0, 30));
-        }
+        const tagged = records.slice(0, 40).map((loc) => ({
+          ...loc,
+          cladeId: selectedTaxon.id,
+        }));
+        setFocalPbdbLocalities(tagged);
         setTopologyRevision((rev) => rev + 1);
       })
       .catch((error: unknown) => {
@@ -1376,7 +1555,7 @@ export function useCladeExplorerController(): CladeExplorerController {
           setIsLoadingPbdb(false);
         }
       });
-  }, [selectedTaxon.scientificName]);
+  }, [selectedTaxon.id, selectedTaxon.scientificName]);
 
   const fetchGplatesCoastlinesForAge = useCallback(() => {
     gplatesAbortRef.current?.abort();
@@ -1386,11 +1565,12 @@ export function useCladeExplorerController(): CladeExplorerController {
 
     const targetAge = Math.min(750, Math.round(effectiveScrubbedAgeMa));
 
-    void fetchGplatesCoastlinesSvgPaths(targetAge, controller.signal)
-      .then((paths) => {
+    void fetchGplatesPaleogeography(targetAge, controller.signal)
+      .then((result) => {
         if (controller.signal.aborted) return;
-        setGplatesSvgPaths(paths);
-        setGplatesAgeMa(targetAge);
+        setGplatesLandPaths(result.landPolygonPaths);
+        setGplatesSvgPaths(result.coastlinePaths);
+        setGplatesAgeMa(result.ageMa);
         setTopologyRevision((rev) => rev + 1);
       })
       .catch((error: unknown) => {
@@ -1464,9 +1644,12 @@ export function useCladeExplorerController(): CladeExplorerController {
     clearThumbnailCache();
     void clearServiceWorkerRuntimeCaches();
     taxonomyDatabase.clearDynamicCacheForTesting();
+    setGplatesLandPaths([]);
     setGplatesSvgPaths([]);
     setGplatesAgeMa(null);
-    setLiveLocalities([...SEED_PALEO_LOCALITIES]);
+    setMacrostratInterval(null);
+    setFocalPbdbLocalities([]);
+    setHorizonPbdbLocalities([]);
     setOnlineSearchResults([]);
     setCompareOnlineResults([]);
     setOtolVerification(null);
@@ -1574,8 +1757,10 @@ export function useCladeExplorerController(): CladeExplorerController {
     effectiveScrubbedAgeMa,
     periodFilter: routeState.periodFilter,
     liveLocalities,
+    gplatesLandPaths,
     gplatesSvgPaths,
     gplatesAgeMa,
+    macrostratInterval,
     isLoadingPbdb,
     isLoadingGplates,
 

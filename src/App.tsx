@@ -263,8 +263,10 @@ export function App(): ReactElement {
             scrubbedAgeMa={controller.effectiveScrubbedAgeMa}
             periodFilter={controller.periodFilter}
             liveLocalities={controller.liveLocalities}
+            gplatesLandPaths={controller.gplatesLandPaths}
             gplatesSvgPaths={controller.gplatesSvgPaths}
             gplatesAgeMa={controller.gplatesAgeMa}
+            macrostratInterval={controller.macrostratInterval}
             isLoadingPbdb={controller.isLoadingPbdb}
             isLoadingGplates={controller.isLoadingGplates}
             isInlinePanel={true}
@@ -340,8 +342,10 @@ export function App(): ReactElement {
           scrubbedAgeMa={controller.effectiveScrubbedAgeMa}
           periodFilter={controller.periodFilter}
           liveLocalities={controller.liveLocalities}
+          gplatesLandPaths={controller.gplatesLandPaths}
           gplatesSvgPaths={controller.gplatesSvgPaths}
           gplatesAgeMa={controller.gplatesAgeMa}
+          macrostratInterval={controller.macrostratInterval}
           isLoadingPbdb={controller.isLoadingPbdb}
           isLoadingGplates={controller.isLoadingGplates}
           isInlinePanel={false}
