@@ -116,7 +116,7 @@ describe('PWA Manifest, Icons & HTML Metadata', () => {
     assert.ok(readFileSync(resolve(PUBLIC_DIR, 'favicon.svg'), 'utf8').includes('<svg'));
   });
 
-  test('index.html wires manifest, icons, safe-area viewport, and strict 13-host CSP', () => {
+  test('index.html wires manifest, icons, safe-area viewport, and strict 14-host CSP', () => {
     const html = readFileSync(resolve(ROOT_DIR, 'index.html'), 'utf8');
     assert.ok(html.includes('href="/manifest.webmanifest"'));
     assert.ok(html.includes('href="/apple-touch-icon.png"'));
@@ -136,7 +136,7 @@ describe('PWA Manifest, Icons & HTML Metadata', () => {
 });
 
 describe('Service Worker Policy Helpers', () => {
-  test('classifies all 6 request routes strictly against same-origin and 13-host allowlist', () => {
+  test('classifies all 6 request routes strictly against same-origin and 14-host allowlist', () => {
     assert.equal(
       classifyServiceWorkerRequest(
         { url: `${APP_ORIGIN}/?mode=journeys`, method: 'GET', mode: 'navigate' },

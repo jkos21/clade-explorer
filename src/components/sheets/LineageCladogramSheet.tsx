@@ -3,6 +3,7 @@ import type { AncestryStep, TaxonNode } from '../../domain/contracts.ts';
 import { getRankLabel, getTaxonShortName } from '../../domain/taxonomyDatabase.ts';
 import { DomainBadge } from '../common/DomainBadge.tsx';
 import { ExtinctionBadge } from '../common/ExtinctionBadge.tsx';
+import { SpeciesImage } from '../common/SpeciesImage.tsx';
 
 export interface LineageCladogramSheetProps {
   selectedTaxon: TaxonNode;
@@ -88,7 +89,7 @@ export function LineageCladogramSheet(props: LineageCladogramSheetProps): ReactE
                 Full Evolutionary Cladogram
               </h1>
               <p className="modal-sheet-subtitle">
-                LUCA → {getTaxonShortName(selectedTaxon)} ({ancestrySteps.length} branching steps)
+                LUCA → {getTaxonShortName(selectedTaxon)} ({Math.max(0, ancestrySteps.length - 1)} branching {Math.max(0, ancestrySteps.length - 1) === 1 ? 'step' : 'steps'})
               </p>
             </div>
           </div>
@@ -112,7 +113,7 @@ export function LineageCladogramSheet(props: LineageCladogramSheetProps): ReactE
             <div>
               <strong>Evolutionary Lineage from LUCA</strong>
               <div style={{ fontSize: '0.8rem', opacity: 0.9 }}>
-                {ancestrySteps.length} branching steps across ~4.0 billion years
+                {Math.max(0, ancestrySteps.length - 1)} branching {Math.max(0, ancestrySteps.length - 1) === 1 ? 'step' : 'steps'} across ~4.0 billion years
               </div>
             </div>
           </div>
@@ -166,15 +167,29 @@ export function LineageCladogramSheet(props: LineageCladogramSheetProps): ReactE
                       <ExtinctionBadge isExtinct={taxon.isExtinct} compact />
                     </div>
 
-                    <div>
-                      <div style={{ fontWeight: 800, fontSize: '0.96rem' }}>
-                        {taxon.scientificName}
-                      </div>
-                      {taxon.commonName && taxon.commonName.trim().length > 0 ? (
-                        <div style={{ fontSize: '0.8rem', fontStyle: 'italic', opacity: 0.85 }}>
-                          {taxon.commonName}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', width: '100%' }}>
+                      <span
+                        style={{
+                          width: '42px',
+                          height: '42px',
+                          borderRadius: '10px',
+                          overflow: 'hidden',
+                          flexShrink: 0,
+                          border: '1px solid var(--bio-outline-subtle, rgba(19, 29, 24, 0.12))',
+                        }}
+                      >
+                        <SpeciesImage taxon={taxon} variant="thumb" />
+                      </span>
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ fontWeight: 800, fontSize: '0.96rem' }}>
+                          {taxon.scientificName}
                         </div>
-                      ) : null}
+                        {taxon.commonName && taxon.commonName.trim().length > 0 ? (
+                          <div style={{ fontSize: '0.8rem', fontStyle: 'italic', opacity: 0.85 }}>
+                            {taxon.commonName}
+                          </div>
+                        ) : null}
+                      </div>
                     </div>
 
                     {taxon.synapomorphy.trim().length > 0 ? (

@@ -28,11 +28,13 @@ const PLACENTALIA_PATH: readonly string[] = [
 ];
 
 const SLOTH_IMAGE_URL =
-  'https://upload.wikimedia.org/wikipedia/commons/thumb/b/be/Bicho-pregui%C3%A7a_3.jpg/800px-Bicho-pregui%C3%A7a_3.jpg';
+  '/images/taxa/bradypus-variegatus.webp';
 const ARMADILLO_IMAGE_URL =
-  'https://upload.wikimedia.org/wikipedia/commons/thumb/b/b4/Nine-banded_Armadillo.jpg/800px-Nine-banded_Armadillo.jpg';
+  'https://thumb.wikimedia.org/wikipedia/commons/thumb/b/b4/Nine-banded_Armadillo.jpg/500px-Nine-banded_Armadillo.jpg';
 const ANTEATER_IMAGE_URL =
-  'https://upload.wikimedia.org/wikipedia/commons/thumb/3/3b/Myrmecophaga_tridactyla_-Detroit_Zoo%2C_Michigan%2C_USA-8a.jpg/800px-Myrmecophaga_tridactyla_-Detroit_Zoo%2C_Michigan%2C_USA-8a.jpg';
+  'https://thumb.wikimedia.org/wikipedia/commons/thumb/3/3b/Myresluger2.jpg/500px-Myresluger2.jpg';
+const GROUND_SLOTH_IMAGE_URL =
+  'https://thumb.wikimedia.org/wikipedia/commons/thumb/c/ce/Megatherium_americanum_Skeleton_NHM.JPG/500px-Megatherium_americanum_Skeleton_NHM.JPG';
 
 export const SLOTH_XENARTHRA_TAXA: readonly TaxonNode[] = [
   {
@@ -322,13 +324,15 @@ export const SLOTH_XENARTHRA_TAXA: readonly TaxonNode[] = [
       'The most widespread and common of the extant three-toed sloths, found throughout the rainforests of Central and South America. Its grooved hairs host symbiotic green algae (Trichophilus) that camouflage it in the treetops.',
     habitat: 'Neotropical lowland and montane evergreen rainforests from Honduras to Argentina',
     dietOrMetabolism: 'Folivorous (young leaves, buds, and soft twigs of canopy trees)',
-    imageUrl: SLOTH_IMAGE_URL,
+    imageUrl: '/images/taxa/bradypus-variegatus.webp',
     media: {
-      imageUrl: SLOTH_IMAGE_URL,
+      imageUrl: '/images/taxa/bradypus-variegatus.webp',
       source: 'WikimediaCommons',
-      license: 'CC BY-SA / Public Domain (Wikimedia Commons)',
-      attribution: 'Wikimedia Commons (Bradypus variegatus)',
+      license: 'CC BY-SA 4.0',
+      attribution: 'Daniella Maraschiello — Wikimedia Commons',
+      sourcePageUrl: 'https://commons.wikimedia.org/wiki/File:Bicho-pregui%C3%A7a_3.jpg',
       isSilhouette: false,
+      objectPosition: '50% 32%',
     },
     parentId: 'bradypus',
     childrenIds: [],
@@ -716,9 +720,9 @@ export const SLOTH_XENARTHRA_TAXA: readonly TaxonNode[] = [
       'Family of extinct ground and marine sloths that included some of the largest land mammals ever to walk the Americas.',
     habitat: 'Woodlands, pampas grasslands, and Pacific coastal waters of South and North America',
     dietOrMetabolism: 'Mega-herbivorous browsers and marine seagrass grazers',
-    imageUrl: SLOTH_IMAGE_URL,
+    imageUrl: GROUND_SLOTH_IMAGE_URL,
     media: {
-      imageUrl: SLOTH_IMAGE_URL,
+      imageUrl: GROUND_SLOTH_IMAGE_URL,
       source: 'WikimediaCommons',
       license: 'CC BY-SA / Public Domain (Wikimedia Commons)',
       attribution: 'Wikimedia Commons (Megatheriidae)',
@@ -759,9 +763,9 @@ export const SLOTH_XENARTHRA_TAXA: readonly TaxonNode[] = [
       'Colossal elephant-sized ground sloth native to the South American Pampas. First described by Georges Cuvier in 1796, it stood on its hind legs and stout tail to pull down branches with its huge curved claws.',
     habitat: 'Temperate pampas grasslands and open woodlands of Argentina, Uruguay, and Bolivia',
     dietOrMetabolism: 'Mega-herbivore browser (leaves, twigs, yucca, agaves)',
-    imageUrl: SLOTH_IMAGE_URL,
+    imageUrl: GROUND_SLOTH_IMAGE_URL,
     media: {
-      imageUrl: SLOTH_IMAGE_URL,
+      imageUrl: GROUND_SLOTH_IMAGE_URL,
       source: 'WikimediaCommons',
       license: 'CC BY-SA / Public Domain (Wikimedia Commons)',
       attribution: 'Wikimedia Commons (Megatherium americanum)',
@@ -804,9 +808,9 @@ export const SLOTH_XENARTHRA_TAXA: readonly TaxonNode[] = [
       'Tropical cousin of Megatherium that migrated north across the Isthmus of Panama during the Great American Biotic Interchange, reaching as far north as New Jersey and South Carolina.',
     habitat: 'Tropical savannas, coastal plains, and forests from Brazil to the southeastern United States',
     dietOrMetabolism: 'Mega-herbivorous browser and mixed feeder',
-    imageUrl: SLOTH_IMAGE_URL,
+    imageUrl: GROUND_SLOTH_IMAGE_URL,
     media: {
-      imageUrl: SLOTH_IMAGE_URL,
+      imageUrl: GROUND_SLOTH_IMAGE_URL,
       source: 'WikimediaCommons',
       license: 'CC BY-SA / Public Domain (Wikimedia Commons)',
       attribution: 'Wikimedia Commons (Eremotherium laurillardi)',
@@ -849,9 +853,9 @@ export const SLOTH_XENARTHRA_TAXA: readonly TaxonNode[] = [
       'Remarkable semiaquatic marine sloth from the Pacific coast of Peru and Chile that swam in coastal waters and walked along the seafloor to feed on marine seagrasses and kelp.',
     habitat: 'Shallow coastal marine waters of the Humboldt Current (Peru and Chile)',
     dietOrMetabolism: 'Marine herbivore (seagrasses and benthic algae)',
-    imageUrl: SLOTH_IMAGE_URL,
+    imageUrl: GROUND_SLOTH_IMAGE_URL,
     media: {
-      imageUrl: SLOTH_IMAGE_URL,
+      imageUrl: GROUND_SLOTH_IMAGE_URL,
       source: 'WikimediaCommons',
       license: 'CC BY-SA / Public Domain (Wikimedia Commons)',
       attribution: 'Wikimedia Commons (Thalassocnus natans)',
@@ -893,9 +897,9 @@ export const SLOTH_XENARTHRA_TAXA: readonly TaxonNode[] = [
       'Desert-adapted ground sloth of the American Southwest, famous for leaving meter-deep layers of subfossil dung balls and preserved hair in dry caves of the Grand Canyon.',
     habitat: 'Arid deserts, canyons, and Joshua tree woodlands of the southwestern United States and Mexico',
     dietOrMetabolism: 'Herbivorous browser (desert globemallow, Joshua tree, yucca, agave)',
-    imageUrl: SLOTH_IMAGE_URL,
+    imageUrl: GROUND_SLOTH_IMAGE_URL,
     media: {
-      imageUrl: SLOTH_IMAGE_URL,
+      imageUrl: GROUND_SLOTH_IMAGE_URL,
       source: 'WikimediaCommons',
       license: 'CC BY-SA / Public Domain (Wikimedia Commons)',
       attribution: 'Wikimedia Commons (Nothrotheriops shastensis)',
@@ -937,9 +941,9 @@ export const SLOTH_XENARTHRA_TAXA: readonly TaxonNode[] = [
     description: 'Diverse family of ground sloths that colonized North America and the Caribbean islands.',
     habitat: 'Boreal forests, temperate woodlands, and Caribbean tropical islands',
     dietOrMetabolism: 'Herbivorous browser',
-    imageUrl: SLOTH_IMAGE_URL,
+    imageUrl: GROUND_SLOTH_IMAGE_URL,
     media: {
-      imageUrl: SLOTH_IMAGE_URL,
+      imageUrl: GROUND_SLOTH_IMAGE_URL,
       source: 'WikimediaCommons',
       license: 'CC BY-SA / Public Domain (Wikimedia Commons)',
       attribution: 'Wikimedia Commons (Megalonychidae)',
@@ -975,9 +979,9 @@ export const SLOTH_XENARTHRA_TAXA: readonly TaxonNode[] = [
       'Large North American forest ground sloth first described to science by U.S. President Thomas Jefferson in 1797 from giant claw bones found in a West Virginia cave, founding American vertebrate paleontology.',
     habitat: 'Spruce-pine forests and river valleys from Mexico to Alaska and the Yukon',
     dietOrMetabolism: 'Herbivorous forest browser (leaves, twigs, nuts)',
-    imageUrl: SLOTH_IMAGE_URL,
+    imageUrl: GROUND_SLOTH_IMAGE_URL,
     media: {
-      imageUrl: SLOTH_IMAGE_URL,
+      imageUrl: GROUND_SLOTH_IMAGE_URL,
       source: 'WikimediaCommons',
       license: 'CC BY-SA / Public Domain (Wikimedia Commons)',
       attribution: 'Wikimedia Commons (Megalonyx jeffersonii)',
@@ -1020,9 +1024,9 @@ export const SLOTH_XENARTHRA_TAXA: readonly TaxonNode[] = [
       'The largest of the Caribbean insular sloths, surviving in Cuba until roughly 4,200 years ago—well into the era of the Egyptian pyramids.',
     habitat: 'Tropical forests and caves of Cuba',
     dietOrMetabolism: 'Herbivorous browser and grazer',
-    imageUrl: SLOTH_IMAGE_URL,
+    imageUrl: GROUND_SLOTH_IMAGE_URL,
     media: {
-      imageUrl: SLOTH_IMAGE_URL,
+      imageUrl: GROUND_SLOTH_IMAGE_URL,
       source: 'WikimediaCommons',
       license: 'CC BY-SA / Public Domain (Wikimedia Commons)',
       attribution: 'Wikimedia Commons (Megalocnus rodens)',
@@ -1065,9 +1069,9 @@ export const SLOTH_XENARTHRA_TAXA: readonly TaxonNode[] = [
       'Patagonian ground sloth closely related to modern two-toed sloths. Famous for mummified hides armed with thousands of pea-sized dermal bones discovered in Cueva del Milodón, Chile.',
     habitat: 'Cold steppe grasslands and beech forests of Patagonia (Chile and Argentina)',
     dietOrMetabolism: 'Bulk grazer and browser',
-    imageUrl: SLOTH_IMAGE_URL,
+    imageUrl: GROUND_SLOTH_IMAGE_URL,
     media: {
-      imageUrl: SLOTH_IMAGE_URL,
+      imageUrl: GROUND_SLOTH_IMAGE_URL,
       source: 'WikimediaCommons',
       license: 'CC BY-SA / Public Domain (Wikimedia Commons)',
       attribution: 'Wikimedia Commons (Mylodon darwinii)',

@@ -13,7 +13,9 @@ export function ExtinctionBadge(props: ExtinctionBadgeProps): ReactElement {
 
   const label = isExtinct
     ? !compact && trimmedTime.length > 0
-      ? `Extinct (${trimmedTime})`
+      ? trimmedTime.includes('(')
+        ? `Extinct • ${trimmedTime}`
+        : `Extinct (${trimmedTime})`
       : 'Extinct'
     : 'Alive (Extant)';
 

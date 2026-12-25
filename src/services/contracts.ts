@@ -1,7 +1,7 @@
 /**
  * Shared Scientific API Host Allowlist & Online Repository Contracts (Phase 0 Lock)
  *
- * Type-only stubs locking the 13 keyless, read-only HTTPS hosts and online
+ * Type-only stubs locking the 14 keyless, read-only HTTPS hosts and online
  * taxonomy/media pipeline contract. No runtime implementations permitted here.
  */
 
@@ -23,6 +23,7 @@ export type ScientificApiHost =
 
 export type ScientificMediaHost =
   | 'upload.wikimedia.org'
+  | 'thumb.wikimedia.org'
   | 'images.phylopic.org'
   | 'inaturalist-open-data.s3.amazonaws.com'
   | 'static.inaturalist.org';

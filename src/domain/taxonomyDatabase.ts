@@ -339,7 +339,9 @@ function areMediaEqual(
     a.license === b.license &&
     a.attribution === b.attribution &&
     a.sourcePageUrl === b.sourcePageUrl &&
-    a.isSilhouette === b.isSilhouette
+    a.isSilhouette === b.isSilhouette &&
+    a.objectPosition === b.objectPosition &&
+    a.heroObjectPosition === b.heroObjectPosition
   );
 }
 
@@ -400,14 +402,20 @@ function computeMatchTier(
   const lastWord = comWords[comWords.length - 1] ?? '';
   const sciWords = sci.split(/\s+/).filter(Boolean);
 
-  // Tier 1: Head-noun match at end of common name or exact genus/species epithet match
+  // Tier 1: Head-noun match at end of common name or leading genus/clade name
   if (
     lastWord === q ||
     lastWord === qStem ||
     lastWord === qPlural ||
-    sciWords.some((word) => word === q || word === qStem)
+    sciWords[0] === q ||
+    sciWords[0] === qStem
   ) {
     return 1;
+  }
+
+  // Tier 1.5: Exact non-leading species/subspecies epithet match (ranks below leading genus)
+  if (sciWords.slice(1).some((word) => word === q || word === qStem)) {
+    return 1.5;
   }
 
   // Tier 2: Whole-word match anywhere in common or scientific name

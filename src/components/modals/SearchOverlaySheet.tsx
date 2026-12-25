@@ -11,6 +11,7 @@ import {
 import { DomainBadge } from '../common/DomainBadge.tsx';
 import { ExtinctionBadge } from '../common/ExtinctionBadge.tsx';
 import { SpeciesImage } from '../common/SpeciesImage.tsx';
+import { fetchWikimediaBatchThumbnails } from '../../services/thumbnailService.ts';
 
 export interface SearchOverlaySheetProps {
   searchQuery: string;
@@ -56,6 +57,7 @@ function TypeaheadResultItem({
 }: TypeaheadResultItemProps): ReactElement {
   const isOnlineId = taxon.id.startsWith('online-');
   const showCacheBadge = isOnlineId || isAbsorbed;
+  const snippet = taxon.synapomorphy.trim() || taxon.description.trim();
 
   return (
     <button
@@ -73,10 +75,12 @@ function TypeaheadResultItem({
         cursor: 'pointer',
         display: 'flex',
         alignItems: 'center',
-        gap: '12px',
+        gap: '10px',
       }}
     >
-      <DomainBadge domain={taxon.domain} showLabel={false} />
+      <span className="taxon-row-thumb">
+        <SpeciesImage taxon={taxon} variant="thumb" />
+      </span>
 
       <div style={{ flex: 1, minWidth: 0 }}>
         <div
@@ -109,15 +113,31 @@ function TypeaheadResultItem({
           )}
         </div>
 
+        {snippet && (
+          <div
+            style={{
+              marginTop: '2px',
+              fontSize: '0.72rem',
+              color: 'var(--bio-on-surface-variant, #405349)',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {snippet}
+          </div>
+        )}
+
         <div
           style={{
             marginTop: '4px',
             display: 'flex',
             alignItems: 'center',
-            gap: '8px',
+            gap: '6px',
             flexWrap: 'wrap',
           }}
         >
+          <DomainBadge domain={taxon.domain} showLabel={false} />
           <span
             style={{
               fontSize: '0.7rem',
@@ -137,8 +157,8 @@ function TypeaheadResultItem({
               style={{
                 marginLeft: 'auto',
                 borderRadius: '6px',
-                padding: '2px 7px',
-                fontSize: '0.68rem',
+                padding: '2px 6px',
+                fontSize: '0.66rem',
                 fontWeight: 800,
                 backgroundColor: isNewInSession
                   ? 'rgba(16, 185, 129, 0.16)'
@@ -501,6 +521,17 @@ export function SearchOverlaySheet({
     };
   }, [onDismiss]);
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const uncached = featuredTaxa
+      .filter((t) => !t.imageUrl && !t.media?.imageUrl)
+      .slice(0, 50);
+    if (uncached.length === 0) return;
+    const controller = new AbortController();
+    void fetchWikimediaBatchThumbnails(uncached, 500, controller.signal);
+    return () => controller.abort();
+  }, [featuredTaxa]);
+
   const checkAbsorbed =
     isAbsorbedTaxon ?? ((id: string) => taxonomyDatabase.isAbsorbedTaxon(id));
   const checkNew =
@@ -612,7 +643,7 @@ export function SearchOverlaySheet({
               autoFocus
               value={searchQuery}
               onChange={(e) => onSearchQueryChanged(e.target.value)}
-              placeholder="Search species or clade (cached first + live registry check)..."
+              placeholder="Search any species, clade, or fossil..."
               aria-label="Search species or clade"
               data-testid="clade_search_input"
               style={{
@@ -694,7 +725,7 @@ export function SearchOverlaySheet({
                 </button>
               </div>
 
-              <div style={{ maxHeight: '280px', overflowY: 'auto' }}>
+              <div style={{ maxHeight: '308px', overflowY: 'auto', paddingBottom: '4px' }}>
                 {typeaheadResults.slice(0, 10).map((taxon) => (
                   <TypeaheadResultItem
                     key={taxon.id}
@@ -970,16 +1001,14 @@ export function SearchOverlaySheet({
               </button>
             </div>
           ) : (
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))',
-                gap: '12px',
-              }}
-            >
+            <div className="taxon-tile-grid search-featured-grid">
               {featuredTaxa.map((taxon) => {
                 const isSelected = taxon.id === selectedTaxonId;
                 const domainMeta = getDomainMeta(taxon.domain);
+                const traitSnippet =
+                  taxon.synapomorphy.trim() || taxon.description.trim();
+                const eraText =
+                  taxon.temporalRange.trim() || taxon.geologicalPeriod.trim();
                 return (
                   <button
                     key={taxon.id}
@@ -989,62 +1018,44 @@ export function SearchOverlaySheet({
                       onDismiss();
                     }}
                     data-testid={`featured_card_${taxon.id}`}
+                    className="taxon-rich-card"
                     style={{
-                      textAlign: 'left',
-                      padding: 0,
-                      borderRadius: '16px',
-                      border: `${isSelected ? '2px' : '1px'} solid ${
-                        isSelected
-                          ? domainMeta.themeColor
-                          : 'var(--bio-outline, #c4d5cc)'
-                      }`,
-                      backgroundColor: 'var(--bio-surface, #ffffff)',
-                      overflow: 'hidden',
-                      cursor: 'pointer',
-                      display: 'flex',
-                      flexDirection: 'column',
+                      borderColor: isSelected
+                        ? domainMeta.themeColor
+                        : 'var(--bio-outline, #c4d5cc)',
+                      boxShadow: isSelected
+                        ? `0 0 0 2px ${domainMeta.themeColor}44`
+                        : undefined,
                     }}
                   >
-                    <div
-                      style={{
-                        position: 'relative',
-                        width: '100%',
-                        height: '106px',
-                      }}
-                    >
+                    <div className="taxon-card-media">
                       <SpeciesImage taxon={taxon} variant="card" />
-                      <div style={{ position: 'absolute', top: '6px', left: '6px' }}>
-                        <DomainBadge domain={taxon.domain} showLabel={false} />
-                      </div>
+                      <div className="taxon-card-scrim" aria-hidden="true" />
                       <div
                         style={{
                           position: 'absolute',
-                          bottom: '6px',
+                          top: '6px',
+                          left: '6px',
                           right: '6px',
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: '4px',
                         }}
                       >
-                        <ExtinctionBadge
-                          isExtinct={taxon.isExtinct}
-                          extinctionTime={taxon.extinctionTime}
-                          compact={true}
-                        />
+                        <DomainBadge domain={taxon.domain} showLabel={false} />
+                        <span className="card-rank-tag">
+                          {getRankLabel(taxon.rank).toUpperCase()}
+                        </span>
                       </div>
                     </div>
 
-                    <div
-                      style={{
-                        padding: '10px',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: '3px',
-                        width: '100%',
-                        boxSizing: 'border-box',
-                      }}
-                    >
+                    <div className="taxon-rich-card-body">
                       <div
                         style={{
-                          fontSize: '0.86rem',
+                          fontSize: '0.88rem',
                           fontWeight: 800,
+                          lineHeight: 1.25,
                           color: 'var(--bio-on-surface, #131d18)',
                         }}
                       >
@@ -1055,19 +1066,26 @@ export function SearchOverlaySheet({
                           fontSize: '0.72rem',
                           fontStyle: 'italic',
                           color: 'var(--bio-on-surface-variant, #405349)',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
                         }}
                       >
                         {taxon.scientificName}
                       </div>
+                      {traitSnippet && (
+                        <div className="taxon-card-trait">{traitSnippet}</div>
+                      )}
                       <div
-                        style={{
-                          marginTop: '3px',
-                          fontSize: '0.68rem',
-                          fontWeight: 700,
-                          color: domainMeta.themeColor,
-                        }}
+                        className="taxon-card-era"
+                        style={{ color: domainMeta.themeColor }}
                       >
-                        {getRankLabel(taxon.rank)} • {taxon.temporalRange}
+                        <ExtinctionBadge
+                          isExtinct={taxon.isExtinct}
+                          extinctionTime={taxon.extinctionTime}
+                          compact={true}
+                        />
+                        {eraText && <span>{eraText}</span>}
                       </div>
                     </div>
                   </button>

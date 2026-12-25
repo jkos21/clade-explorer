@@ -1,4 +1,4 @@
-import { useState, type ReactElement } from 'react';
+import { useEffect, useState, type ReactElement } from 'react';
 import { resolveLegacyTaxonId } from '../../data/seedTaxa/index.ts';
 import type {
   DomainId,
@@ -20,6 +20,7 @@ import { toCladeTemporalShape } from '../../domain/urlState.ts';
 import { DomainBadge } from '../common/DomainBadge.tsx';
 import { ExtinctionBadge } from '../common/ExtinctionBadge.tsx';
 import { SpeciesImage } from '../common/SpeciesImage.tsx';
+import { fetchWikimediaBatchThumbnails } from '../../services/thumbnailService.ts';
 
 export interface FieldGuideScreenProps {
   discoveredIds: ReadonlySet<string>;
@@ -105,6 +106,17 @@ export function FieldGuideScreen({
       ? baseCollection.filter((t) => t.domain === currentDomain)
       : baseCollection;
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const uncached = displayedTaxa
+      .filter((t) => !t.imageUrl && !t.media?.imageUrl)
+      .slice(0, 50);
+    if (uncached.length === 0) return;
+    const controller = new AbortController();
+    void fetchWikimediaBatchThumbnails(uncached, 500, controller.signal);
+    return () => controller.abort();
+  }, [displayedTaxa]);
+
   const totalCount = taxaList.length;
   const discoveredCount = discoveredTaxa.length;
   const overallRatio =
@@ -136,7 +148,7 @@ export function FieldGuideScreen({
         flexDirection: 'column',
         gap: '16px',
         padding: '16px',
-        maxWidth: '1040px',
+        maxWidth: '1220px',
         margin: '0 auto',
       }}
     >
@@ -512,16 +524,13 @@ export function FieldGuideScreen({
         <div
           className="fg-rank-matrix"
           data-testid="field_guide_rank_matrix"
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))',
-            gap: '12px',
-            alignItems: 'start',
-          }}
         >
           {RANK_MATRIX_BUCKETS.map((bucket) => {
             const bucketTaxa = displayedTaxa.filter((taxon) => {
-              const lvl = getRankLevel(taxon.rank);
+              const lvl =
+                taxon.id === 'luca' || taxon.parentId === null
+                  ? 0
+                  : getRankLevel(taxon.rank);
               return lvl >= bucket.minLevel && lvl <= bucket.maxLevel;
             });
 
@@ -602,21 +611,45 @@ export function FieldGuideScreen({
                         >
                           <div
                             style={{
-                              fontSize: '0.8rem',
-                              fontWeight: 800,
-                              color: 'var(--bio-on-surface, #131d18)',
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '8px',
                             }}
                           >
-                            {getTaxonShortName(taxon)}
-                          </div>
-                          <div
-                            style={{
-                              fontSize: '0.7rem',
-                              fontStyle: 'italic',
-                              color: 'var(--bio-on-surface-variant, #405349)',
-                            }}
-                          >
-                            {taxon.scientificName}
+                            <span
+                              style={{
+                                width: '36px',
+                                height: '36px',
+                                borderRadius: '8px',
+                                overflow: 'hidden',
+                                flexShrink: 0,
+                              }}
+                            >
+                              <SpeciesImage taxon={taxon} variant="thumb" />
+                            </span>
+                            <div style={{ minWidth: 0, flex: 1 }}>
+                              <div
+                                style={{
+                                  fontSize: '0.8rem',
+                                  fontWeight: 800,
+                                  color: 'var(--bio-on-surface, #131d18)',
+                                }}
+                              >
+                                {getTaxonShortName(taxon)}
+                              </div>
+                              <div
+                                style={{
+                                  fontSize: '0.7rem',
+                                  fontStyle: 'italic',
+                                  color: 'var(--bio-on-surface-variant, #405349)',
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                  whiteSpace: 'nowrap',
+                                }}
+                              >
+                                {taxon.scientificName}
+                              </div>
+                            </div>
                           </div>
                           <div
                             style={{
@@ -650,18 +683,13 @@ export function FieldGuideScreen({
           })}
         </div>
       ) : (
-        <div
-          className="fg-card-grid"
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))',
-            gap: '12px',
-          }}
-        >
+        <div className="fg-card-grid taxon-tile-grid">
           {displayedTaxa.map((taxon) => {
             const isDiscovered = discoveredIds.has(taxon.id);
             const isBookmarked = bookmarkedIds.has(taxon.id);
             const domainMeta = getDomainMeta(taxon.domain);
+            const traitSnippet =
+              taxon.synapomorphy.trim() || taxon.description.trim();
 
             return (
               <button
@@ -669,24 +697,16 @@ export function FieldGuideScreen({
                 type="button"
                 onClick={() => onSelectTaxon(taxon)}
                 data-testid={`field_guide_card_${taxon.id}`}
+                className="taxon-rich-card"
                 style={{
-                  textAlign: 'left',
-                  padding: 0,
-                  borderRadius: '16px',
-                  border: `${isDiscovered ? '1.5px' : '1px'} solid ${
-                    isDiscovered
-                      ? domainMeta.themeColor
-                      : 'var(--bio-outline, #c4d5cc)'
-                  }`,
-                  backgroundColor: 'var(--bio-surface, #ffffff)',
-                  overflow: 'hidden',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  flexDirection: 'column',
+                  borderColor: isDiscovered
+                    ? domainMeta.themeColor
+                    : 'var(--bio-outline, #c4d5cc)',
                 }}
               >
-                <div style={{ position: 'relative', width: '100%', height: '112px' }}>
+                <div className="taxon-card-media">
                   <SpeciesImage taxon={taxon} variant="card" />
+                  <div className="taxon-card-scrim" aria-hidden="true" />
                   <div style={{ position: 'absolute', top: '6px', left: '6px' }}>
                     <DomainBadge domain={taxon.domain} showLabel={false} />
                   </div>
@@ -721,30 +741,22 @@ export function FieldGuideScreen({
                           : 'rgba(0, 0, 0, 0.78)',
                         color: '#ffffff',
                         borderRadius: '6px',
-                        padding: '2px 6px',
-                        fontSize: '0.65rem',
+                        padding: '2px 5px',
+                        fontSize: '0.62rem',
                         fontWeight: 800,
                       }}
                     >
-                      {isDiscovered ? '✓ Logged' : '🔒 Undiscovered'}
+                      {isDiscovered ? '✓ Logged' : '🔒 Unlogged'}
                     </span>
                   </div>
                 </div>
 
-                <div
-                  style={{
-                    padding: '10px',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '4px',
-                    width: '100%',
-                    boxSizing: 'border-box',
-                  }}
-                >
+                <div className="taxon-rich-card-body">
                   <div
                     style={{
                       fontSize: '0.88rem',
                       fontWeight: 800,
+                      lineHeight: 1.25,
                       color: 'var(--bio-on-surface, #131d18)',
                     }}
                   >
@@ -752,34 +764,29 @@ export function FieldGuideScreen({
                   </div>
                   <div
                     style={{
-                      fontSize: '0.74rem',
+                      fontSize: '0.73rem',
                       fontStyle: 'italic',
                       color: 'var(--bio-on-surface-variant, #405349)',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
                     }}
                   >
                     {taxon.scientificName}
                   </div>
+                  {traitSnippet && (
+                    <div className="taxon-card-trait">{traitSnippet}</div>
+                  )}
                   <div
-                    style={{
-                      marginTop: '4px',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '6px',
-                      flexWrap: 'wrap',
-                    }}
+                    className="taxon-card-era"
+                    style={{ color: domainMeta.themeColor }}
                   >
                     <ExtinctionBadge
                       isExtinct={taxon.isExtinct}
                       extinctionTime={taxon.extinctionTime}
                       compact={true}
                     />
-                    <span
-                      style={{
-                        fontSize: '0.68rem',
-                        fontWeight: 700,
-                        color: domainMeta.themeColor,
-                      }}
-                    >
+                    <span>
                       {getRankLabel(taxon.rank)} • {taxon.temporalRange}
                     </span>
                   </div>

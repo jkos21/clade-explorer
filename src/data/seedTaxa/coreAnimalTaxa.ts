@@ -16,7 +16,14 @@ export const CORE_ANIMAL_TAXA: readonly TaxonNode[] = [
       'The hypothetical single-celled common ancestor from which all cellular life on Earth descended. It lived in hydrothermal vent environments and possessed the universal genetic code, ribosomes, and proton-gradient ATP synthesis.',
     habitat: 'Deep-sea hydrothermal alkaline vents',
     dietOrMetabolism: 'Chemoautotroph (hydrogen and carbon dioxide fixation)',
-    imageUrl: null,
+    imageUrl: '/images/taxa/luca.webp',
+    media: {
+      imageUrl: '/images/taxa/luca.webp',
+      source: 'EditorialReconstruction',
+      license: 'CC0 1.0 Public Domain',
+      attribution: 'Clade Explorer Editorial Paleoart Reconstruction',
+      isSilhouette: false,
+    },
     parentId: null,
     childrenIds: ['cellular-organisms'],
     ancestorPathIds: ['luca'],
@@ -76,7 +83,17 @@ export const CORE_ANIMAL_TAXA: readonly TaxonNode[] = [
       'Organisms whose cells contain complex structures enclosed within membranes, most notably a distinct cell nucleus housing the linear chromosomes.',
     habitat: 'Global terrestrial, marine, and freshwater ecosystems',
     dietOrMetabolism: 'Aerobic respiration via mitochondria, varied nutrition',
-    imageUrl: null,
+    imageUrl:
+      'https://thumb.wikimedia.org/wikipedia/commons/thumb/3/31/Diatoms_through_the_microscope.jpg/500px-Diatoms_through_the_microscope.jpg',
+    media: {
+      imageUrl:
+        'https://thumb.wikimedia.org/wikipedia/commons/thumb/3/31/Diatoms_through_the_microscope.jpg/500px-Diatoms_through_the_microscope.jpg',
+      source: 'WikimediaCommons',
+      license: 'Public Domain',
+      attribution: 'Prof. Gordon T. Taylor (Stony Brook University / NOAA) — Wikimedia Commons',
+      sourcePageUrl: 'https://commons.wikimedia.org/wiki/File:Diatoms_through_the_microscope.jpg',
+      isSilhouette: false,
+    },
     parentId: 'cellular-organisms',
     childrenIds: ['amorphea', 'archaeplastida'],
     ancestorPathIds: ['luca', 'cellular-organisms', 'eukaryota'],
@@ -1706,7 +1723,17 @@ export const CORE_ANIMAL_TAXA: readonly TaxonNode[] = [
       'The only surviving member of the genus Homo. Characterized by advanced abstract cognition, syntax-rich grammatical language, cumulative technological culture, and global ecological dominance.',
     habitat: 'Ubiquitous across all terrestrial biomes, oceans, and space stations',
     dietOrMetabolism: 'Generalist omnivorous',
-    imageUrl: null,
+    imageUrl: '/images/taxa/homo-sapiens.webp',
+    media: {
+      imageUrl: '/images/taxa/homo-sapiens.webp',
+      source: 'WikimediaCommons',
+      license: 'Public Domain',
+      attribution: 'NASA / Tracy Caldwell Dyson — Wikimedia Commons',
+      sourcePageUrl: 'https://commons.wikimedia.org/wiki/File:Tracy_Caldwell_Dyson_in_Cupola_ISS.jpg',
+      isSilhouette: false,
+      objectPosition: '50% 22%',
+      heroObjectPosition: '50% 45%',
+    },
     parentId: 'homo',
     childrenIds: [],
     ancestorPathIds: [
@@ -1775,12 +1802,12 @@ export const CORE_ANIMAL_TAXA: readonly TaxonNode[] = [
     habitat: 'Eurasian tundra, boreal steppe, and temperate woodlands',
     dietOrMetabolism: 'Hyper-carnivorous hunter of megafauna (mammoths, woolly rhinos, red deer)',
     imageUrl:
-      'https://upload.wikimedia.org/wikipedia/commons/thumb/e/e0/Homo_neanderthalensis_adult_male_-_head_model_-_Smithsonian_Museum_of_Natural_History_-_2012-05-17.jpg/800px-Homo_neanderthalensis_adult_male_-_head_model_-_Smithsonian_Museum_of_Natural_History_-_2012-05-17.jpg',
+      'https://thumb.wikimedia.org/wikipedia/commons/thumb/e/e6/Brno%2C_Neanderthal_Mother_%28detail_of_diorama%29.jpg/500px-Brno%2C_Neanderthal_Mother_%28detail_of_diorama%29.jpg',
     media: {
       imageUrl:
-        'https://upload.wikimedia.org/wikipedia/commons/thumb/e/e0/Homo_neanderthalensis_adult_male_-_head_model_-_Smithsonian_Museum_of_Natural_History_-_2012-05-17.jpg/800px-Homo_neanderthalensis_adult_male_-_head_model_-_Smithsonian_Museum_of_Natural_History_-_2012-05-17.jpg',
+        'https://thumb.wikimedia.org/wikipedia/commons/thumb/e/e6/Brno%2C_Neanderthal_Mother_%28detail_of_diorama%29.jpg/500px-Brno%2C_Neanderthal_Mother_%28detail_of_diorama%29.jpg',
       source: 'WikimediaCommons',
-      license: 'CC BY-SA / Public Domain (Wikimedia Commons)',
+      license: 'CC0 1.0 Public Domain',
       attribution: 'Wikimedia Commons (Homo neanderthalensis)',
       isSilhouette: false,
     },
@@ -1851,10 +1878,10 @@ export const CORE_ANIMAL_TAXA: readonly TaxonNode[] = [
     habitat: 'East African open savannah woodlands and gallery forests',
     dietOrMetabolism: 'Omnivorous (grass seeds, fruits, tubers, insects)',
     imageUrl:
-      'https://upload.wikimedia.org/wikipedia/commons/thumb/f/f1/Lucy_Reconstruction_at_the_Cleveland_Museum_of_Natural_History.jpg/800px-Lucy_Reconstruction_at_the_Cleveland_Museum_of_Natural_History.jpg',
+      'https://thumb.wikimedia.org/wikipedia/commons/thumb/e/e0/Reconstruction_of_the_fossil_skeleton_of_%22Lucy%22_the_Australopithecus_afarensis.jpg/500px-Reconstruction_of_the_fossil_skeleton_of_%22Lucy%22_the_Australopithecus_afarensis.jpg',
     media: {
       imageUrl:
-        'https://upload.wikimedia.org/wikipedia/commons/thumb/f/f1/Lucy_Reconstruction_at_the_Cleveland_Museum_of_Natural_History.jpg/800px-Lucy_Reconstruction_at_the_Cleveland_Museum_of_Natural_History.jpg',
+        'https://thumb.wikimedia.org/wikipedia/commons/thumb/e/e0/Reconstruction_of_the_fossil_skeleton_of_%22Lucy%22_the_Australopithecus_afarensis.jpg/500px-Reconstruction_of_the_fossil_skeleton_of_%22Lucy%22_the_Australopithecus_afarensis.jpg',
       source: 'WikimediaCommons',
       license: 'CC BY-SA / Public Domain (Wikimedia Commons)',
       attribution: 'Wikimedia Commons (Australopithecus afarensis)',
@@ -2839,7 +2866,14 @@ export const CORE_ANIMAL_TAXA: readonly TaxonNode[] = [
       'Iconic Ice Age proboscidean adapted to frigid mammoth steppe environments. Its curved tusks were used for shoveling snow to uncover nutritious steppe grasses.',
     habitat: 'Circumpolar Arctic mammoth steppe across Eurasia and North America',
     dietOrMetabolism: 'Herbivorous (cold-climate steppe grasses, sedges, mosses)',
-    imageUrl: null,
+    imageUrl: '/images/taxa/mammuthus-primigenius.webp',
+    media: {
+      imageUrl: '/images/taxa/mammuthus-primigenius.webp',
+      source: 'EditorialReconstruction',
+      license: 'CC0 1.0 Public Domain',
+      attribution: 'Clade Explorer Editorial Paleoart Reconstruction',
+      isSilhouette: false,
+    },
     parentId: 'afrotheria',
     childrenIds: [],
     ancestorPathIds: [
@@ -2897,7 +2931,15 @@ export const CORE_ANIMAL_TAXA: readonly TaxonNode[] = [
       'The largest animal known ever to have existed on Earth, weighing more than the heaviest sauropod dinosaurs.',
     habitat: 'All global polar to tropical oceanic waters',
     dietOrMetabolism: 'Carnivorous bulk-filter feeder (consuming up to 4 tonnes of krill daily)',
-    imageUrl: null,
+    imageUrl: '/images/taxa/balaenoptera-musculus.webp',
+    media: {
+      imageUrl: '/images/taxa/balaenoptera-musculus.webp',
+      source: 'WikimediaCommons',
+      license: 'Public Domain',
+      attribution: 'NOAA Photo Library — Wikimedia Commons',
+      sourcePageUrl: 'https://commons.wikimedia.org/wiki/File:Anim1754_-_Flickr_-_NOAA_Photo_Library.jpg',
+      isSilhouette: false,
+    },
     parentId: 'laurasiatheria',
     childrenIds: [],
     ancestorPathIds: [
@@ -3274,7 +3316,14 @@ export const CORE_ANIMAL_TAXA: readonly TaxonNode[] = [
       'The undisputed king of the Cretaceous apex predators. Growing up to 12.3 meters long and 8.4 tonnes, it possessed the strongest bite force of any terrestrial animal in history, capable of shattering the bones of Triceratops and Edmontosaurus.',
     habitat: 'Forested river valleys and coastal plains of ancient Laramidia (Western North America)',
     dietOrMetabolism: 'Carnivorous apex predator and opportunistic scavenger',
-    imageUrl: null,
+    imageUrl: '/images/taxa/tyrannosaurus-rex.webp',
+    media: {
+      imageUrl: '/images/taxa/tyrannosaurus-rex.webp',
+      source: 'EditorialReconstruction',
+      license: 'CC0 1.0 Public Domain',
+      attribution: 'Clade Explorer Editorial Paleoart Reconstruction',
+      isSilhouette: false,
+    },
     parentId: 'theropoda',
     childrenIds: [],
     ancestorPathIds: [
@@ -3384,7 +3433,14 @@ export const CORE_ANIMAL_TAXA: readonly TaxonNode[] = [
       "The quintessential transitional fossil discovered in Bavarian limestone two years after Darwin published 'On the Origin of Species'. It proved the direct evolutionary link between non-avian dinosaurs and birds.",
     habitat: 'Subtropical island lagoons of ancient Solnhofen, Germany',
     dietOrMetabolism: 'Carnivorous (insects, small lizards)',
-    imageUrl: null,
+    imageUrl: '/images/taxa/archaeopteryx-lithographica.webp',
+    media: {
+      imageUrl: '/images/taxa/archaeopteryx-lithographica.webp',
+      source: 'EditorialReconstruction',
+      license: 'CC0 1.0 Public Domain',
+      attribution: 'Clade Explorer Editorial Paleoart Reconstruction',
+      isSilhouette: false,
+    },
     parentId: 'theropoda',
     childrenIds: [],
     ancestorPathIds: [
@@ -3491,7 +3547,14 @@ export const CORE_ANIMAL_TAXA: readonly TaxonNode[] = [
       'Flightless columbid endemic to Mauritius. Living without mammalian predators for millions of years, it lost the fear of humans and went extinct within a century of European sailor arrival and invasive rat predation.',
     habitat: 'Coastal forests of Mauritius (Indian Ocean)',
     dietOrMetabolism: 'Frugivorous (fallen tambalacoque fruits, nuts, roots)',
-    imageUrl: null,
+    imageUrl: '/images/taxa/raphus-cucullatus.webp',
+    media: {
+      imageUrl: '/images/taxa/raphus-cucullatus.webp',
+      source: 'EditorialReconstruction',
+      license: 'CC0 1.0 Public Domain',
+      attribution: 'Clade Explorer Editorial Paleoart Reconstruction',
+      isSilhouette: false,
+    },
     parentId: 'aves',
     childrenIds: [],
     ancestorPathIds: [
@@ -3655,10 +3718,10 @@ export const CORE_ANIMAL_TAXA: readonly TaxonNode[] = [
     habitat: 'Global Mesozoic skies, coastlines, and inland floodplains',
     dietOrMetabolism: 'Piscivorous, insectivorous, and carnivorous',
     imageUrl:
-      'https://upload.wikimedia.org/wikipedia/commons/thumb/e/e6/Pteranodon_longiceps_by_paleoartist.jpg/800px-Pteranodon_longiceps_by_paleoartist.jpg',
+      'https://thumb.wikimedia.org/wikipedia/commons/thumb/7/77/Pteranodon_amnh_martyniuk.jpg/500px-Pteranodon_amnh_martyniuk.jpg',
     media: {
       imageUrl:
-        'https://upload.wikimedia.org/wikipedia/commons/thumb/e/e6/Pteranodon_longiceps_by_paleoartist.jpg/800px-Pteranodon_longiceps_by_paleoartist.jpg',
+        'https://thumb.wikimedia.org/wikipedia/commons/thumb/7/77/Pteranodon_amnh_martyniuk.jpg/500px-Pteranodon_amnh_martyniuk.jpg',
       source: 'WikimediaCommons',
       license: 'CC BY-SA / Public Domain (Wikimedia Commons)',
       attribution: 'Wikimedia Commons (Pterosauria)',
@@ -3715,10 +3778,10 @@ export const CORE_ANIMAL_TAXA: readonly TaxonNode[] = [
     habitat: 'Savannas, Sahel, and open semiarid plains of Africa',
     dietOrMetabolism: 'Omnivorous (seeds, shrubs, grasses, insects, and small vertebrates)',
     imageUrl:
-      'https://upload.wikimedia.org/wikipedia/commons/thumb/9/9d/Struthio_camelus_-_Etosha_2014_%283%29.jpg/800px-Struthio_camelus_-_Etosha_2014_%283%29.jpg',
+      'https://thumb.wikimedia.org/wikipedia/commons/thumb/9/9d/Struthio_camelus_-_Etosha_2014_%283%29.jpg/500px-Struthio_camelus_-_Etosha_2014_%283%29.jpg',
     media: {
       imageUrl:
-        'https://upload.wikimedia.org/wikipedia/commons/thumb/9/9d/Struthio_camelus_-_Etosha_2014_%283%29.jpg/800px-Struthio_camelus_-_Etosha_2014_%283%29.jpg',
+        'https://thumb.wikimedia.org/wikipedia/commons/thumb/9/9d/Struthio_camelus_-_Etosha_2014_%283%29.jpg/500px-Struthio_camelus_-_Etosha_2014_%283%29.jpg',
       source: 'WikimediaCommons',
       license: 'CC BY-SA / Public Domain (Wikimedia Commons)',
       attribution: 'Wikimedia Commons (Struthio camelus)',

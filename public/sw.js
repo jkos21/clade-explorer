@@ -1,4 +1,4 @@
-/* Clade Explorer Service Worker (MIT, zero-dependency, 13-host allowlist)
+/* Clade Explorer Service Worker (MIT, zero-dependency, 14-host allowlist)
  * Mirrors constants and routing rules in src/services/serviceWorkerPolicy.ts.
  */
 'use strict';
@@ -50,6 +50,7 @@ const ALLOWED_SCIENTIFIC_API_HOSTS = new Set([
 
 const ALLOWED_SCIENTIFIC_MEDIA_HOSTS = new Set([
   'upload.wikimedia.org',
+  'thumb.wikimedia.org',
   'images.phylopic.org',
   'inaturalist-open-data.s3.amazonaws.com',
   'static.inaturalist.org',

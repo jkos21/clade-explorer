@@ -300,6 +300,10 @@ button {
     scroll-padding-bottom: 32px;
   }
 
+  .app-stage-container {
+    max-width: 1240px;
+  }
+
   .app-paleomap-aside {
     display: flex;
     flex-direction: column;
@@ -432,6 +436,20 @@ button {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.dock-mode-label--compact {
+  display: none;
+}
+
+@media (max-width: 429px) {
+  .dock-mode-label--full {
+    display: none;
+  }
+
+  .dock-mode-label--compact {
+    display: inline;
+  }
 }
 
 @media (min-width: 1100px) {
@@ -698,8 +716,8 @@ button {
 }
 
 .species-image-frame--thumb {
-  width: 48px;
-  height: 48px;
+  width: 100%;
+  height: 100%;
   aspect-ratio: 1 / 1;
   flex-shrink: 0;
 }
@@ -714,11 +732,11 @@ button {
 
 .species-image-el--silhouette {
   object-fit: contain;
-  padding: 8%;
+  padding: 6%;
   background: radial-gradient(
     circle at center,
-    rgba(16, 185, 129, 0.12) 0%,
-    rgba(11, 20, 16, 0.04) 70%
+    rgba(16, 185, 129, 0.14) 0%,
+    var(--bio-surface-variant) 76%
   );
 }
 
@@ -917,6 +935,32 @@ button {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+@media (max-width: 430px) {
+  .spotlight-top-glass-bar {
+    padding: 10px;
+  }
+
+  .spotlight-top-glass-row,
+  .spotlight-top-left,
+  .spotlight-top-right {
+    gap: 4px;
+  }
+
+  .glass-pill-btn {
+    padding: 0 9px;
+    font-size: 0.72rem;
+    min-width: 42px;
+    min-height: 44px;
+  }
+
+  .glass-circle-btn {
+    width: 42px;
+    height: 42px;
+    min-width: 42px;
+    min-height: 42px;
+  }
 }
 
 .spotlight-history-trail {
@@ -1348,10 +1392,149 @@ button {
   background-color: var(--bio-surface-variant);
 }
 
+.taxon-card-media {
+  position: relative;
+  width: 100%;
+  height: 118px;
+  overflow: hidden;
+  background-color: var(--bio-surface-variant);
+  flex-shrink: 0;
+}
+
+.taxon-card-media--tall {
+  height: 140px;
+}
+
+.taxon-card-media--hero {
+  height: 184px;
+}
+
+.taxon-card-media > .species-image-frame {
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+}
+
+.taxon-card-scrim {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    rgba(6, 12, 9, 0.34) 0%,
+    rgba(6, 12, 9, 0.04) 42%,
+    rgba(6, 12, 9, 0.56) 100%
+  );
+}
+
+.taxon-tile-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 340px) {
+  .taxon-tile-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (min-width: 560px) {
+  .taxon-tile-grid {
+    grid-template-columns: repeat(auto-fill, minmax(215px, 1fr));
+    gap: 12px;
+  }
+}
+
+@media (min-width: 341px) and (max-width: 559px) {
+  .search-featured-grid > .taxon-rich-card:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+}
+
+input[type="search"]::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.fg-rank-matrix {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+@media (min-width: 1100px) {
+  .fg-rank-matrix {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+
+.taxon-rich-card {
+  container-type: inline-size;
+  text-align: left;
+  padding: 0;
+  border-radius: 16px;
+  border: 2px solid var(--bio-outline);
+  background-color: var(--bio-surface);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.taxon-rich-card:hover {
+  box-shadow: var(--shadow-sm);
+}
+
+.taxon-rich-card-body {
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.taxon-card-trait {
+  margin-top: 3px;
+  font-size: 0.73rem;
+  line-height: 1.35;
+  color: var(--bio-on-surface-variant);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.taxon-card-era {
+  margin-top: auto;
+  padding-top: 4px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.taxon-row-thumb {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  overflow: hidden;
+  flex-shrink: 0;
+  border: 1px solid var(--bio-outline-subtle);
+}
+
 .daughter-card-media {
   position: relative;
   width: 100%;
   height: 112px;
+  overflow: hidden;
 }
 
 .daughter-card-media .species-image-frame {
@@ -1571,6 +1754,7 @@ button {
   position: relative;
   width: 100%;
   height: 98px;
+  overflow: hidden;
 }
 
 .sister-card-media .species-image-frame {

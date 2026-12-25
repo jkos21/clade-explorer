@@ -125,8 +125,9 @@ describe('WS-1 Seed Datasets Integrity', () => {
     }
   });
 
-  test('29 pre-seeded Wikimedia URLs have TaxonMediaAttribution and zero Unsplash URLs', () => {
-    let wikimediaCount = 0;
+  test('all pre-seeded taxon images have TaxonMediaAttribution, allowed source, and zero Unsplash URLs', () => {
+    let remoteWikimediaCount = 0;
+    let bundledCount = 0;
     for (const node of SEED_TAXA) {
       if (node.imageUrl) {
         assert.equal(
@@ -134,19 +135,32 @@ describe('WS-1 Seed Datasets Integrity', () => {
           false,
           `${node.id} must not use images.unsplash.com`,
         );
+        const isRemoteWiki =
+          node.imageUrl.startsWith('https://upload.wikimedia.org/') ||
+          node.imageUrl.startsWith('https://thumb.wikimedia.org/');
+        const isBundled = /^\/images\/taxa\/[a-z0-9._-]+\.webp$/i.test(node.imageUrl);
         assert.ok(
-          node.imageUrl.startsWith('https://upload.wikimedia.org/'),
-          `${node.id} imageUrl must be upload.wikimedia.org`,
+          isRemoteWiki || isBundled,
+          `${node.id} imageUrl must be upload.wikimedia.org, thumb.wikimedia.org, or bundled /images/taxa/*.webp`,
         );
         assert.ok(node.media, `${node.id} must define media: TaxonMediaAttribution`);
         assert.equal(node.media.imageUrl, node.imageUrl);
-        assert.equal(node.media.source, 'WikimediaCommons');
+        assert.ok(
+          node.media.source === 'WikimediaCommons' ||
+            node.media.source === 'EditorialReconstruction',
+          `${node.id} media.source must be WikimediaCommons or EditorialReconstruction`,
+        );
         assert.ok(node.media.license.length > 0);
         assert.ok(node.media.attribution.length > 0);
-        wikimediaCount += 1;
+        if (isBundled) {
+          bundledCount += 1;
+        } else {
+          remoteWikimediaCount += 1;
+        }
       }
     }
-    assert.equal(wikimediaCount, 29);
+    assert.equal(bundledCount, 30);
+    assert.equal(remoteWikimediaCount, 16);
   });
 
   test('FEATURED_TAXON_IDS contains the exact 17 mobile featured IDs', () => {

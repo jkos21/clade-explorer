@@ -276,6 +276,9 @@ export function AboutProvenanceSheet({
               <li>
                 <strong>PhyloPic &amp; Curated Silhouettes:</strong> Organism silhouettes (CC0 / CC-BY / CC0 1.0).
               </li>
+              <li>
+                <strong>Bundled Featured Taxon Media (<code>/images/taxa/</code>):</strong> Curated open-license Wikimedia Commons photography (Public Domain, CC BY-SA 2.5/3.0/4.0 with per-file artist &amp; license attribution) and original CC0 1.0 Clade Explorer editorial paleoart reconstructions for extinct/microscopic taxa.
+              </li>
             </ul>
             <p
               style={{
@@ -288,7 +291,7 @@ export function AboutProvenanceSheet({
             </p>
           </section>
 
-          {/* 4. Allowlisted Hosts (13 HTTPS Hosts) */}
+          {/* 4. Allowlisted Hosts (14 HTTPS Hosts) */}
           <section
             aria-label="Allowlisted Scientific Hosts"
             style={{

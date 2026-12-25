@@ -70,6 +70,10 @@ function CandidateChoiceCard({
         ? 'rgba(251, 146, 60, 0.14)'
         : 'var(--bio-surface, #ffffff)';
 
+  const clueSnippet = isAnswered
+    ? taxon.synapomorphy.trim() || taxon.description.trim()
+    : taxon.habitat.trim() || taxon.dietOrMetabolism.trim();
+
   return (
     <button
       type="button"
@@ -77,29 +81,20 @@ function CandidateChoiceCard({
       aria-pressed={isSelected}
       onClick={onSelect}
       data-testid={testId}
+      className="taxon-rich-card"
       style={{
-        textAlign: 'left',
-        padding: 0,
-        borderRadius: '18px',
-        border: `${isAnswered && (isCloserWinner || isSelected) ? '2.5px' : '1px'} solid ${borderColor}`,
+        borderColor,
         backgroundColor,
-        overflow: 'hidden',
         cursor: isAnswered ? 'default' : 'pointer',
-        display: 'flex',
-        flexDirection: 'column',
         minHeight: '48px',
-        width: '100%',
       }}
     >
       <div
-        style={{
-          position: 'relative',
-          width: '100%',
-          height: '132px',
-          backgroundColor: `${domainMeta.themeColor}1a`,
-        }}
+        className="taxon-card-media taxon-card-media--tall"
+        style={{ backgroundColor: `${domainMeta.themeColor}1a` }}
       >
         <SpeciesImage taxon={taxon} variant="card" />
+        <div className="taxon-card-scrim" aria-hidden="true" />
         <span
           style={{
             position: 'absolute',
@@ -137,20 +132,12 @@ function CandidateChoiceCard({
         )}
       </div>
 
-      <div
-        style={{
-          padding: '12px',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '4px',
-          width: '100%',
-          boxSizing: 'border-box',
-        }}
-      >
+      <div className="taxon-rich-card-body">
         <div
           style={{
             fontSize: '0.95rem',
             fontWeight: 800,
+            lineHeight: 1.25,
             color: 'var(--bio-on-surface, #131d18)',
           }}
         >
@@ -161,32 +148,27 @@ function CandidateChoiceCard({
             fontSize: '0.75rem',
             fontStyle: 'italic',
             color: 'var(--bio-on-surface-variant, #405349)',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
           }}
         >
           {taxon.scientificName}
         </div>
+        {clueSnippet && (
+          <div className="taxon-card-trait">{clueSnippet}</div>
+        )}
         <div
-          style={{
-            marginTop: '4px',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-            flexWrap: 'wrap',
-          }}
+          className="taxon-card-era"
+          style={{ color: domainMeta.themeColor }}
         >
           <ExtinctionBadge
             isExtinct={taxon.isExtinct}
             extinctionTime={taxon.extinctionTime}
             compact={true}
           />
-          <span
-            style={{
-              fontSize: '0.7rem',
-              fontWeight: 700,
-              color: domainMeta.themeColor,
-            }}
-          >
-            {getRankLabel(taxon.rank)} • {domainMeta.displayName}
+          <span>
+            {getRankLabel(taxon.rank)} • {taxon.temporalRange}
           </span>
         </div>
       </div>
@@ -358,7 +340,7 @@ export function WhosCloserGameScreen({
             overflow: 'hidden',
           }}
         >
-          <div style={{ position: 'relative', height: '160px' }}>
+          <div className="taxon-card-media taxon-card-media--hero">
             <SpeciesImage taxon={anchorTaxon} variant="card" />
             <div
               style={{
@@ -426,14 +408,18 @@ export function WhosCloserGameScreen({
                 </button>
                 <div
                   style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    flexWrap: 'wrap',
                     color: 'rgba(255, 255, 255, 0.88)',
                     fontSize: '0.78rem',
                     fontStyle: 'italic',
                   }}
                 >
-                  {anchorTaxon.scientificName} • {getRankLabel(anchorTaxon.rank)}
-                </div>
-                <div>
+                  <span>
+                    {anchorTaxon.scientificName} • {getRankLabel(anchorTaxon.rank)}
+                  </span>
                   <ExtinctionBadge
                     isExtinct={anchorTaxon.isExtinct}
                     extinctionTime={anchorTaxon.extinctionTime}
@@ -460,13 +446,7 @@ export function WhosCloserGameScreen({
       )}
 
       {/* Head-to-Head Candidate Cards */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-          gap: '12px',
-        }}
-      >
+      <div className="taxon-tile-grid">
         {candidateA && (
           <CandidateChoiceCard
             taxon={candidateA}

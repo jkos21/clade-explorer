@@ -50,7 +50,8 @@ export type TaxonMediaSource =
   | 'Wikipedia'
   | 'iNaturalist'
   | 'PhyloPic'
-  | 'CuratedSilhouette';
+  | 'CuratedSilhouette'
+  | 'EditorialReconstruction';
 
 export interface TaxonMediaAttribution {
   readonly imageUrl: string;
@@ -59,6 +60,8 @@ export interface TaxonMediaAttribution {
   readonly attribution: string;
   readonly sourcePageUrl?: string;
   readonly isSilhouette?: boolean;
+  readonly objectPosition?: string;
+  readonly heroObjectPosition?: string;
 }
 
 export type TaxonStratigraphy = StratigraphicInterval;
