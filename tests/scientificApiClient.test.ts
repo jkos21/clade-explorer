@@ -8,6 +8,9 @@ import {
   assertAllowedScientificUrl,
   auditedScientificFetch,
   clearScientificCache,
+  fetchGplatesPaleogeography,
+  fetchMacrostratInterval,
+  fetchPbdbHorizonLocalities,
   fetchPhylopicSilhouette,
   getProvenanceLedger,
   SCIENTIFIC_HOST_ALLOWLIST,
@@ -771,5 +774,105 @@ describe('OnlineTaxonomyService 3-source extinction reconciliation & hygiene', (
     assert.ok(lunensis);
     assert.equal(lunensis.isExtinct, true);
     assert.equal(lunensis.temporalRange, '~3.55 – 0.774 Ma');
+  });
+});
+
+describe('GPlates full-feature reconstruction, PBDB horizon & Macrostrat intervals', () => {
+  test('fetchGplatesPaleogeography processes >400 features without truncating at 350 and splits dateline crossings', async () => {
+    const features = Array.from({ length: 410 }, (_, idx) => {
+      const lng = -150 + (idx % 30) * 9;
+      const lat = -40 + Math.floor(idx / 30) * 5;
+      return {
+        geometry: {
+          type: 'Polygon',
+          coordinates: [[[lng, lat], [lng + 4, lat], [lng + 4, lat + 3], [lng, lat + 3], [lng, lat]]],
+        },
+      };
+    });
+    // Add an antimeridian-crossing equatorial polygon (must go to coastlinePaths, not closed landPolygonPaths)
+    features.push({
+      geometry: {
+        type: 'Polygon',
+        coordinates: [[[175, 0], [-175, 0], [-175, 5], [175, 5], [175, 0]]],
+      },
+    });
+    // Add a polar cap polygon crossing dateline (must stitch cleanly to pole y=360)
+    features.push({
+      geometry: {
+        type: 'Polygon',
+        coordinates: [[[170, -72], [-170, -72], [-160, -78], [160, -78], [170, -72]]],
+      },
+    });
+
+    const calls = installMockFetch(() =>
+      new Response(JSON.stringify({ features }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    const result = await fetchGplatesPaleogeography(67);
+    assert.equal(result.ageMa, 67);
+    assert.equal(calls.length, 1);
+    assert.ok(calls[0]!.url.includes('https://gws.gplates.org/reconstruct/coastlines/?time=67&model=MERDITH2021'));
+    assert.ok(result.landPolygonPaths.length >= 411, `Expected >410 land polygons, got ${result.landPolygonPaths.length}`);
+    assert.equal(result.coastlinePaths.length, 1, 'Expected non-polar dateline-crossing polygon in coastlinePaths');
+    assert.ok(
+      result.landPolygonPaths.some((p) => p.includes(',360')),
+      'Expected polar cap ring to stitch to south pole y=360',
+    );
+  });
+
+  test('fetchPbdbHorizonLocalities and fetchMacrostratInterval cache deterministically and log provenance', async () => {
+    const calls = installMockFetch((url) => {
+      if (url.includes('paleobiodb.org')) {
+        return new Response(
+          JSON.stringify({
+            records: [
+              {
+                occurrence_no: 99123,
+                accepted_name: 'Triceratops horridus',
+                lat: 47.0,
+                lng: -106.0,
+                paleolat: 52.0,
+                paleolng: -84.0,
+                max_ma: 68,
+                min_ma: 66,
+                formation: 'Hell Creek Formation',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          success: {
+            data: [
+              { name: 'Cretaceous', int_type: 'period', color: '#7FC64E', b_age: 145, t_age: 66 },
+              { name: 'Maastrichtian', int_type: 'age', color: '#F2FA8C', b_age: 72.1, t_age: 66 },
+            ],
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+
+    const horizon1 = await fetchPbdbHorizonLocalities(67);
+    const horizon2 = await fetchPbdbHorizonLocalities(68); // same 65–70 Ma bucket
+    assert.equal(horizon1.length, 1);
+    assert.equal(horizon1[0]!.taxonName, 'Triceratops horridus');
+    assert.equal(horizon2.length, 1);
+
+    const interval = await fetchMacrostratInterval(67.2);
+    assert.ok(interval);
+    assert.equal(interval.name, 'Maastrichtian');
+    assert.equal(interval.color, '#F2FA8C');
+
+    // Only 2 network fetches total (PBDB bucket hit cache on second call)
+    assert.equal(calls.length, 2);
+    const ledger = getProvenanceLedger();
+    assert.ok(ledger.some((e) => e.sourceApi === 'PBDB' && e.fromCache));
+    assert.ok(ledger.some((e) => e.sourceApi === 'Macrostrat' && e.status === 'ok'));
   });
 });

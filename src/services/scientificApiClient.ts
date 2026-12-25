@@ -662,10 +662,97 @@ export async function fetchPbdbPaleoLocalities(
   taxonName: string,
   signal?: AbortSignal,
 ): Promise<PaleoLocality[]> {
+  const cleanedName = inlineCleanTaxonName(taxonName);
+  if (!cleanedName) return [];
+
+  interface PbdbOccRecord {
+    occurrence_no: number;
+    accepted_name: string;
+    lat?: number;
+    lng?: number;
+    paleolat?: number;
+    paleolng?: number;
+    max_ma?: number;
+    min_ma?: number;
+    formation?: string;
+    early_interval?: string;
+  }
+
+  const runQuery = async (baseName: string): Promise<PaleoLocality[]> => {
+    const params = new URLSearchParams({
+      base_name: baseName,
+      show: 'coords,paleoloc,time,strat',
+      limit: '150',
+      vocab: 'pbdb',
+    });
+    const url = `https://paleobiodb.org/data1.2/occs/list.json?${params.toString()}`;
+    const { data } = await auditedScientificFetch<{ records: PbdbOccRecord[] }>(
+      'PBDB',
+      url,
+      'CC BY 4.0 (Paleobiology Database)',
+      signal ? { signal } : undefined,
+    );
+
+    return (data.records ?? [])
+      .filter((r) => typeof r.paleolat === 'number' && typeof r.paleolng === 'number')
+      .map((r) => {
+        const paleoLat = r.paleolat!;
+        const paleoLng = r.paleolng!;
+        return {
+          occurrenceId: String(r.occurrence_no),
+          taxonName: r.accepted_name,
+          modernLat: typeof r.lat === 'number' ? r.lat : paleoLat,
+          modernLng: typeof r.lng === 'number' ? r.lng : paleoLng,
+          paleoLat,
+          paleoLng,
+          ageMa: Number((((r.max_ma ?? 66) + (r.min_ma ?? 66)) / 2).toFixed(1)),
+          formation: r.formation ?? r.early_interval,
+        };
+      });
+  };
+
+  const primary = await runQuery(cleanedName);
+  if (primary.length > 0) return primary;
+
+  const genusToken = cleanedName.split(/\s+/)[0] ?? '';
+  if (genusToken && genusToken.toLowerCase() !== cleanedName.toLowerCase()) {
+    return runQuery(genusToken);
+  }
+  return [];
+}
+
+/**
+ * Fetches representative fossil occurrences from PBDB within a quantized stratigraphic
+ * window around `ageMa` (0.02..580 Ma) so responses cache deterministically.
+ */
+export async function fetchPbdbHorizonLocalities(
+  ageMa: number,
+  signal?: AbortSignal,
+): Promise<PaleoLocality[]> {
+  if (!Number.isFinite(ageMa) || ageMa < 0.02 || ageMa > 580) {
+    return [];
+  }
+
+  let binSize: number;
+  if (ageMa < 10) {
+    binSize = 1;
+  } else if (ageMa < 100) {
+    binSize = 5;
+  } else if (ageMa < 300) {
+    binSize = 10;
+  } else {
+    binSize = 20;
+  }
+
+  const bucketStart = Math.floor(ageMa / binSize) * binSize;
+  const minMa = Math.max(0, Number(bucketStart.toFixed(1)));
+  const maxMa = Number(Math.min(580, bucketStart + binSize).toFixed(1));
+
   const params = new URLSearchParams({
-    base_name: taxonName,
+    min_ma: String(minMa),
+    max_ma: String(maxMa),
     show: 'coords,paleoloc,time,strat',
-    limit: '150',
+    limit: '60',
     vocab: 'pbdb',
   });
   const url = `https://paleobiodb.org/data1.2/occs/list.json?${params.toString()}`;
@@ -680,6 +767,7 @@ export async function fetchPbdbPaleoLocalities(
     max_ma?: number;
     min_ma?: number;
     formation?: string;
+    early_interval?: string;
   }
 
   const { data } = await auditedScientificFetch<{ records: PbdbOccRecord[] }>(
@@ -691,26 +779,98 @@ export async function fetchPbdbPaleoLocalities(
 
   return (data.records ?? [])
     .filter((r) => typeof r.paleolat === 'number' && typeof r.paleolng === 'number')
-    .map((r) => ({
-      occurrenceId: String(r.occurrence_no),
-      taxonName: r.accepted_name,
-      modernLat: r.lat ?? 0,
-      modernLng: r.lng ?? 0,
-      paleoLat: r.paleolat!,
-      paleoLng: r.paleolng!,
-      ageMa: Number((((r.max_ma ?? 66) + (r.min_ma ?? 66)) / 2).toFixed(1)),
-      formation: r.formation,
-    }));
+    .map((r) => {
+      const paleoLat = r.paleolat!;
+      const paleoLng = r.paleolng!;
+      return {
+        occurrenceId: String(r.occurrence_no),
+        taxonName: r.accepted_name,
+        modernLat: typeof r.lat === 'number' ? r.lat : paleoLat,
+        modernLng: typeof r.lng === 'number' ? r.lng : paleoLng,
+        paleoLat,
+        paleoLng,
+        ageMa: Number((((r.max_ma ?? ageMa) + (r.min_ma ?? ageMa)) / 2).toFixed(1)),
+        formation: r.formation ?? r.early_interval,
+      };
+    });
+}
+
+export interface GplatesPaleogeographyResult {
+  readonly ageMa: number;
+  readonly landPolygonPaths: readonly string[];
+  readonly coastlinePaths: readonly string[];
+}
+
+export interface MacrostratIntervalSummary {
+  readonly name: string;
+  readonly intType: string;
+  readonly color: string;
+  readonly bAge: number;
+  readonly tAge: number;
+}
+
+/**
+ * Queries Macrostrat v2 chronostratigraphic interval definitions for `ageMa`
+ * and selects the finest-resolution matching ICS stage/epoch/period.
+ */
+export async function fetchMacrostratInterval(
+  ageMa: number,
+  signal?: AbortSignal,
+): Promise<MacrostratIntervalSummary | null> {
+  if (!Number.isFinite(ageMa) || ageMa < 0 || ageMa > 4200) return null;
+  const snappedAge = ageMa < 5 ? Number(ageMa.toFixed(1)) : Math.round(ageMa);
+  const url = `https://macrostrat.org/api/v2/defs/intervals?age=${snappedAge}`;
+
+  interface MacrostratIntervalRecord {
+    name?: string;
+    type?: string;
+    int_type?: string;
+    color?: string;
+    b_age?: number;
+    t_age?: number;
+  }
+
+  const { data } = await auditedScientificFetch<{
+    success?: { data?: MacrostratIntervalRecord[] };
+  }>(
+    'Macrostrat',
+    url,
+    'CC BY 4.0 (Macrostrat)',
+    signal ? { signal } : undefined,
+  );
+
+  const candidates = (data.success?.data ?? []).filter(
+    (rec): rec is MacrostratIntervalRecord & { name: string; color: string; b_age: number; t_age: number } =>
+      typeof rec.name === 'string' &&
+      rec.name.length > 0 &&
+      typeof rec.color === 'string' &&
+      rec.color.length > 0 &&
+      typeof rec.b_age === 'number' &&
+      typeof rec.t_age === 'number',
+  );
+
+  if (candidates.length === 0) return null;
+
+  candidates.sort((a, b) => (a.b_age - a.t_age) - (b.b_age - b.t_age));
+  const best = candidates[0]!;
+  return {
+    name: best.name,
+    intType: best.int_type ?? best.type ?? 'interval',
+    color: best.color,
+    bAge: Number(best.b_age.toFixed(2)),
+    tAge: Number(best.t_age.toFixed(2)),
+  };
 }
 
 /**
  * Fetches reconstructed continental coastlines (GeoJSON) at `ageMa` from GPlates Web Service
- * and converts them into 2D Equirectangular SVG `<path d="...">` strings for [0..720, 0..360].
+ * and converts ALL visible features into separated filled land polygons and coastline strokes
+ * for Equirectangular [0..720, 0..360] with antimeridian & polar-cap safety.
  */
-export async function fetchGplatesCoastlinesSvgPaths(
+export async function fetchGplatesPaleogeography(
   ageMa: number,
   signal?: AbortSignal,
-): Promise<string[]> {
+): Promise<GplatesPaleogeographyResult> {
   const clampedAge = Math.max(0, Math.min(750, Math.round(ageMa)));
   const url = `https://gws.gplates.org/reconstruct/coastlines/?time=${clampedAge}&model=MERDITH2021`;
 
@@ -728,51 +888,132 @@ export async function fetchGplatesCoastlinesSvgPaths(
     signal ? { signal } : undefined,
   );
 
-  const svgPaths: string[] = [];
+  const landPolygonPaths: string[] = [];
+  const coastlinePaths: string[] = [];
+
   const toSvgCoord = (lng: number, lat: number): [number, number] => [
     Number((((lng + 180) / 360) * 720).toFixed(1)),
     Number((((90 - lat) / 180) * 360).toFixed(1)),
   ];
 
-  const ringToPath = (ring: number[][]): string => {
-    if (!Array.isArray(ring) || ring.length < 2) return '';
-    const segments: string[] = [];
-    for (let i = 0; i < ring.length; i++) {
-      const pt = ring[i];
-      if (!Array.isArray(pt) || pt.length < 2) continue;
-      if (i > 0 && Math.abs(pt[0] - ring[i - 1][0]) > 150) {
-        const [x, y] = toSvgCoord(pt[0], pt[1]);
-        segments.push(`M${x},${y}`);
-      } else {
-        const [x, y] = toSvgCoord(pt[0], pt[1]);
-        segments.push(`${i === 0 ? 'M' : 'L'}${x},${y}`);
-      }
+  const isTinyRing = (pts: [number, number][]): boolean => {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const [x, y] of pts) {
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
     }
-    return segments.join(' ');
+    return maxX - minX < 0.35 && maxY - minY < 0.35;
   };
 
-  for (const feat of (data.features ?? []).slice(0, 350)) {
+  const processRing = (ring: number[][], isClosedPolygon: boolean): void => {
+    if (!Array.isArray(ring) || ring.length < 2) return;
+    const validPts: number[][] = [];
+    for (const pt of ring) {
+      if (Array.isArray(pt) && pt.length >= 2 && Number.isFinite(pt[0]) && Number.isFinite(pt[1])) {
+        validPts.push(pt);
+      }
+    }
+    if (validPts.length < 2) return;
+
+    const svgPts = validPts.map((pt) => toSvgCoord(pt[0]!, pt[1]!));
+    if (isTinyRing(svgPts)) return;
+
+    let hasDatelineJump = false;
+    let latSum = 0;
+    for (let i = 0; i < validPts.length; i++) {
+      latSum += validPts[i]![1]!;
+      if (i > 0 && Math.abs(validPts[i]![0]! - validPts[i - 1]![0]!) > 180) {
+        hasDatelineJump = true;
+      }
+    }
+
+    const avgLat = latSum / validPts.length;
+
+    if (isClosedPolygon && validPts.length >= 3 && !hasDatelineJump) {
+      const segs = svgPts.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x},${y}`);
+      landPolygonPaths.push(`${segs.join(' ')} Z`);
+      return;
+    }
+
+    if (isClosedPolygon && validPts.length >= 3 && hasDatelineJump && Math.abs(avgLat) >= 58) {
+      // Polar cap polygon (e.g., Antarctica / Arctic): stitch along nearest pole to fill cleanly
+      const poleY = avgLat < 0 ? 360 : 0;
+      const chunks: [number, number][][] = [[]];
+      for (let i = 0; i < validPts.length; i++) {
+        if (i > 0 && Math.abs(validPts[i]![0]! - validPts[i - 1]![0]!) > 180) {
+          chunks.push([]);
+        }
+        chunks[chunks.length - 1]!.push(svgPts[i]!);
+      }
+      for (const chunk of chunks) {
+        if (chunk.length < 2) continue;
+        const first = chunk[0]!;
+        const last = chunk[chunk.length - 1]!;
+        const segs = chunk.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x},${y}`);
+        segs.push(`L${last[0]},${poleY} L${first[0]},${poleY} Z`);
+        landPolygonPaths.push(segs.join(' '));
+      }
+      return;
+    }
+
+    // Open LineString or non-polar dateline-crossing ring: emit broken coastline stroke
+    const segs: string[] = [];
+    for (let i = 0; i < validPts.length; i++) {
+      const [x, y] = svgPts[i]!;
+      if (i === 0 || Math.abs(validPts[i]![0]! - validPts[i - 1]![0]!) > 180) {
+        segs.push(`M${x},${y}`);
+      } else {
+        segs.push(`L${x},${y}`);
+      }
+    }
+    if (segs.length > 0) {
+      coastlinePaths.push(segs.join(' '));
+    }
+  };
+
+  for (const feat of data.features ?? []) {
     const geom = feat.geometry;
     if (!geom) continue;
     if (geom.type === 'LineString') {
-      const d = ringToPath(geom.coordinates as number[][]);
-      if (d) svgPaths.push(d);
-    } else if (geom.type === 'MultiLineString' || geom.type === 'Polygon') {
+      processRing(geom.coordinates as number[][], false);
+    } else if (geom.type === 'MultiLineString') {
+      for (const line of geom.coordinates as number[][][]) {
+        processRing(line, false);
+      }
+    } else if (geom.type === 'Polygon') {
       for (const ring of geom.coordinates as number[][][]) {
-        const d = ringToPath(ring);
-        if (d) svgPaths.push(d);
+        processRing(ring, true);
       }
     } else if (geom.type === 'MultiPolygon') {
       for (const poly of geom.coordinates as number[][][][]) {
         for (const ring of poly) {
-          const d = ringToPath(ring);
-          if (d) svgPaths.push(d);
+          processRing(ring, true);
         }
       }
     }
   }
 
-  return svgPaths;
+  return {
+    ageMa: clampedAge,
+    landPolygonPaths,
+    coastlinePaths,
+  };
+}
+
+/**
+ * Backward-compatible helper returning combined GPlates SVG `<path d="...">` strings.
+ */
+export async function fetchGplatesCoastlinesSvgPaths(
+  ageMa: number,
+  signal?: AbortSignal,
+): Promise<string[]> {
+  const result = await fetchGplatesPaleogeography(ageMa, signal);
+  return [...result.landPolygonPaths, ...result.coastlinePaths];
 }
 
 /**

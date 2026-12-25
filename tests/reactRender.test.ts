@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import { describe, test } from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { SEED_PALEO_LOCALITIES } from '../src/data/canonicalSplits.ts';
 import { EVOLUTIONARY_LEAPS, WHOS_CLOSER_CHALLENGES } from '../src/data/discoveryContent.ts';
 import { SEED_TAXA_BY_ID } from '../src/data/seedTaxa/index.ts';
 import { taxonomyDatabase } from '../src/domain/taxonomyDatabase.ts';
@@ -54,6 +55,7 @@ const [
   { WhosCloserGameScreen },
   { AboutProvenanceSheet },
   { LineageCladogramSheet },
+  { PaleoMapSheet },
 ] = await Promise.all([
   import('../src/components/shell/BottomModeDock.tsx'),
   import('../src/components/explore/SpeciesSpotlightCard.tsx'),
@@ -64,6 +66,7 @@ const [
   import('../src/components/game/WhosCloserGameScreen.tsx'),
   import('../src/components/sheets/AboutProvenanceSheet.tsx'),
   import('../src/components/sheets/LineageCladogramSheet.tsx'),
+  import('../src/components/sheets/PaleoMapSheet.tsx'),
 ]);
 
 const noop = (): void => {};
@@ -414,5 +417,73 @@ describe('LineageCladogramSheet native dialog and flex sizing', () => {
     const bodyRule = match[1]!;
     assert.ok(bodyRule.includes('flex: 1 1 auto;'), '.modal-sheet-body must use flex: 1 1 auto;');
     assert.equal(bodyRule.includes('flex: 1 1 0;'), false, '.modal-sheet-body must not use flex: 1 1 0;');
+  });
+});
+
+describe('PaleoMapSheet dynamic 2D atlas SSR rendering', () => {
+  test('renders modal dialog and inline aside with dynamic horizon localities, ICS metadata, and GPlates land paths', () => {
+    const trex = SEED_TAXA_BY_ID['tyrannosaurus-rex']!;
+    const human = SEED_TAXA_BY_ID['homo-sapiens']!;
+
+    const cretaceousHtml = renderToStaticMarkup(
+      createElement(PaleoMapSheet, {
+        focalTaxon: trex,
+        scrubbedAgeMa: 67,
+        periodFilter: 'Cretaceous',
+        liveLocalities: SEED_PALEO_LOCALITIES,
+        gplatesLandPaths: ['M100,100 L140,100 L140,140 Z'],
+        gplatesSvgPaths: ['M100,100 L140,100'],
+        gplatesAgeMa: 67,
+        macrostratInterval: {
+          name: 'Maastrichtian',
+          intType: 'age',
+          color: '#F2FA8C',
+          bAge: 72.1,
+          tAge: 66.0,
+        },
+        isInlinePanel: false,
+        onScrubAgeChange: noop,
+        onPeriodFilterChange: noop,
+        onFetchPbdbLocalities: noop,
+        onFetchGplatesCoastlines: noop,
+        onSelectLocality: noop,
+        onDismiss: noop,
+      }),
+    );
+
+    assert.ok(cretaceousHtml.startsWith('<dialog '));
+    assert.ok(cretaceousHtml.includes('data-testid="paleomap_sheet"'));
+    assert.ok(cretaceousHtml.includes('data-testid="paleomap_age_slider"'));
+    assert.ok(cretaceousHtml.includes('data-testid="paleomap_period_select"'));
+    assert.ok(cretaceousHtml.includes('data-testid="paleomap_temporal_badge"'));
+    assert.ok(cretaceousHtml.includes('data-testid="paleomap_locality_inspector"'));
+    assert.ok(cretaceousHtml.includes('Maastrichtian'));
+    assert.ok(cretaceousHtml.includes('class="gplates-overlay"'));
+    assert.ok(cretaceousHtml.includes('Tyrannosaurus rex'));
+    assert.equal(cretaceousHtml.includes('class="atlas-landmasses"'), false, 'Fresh GPlates land paths should hide offline landmasses');
+
+    const permianInlineHtml = renderToStaticMarkup(
+      createElement(PaleoMapSheet, {
+        focalTaxon: human,
+        scrubbedAgeMa: 280,
+        periodFilter: 'Permian',
+        liveLocalities: SEED_PALEO_LOCALITIES,
+        gplatesLandPaths: [],
+        gplatesSvgPaths: [],
+        gplatesAgeMa: 67, // intentionally stale — must NOT render!
+        isInlinePanel: true,
+        onScrubAgeChange: noop,
+        onPeriodFilterChange: noop,
+        onFetchPbdbLocalities: noop,
+        onFetchGplatesCoastlines: noop,
+        onSelectLocality: noop,
+      }),
+    );
+
+    assert.ok(permianInlineHtml.startsWith('<aside '));
+    assert.ok(permianInlineHtml.includes('data-testid="paleomap_inline_panel"'));
+    assert.ok(permianInlineHtml.includes('Dimetrodon grandis'));
+    assert.ok(permianInlineHtml.includes('class="atlas-landmasses"'));
+    assert.equal(permianInlineHtml.includes('class="gplates-overlay"'), false, 'Stale 67 Ma GPlates paths must not render at 280 Ma');
   });
 });

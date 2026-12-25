@@ -1,9 +1,19 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { getPaleogeographyEraData } from '../src/views/paleoOutlines.ts';
+import { SEED_PALEO_LOCALITIES } from '../src/data/canonicalSplits.ts';
+import { SEED_TAXA_BY_ID } from '../src/data/seedTaxa/index.ts';
+import type { PaleoLocality } from '../src/types/lineage.ts';
+import {
+  buildDriftArcSvgPath,
+  clusterProjectedLocalities,
+  computeGreatCircleDriftKm,
+  filterLocalitiesForHorizon,
+  getPaleogeographyEraData,
+  projectLocalityAtAge,
+} from '../src/views/paleoOutlines.ts';
 
-describe('Paleogeography high-fidelity continent outlines', () => {
-  test('returns valid era data for Modern / Cenozoic (0–66 Ma)', () => {
+describe('Continuous multi-keyframe paleogeographic atlas', () => {
+  test('returns valid era data across Precambrian, Paleozoic, Mesozoic, and Cenozoic', () => {
     const modern = getPaleogeographyEraData(0);
     assert.equal(modern.epochLabel, 'Modern Continents');
     assert.ok(modern.configurationName.includes('Modern Cenozoic'));
@@ -15,12 +25,8 @@ describe('Paleogeography high-fidelity continent outlines', () => {
     assert.ok(modern.svgContent.includes('Antarctica'));
     assert.ok(modern.svgContent.includes('Greenland'));
     assert.ok(modern.svgContent.includes('India'));
+    assert.ok(modern.icsColorHex.startsWith('#'));
 
-    const neogene = getPaleogeographyEraData(20);
-    assert.equal(neogene.epochLabel, 'Modern Continents');
-  });
-
-  test('returns valid era data for Cretaceous (66–145 Ma)', () => {
     const cretaceous = getPaleogeographyEraData(67);
     assert.equal(cretaceous.epochLabel, 'Cretaceous Seaways');
     assert.ok(cretaceous.svgContent.includes('Laramidia'));
@@ -28,43 +34,58 @@ describe('Paleogeography high-fidelity continent outlines', () => {
     assert.ok(cretaceous.svgContent.includes('Western Interior Seaway'));
     assert.ok(cretaceous.svgContent.includes('South Atlantic'));
     assert.ok(cretaceous.svgContent.includes('India (Drifting)'));
-  });
 
-  test('returns valid era data for Jurassic & Triassic (145–252 Ma)', () => {
     const jurassic = getPaleogeographyEraData(150);
     assert.equal(jurassic.epochLabel, 'Laurasia & Gondwana');
-    assert.ok(jurassic.svgContent.includes('LAURASIA SUPERCONTINENT'));
-    assert.ok(jurassic.svgContent.includes('GONDWANA SUPERCONTINENT'));
+    assert.ok(jurassic.svgContent.includes('LAURASIA'));
+    assert.ok(jurassic.svgContent.includes('GONDWANA'));
     assert.ok(jurassic.svgContent.includes('Tethys'));
 
-    const triassic = getPaleogeographyEraData(220);
-    assert.equal(triassic.epochLabel, 'Laurasia & Gondwana');
-  });
-
-  test('returns valid era data for Late Paleozoic Pangaea (252–541 Ma)', () => {
     const permian = getPaleogeographyEraData(270);
     assert.equal(permian.epochLabel, 'Pangaea Supercontinent');
-    assert.ok(permian.svgContent.includes('PANGAEA SUPERCONTINENT'));
-    assert.ok(permian.svgContent.includes('PANTHALASSA SUPEROCEAN'));
+    assert.ok(permian.svgContent.includes('PANGAEA'));
+    assert.ok(permian.svgContent.includes('PANTHALASSA'));
     assert.ok(permian.svgContent.includes('Paleo-Tethys'));
 
+    const devonian = getPaleogeographyEraData(375);
+    assert.equal(devonian.epochLabel, 'Devonian Continents');
+    assert.ok(devonian.configurationName.includes('Euramerica'));
+
     const cambrian = getPaleogeographyEraData(508);
-    assert.equal(cambrian.epochLabel, 'Pangaea Supercontinent');
+    assert.equal(cambrian.epochLabel, 'Cambrian Seas');
+    assert.ok(cambrian.configurationName.includes('Iapetus'));
+
+    const snowball = getPaleogeographyEraData(700);
+    assert.ok(snowball.svgContent.includes('SNOWBALL EARTH'));
+
+    const rodinia = getPaleogeographyEraData(1000);
+    assert.equal(rodinia.epochLabel, 'Precambrian Cratons');
+    assert.ok(rodinia.svgContent.includes('RODINIA'));
+    assert.ok(rodinia.svgContent.includes('Mirovia'));
+    assert.ok(rodinia.svgContent.includes('Laurentia'));
   });
 
-  test('returns valid era data for Precambrian (541–4,200 Ma)', () => {
-    const precambrian = getPaleogeographyEraData(1000);
-    assert.equal(precambrian.epochLabel, 'Precambrian Cratons');
-    assert.ok(precambrian.svgContent.includes('RODINIA / PANNOTIA SUPERCONTINENT'));
-    assert.ok(precambrian.svgContent.includes('Mirovia'));
-    assert.ok(precambrian.svgContent.includes('Laurentia Craton'));
-
-    const luca = getPaleogeographyEraData(4200);
-    assert.equal(luca.epochLabel, 'Precambrian Cratons');
+  test('produces continuous tectonic motion across distinct ages within the same era', () => {
+    assert.notEqual(getPaleogeographyEraData(0).svgContent, getPaleogeographyEraData(20).svgContent);
+    assert.notEqual(getPaleogeographyEraData(20).svgContent, getPaleogeographyEraData(45).svgContent);
+    assert.notEqual(getPaleogeographyEraData(68).svgContent, getPaleogeographyEraData(95).svgContent);
+    assert.notEqual(getPaleogeographyEraData(152).svgContent, getPaleogeographyEraData(215).svgContent);
+    assert.notEqual(getPaleogeographyEraData(270).svgContent, getPaleogeographyEraData(375).svgContent);
+    assert.notEqual(getPaleogeographyEraData(375).svgContent, getPaleogeographyEraData(508).svgContent);
   });
 
-  test('all era SVGs contain valid path coordinates without NaN or undefined', () => {
-    const testAges = [0, 15, 65, 67, 100, 145, 150, 200, 252, 300, 540, 542, 1000, 4200];
+  test('hideOfflineLandmasses omits offline landmass polygons while keeping ocean, graticule, and labels', () => {
+    const withOffline = getPaleogeographyEraData(67);
+    const liveOverlay = getPaleogeographyEraData(67, { hideOfflineLandmasses: true });
+    assert.ok(withOffline.svgContent.includes('class="atlas-landmasses"'));
+    assert.equal(liveOverlay.svgContent.includes('class="atlas-landmasses"'), false);
+    assert.ok(liveOverlay.svgContent.includes('atlasOceanGrad'));
+    assert.ok(liveOverlay.svgContent.includes('atlas-graticule'));
+    assert.ok(liveOverlay.svgContent.includes('Tethys Ocean'));
+  });
+
+  test('all era SVGs contain valid path coordinates without NaN, undefined, or null', () => {
+    const testAges = [0, 15, 34, 45, 65, 67, 95, 145, 150, 200, 252, 280, 315, 375, 450, 508, 542, 700, 1000, 2450, 4200];
     for (const age of testAges) {
       const data = getPaleogeographyEraData(age);
       assert.ok(data.svgContent.length > 500, `Expected rich SVG for age ${age}`);
@@ -72,5 +93,140 @@ describe('Paleogeography high-fidelity continent outlines', () => {
       assert.ok(!data.svgContent.includes('undefined'), `SVG for age ${age} contains undefined`);
       assert.ok(!data.svgContent.includes('null'), `SVG for age ${age} contains null`);
     }
+  });
+});
+
+describe('Dynamic locality projection, filtering, and clustering', () => {
+  test('projectLocalityAtAge smoothly drifts Texas Dimetrodon from equatorial Pangaea to modern Texas', () => {
+    const dimetrodon = SEED_PALEO_LOCALITIES.find((l) => l.occurrenceId === 'seed_texas_dimetrodon');
+    assert.ok(dimetrodon);
+
+    const atPermian = projectLocalityAtAge(dimetrodon, 280);
+    assert.equal(atPermian.lat, dimetrodon.paleoLat);
+    assert.equal(atPermian.lng, dimetrodon.paleoLng);
+    assert.ok(atPermian.driftKm > 5000, `Expected large continental drift, got ${atPermian.driftKm} km`);
+
+    const atModern = projectLocalityAtAge(dimetrodon, 0);
+    assert.equal(atModern.lat, dimetrodon.modernLat);
+    assert.equal(atModern.lng, dimetrodon.modernLng);
+
+    const atMidpoint = projectLocalityAtAge(dimetrodon, 140);
+    assert.ok(atMidpoint.lat > dimetrodon.paleoLat && atMidpoint.lat < dimetrodon.modernLat);
+    assert.ok(atMidpoint.lng < dimetrodon.paleoLng && atMidpoint.lng > dimetrodon.modernLng);
+
+    const driftArc = buildDriftArcSvgPath(
+      atPermian.paleoX,
+      atPermian.paleoY,
+      atPermian.modernX,
+      atPermian.modernY,
+    );
+    assert.ok(driftArc.startsWith('M'));
+    assert.equal(driftArc.includes('NaN'), false);
+  });
+
+  test('antimeridian-safe interpolation and drift arc avoid cross-map streaks', () => {
+    const crossDateline: PaleoLocality = {
+      occurrenceId: 'test_dateline',
+      taxonName: 'Testus pacificus',
+      modernLat: 10,
+      modernLng: 175,
+      paleoLat: 10,
+      paleoLng: -175,
+      ageMa: 100,
+    };
+    const mid = projectLocalityAtAge(crossDateline, 50);
+    assert.ok(Math.abs(Math.abs(mid.lng) - 180) < 0.01, `Expected dateline midpoint near ±180, got ${mid.lng}`);
+    const km = computeGreatCircleDriftKm(10, -175, 10, 175);
+    assert.ok(km < 1200, `Expected short Pacific great-circle distance, got ${km} km`);
+
+    const arc = buildDriftArcSvgPath(mid.paleoX, mid.paleoY, mid.modernX, mid.modernY);
+    assert.equal(arc.split('M').length - 1, 2, 'Expected two edge-clipped segments across antimeridian');
+  });
+
+  test('filterLocalitiesForHorizon dynamically updates visible sites across 508 -> 375 -> 280 -> 150 -> 67 -> 0.05 Ma', () => {
+    const trex = SEED_TAXA_BY_ID['tyrannosaurus-rex']!;
+    const human = SEED_TAXA_BY_ID['homo-sapiens']!;
+
+    assert.ok(SEED_PALEO_LOCALITIES.length >= 30);
+
+    const cambrianNames = filterLocalitiesForHorizon(SEED_PALEO_LOCALITIES, {
+      scrubbedAgeMa: 508,
+      periodFilter: 'Cambrian',
+      focalTaxon: human,
+      mode: 'horizon',
+    }).map((i) => i.locality.taxonName);
+    assert.ok(cambrianNames.includes('Anomalocaris canadensis'));
+    assert.equal(cambrianNames.includes('Tyrannosaurus rex'), false);
+
+    const devonianNames = filterLocalitiesForHorizon(SEED_PALEO_LOCALITIES, {
+      scrubbedAgeMa: 375,
+      periodFilter: 'Devonian',
+      focalTaxon: human,
+      mode: 'horizon',
+    }).map((i) => i.locality.taxonName);
+    assert.ok(devonianNames.includes('Tiktaalik roseae'));
+    assert.ok(devonianNames.includes('Dunkleosteus terrelli'));
+
+    const permianNames = filterLocalitiesForHorizon(SEED_PALEO_LOCALITIES, {
+      scrubbedAgeMa: 280,
+      periodFilter: 'Permian',
+      focalTaxon: human,
+      mode: 'horizon',
+    }).map((i) => i.locality.taxonName);
+    assert.ok(permianNames.includes('Dimetrodon grandis'));
+
+    const jurassicNames = filterLocalitiesForHorizon(SEED_PALEO_LOCALITIES, {
+      scrubbedAgeMa: 150,
+      periodFilter: 'Jurassic',
+      focalTaxon: human,
+      mode: 'horizon',
+    }).map((i) => i.locality.taxonName);
+    assert.ok(jurassicNames.includes('Archaeopteryx lithographica'));
+    assert.ok(jurassicNames.includes('Allosaurus fragilis'));
+
+    const cretaceousNames = filterLocalitiesForHorizon(SEED_PALEO_LOCALITIES, {
+      scrubbedAgeMa: 67,
+      periodFilter: 'Cretaceous',
+      focalTaxon: trex,
+      mode: 'horizon',
+    }).map((i) => i.locality.taxonName);
+    assert.ok(cretaceousNames.includes('Tyrannosaurus rex'));
+    assert.ok(cretaceousNames.includes('Tarbosaurus bataar'));
+
+    const pleistoceneNames = filterLocalitiesForHorizon(SEED_PALEO_LOCALITIES, {
+      scrubbedAgeMa: 0.05,
+      periodFilter: 'Quaternary-Modern',
+      focalTaxon: human,
+      mode: 'horizon',
+    }).map((i) => i.locality.taxonName);
+    assert.ok(pleistoceneNames.includes('Smilodon fatalis'));
+    assert.ok(pleistoceneNames.includes('Homo neanderthalensis'));
+  });
+
+  test('clusterProjectedLocalities collapses 25 co-located Hell Creek records into one cluster without overlapping labels', () => {
+    const trex = SEED_TAXA_BY_ID['tyrannosaurus-rex']!;
+    const denseRecords: PaleoLocality[] = Array.from({ length: 25 }, (_, i) => ({
+      occurrenceId: `hc_${i}`,
+      taxonName: 'Tyrannosaurus rex',
+      cladeId: 'tyrannosaurus-rex',
+      modernLat: 47.5 + (i % 5) * 0.05,
+      modernLng: -106.9 + Math.floor(i / 5) * 0.05,
+      paleoLat: 52.4 + (i % 5) * 0.05,
+      paleoLng: -84.2 + Math.floor(i / 5) * 0.05,
+      ageMa: 66.8,
+      formation: 'Hell Creek Formation',
+    }));
+
+    const filtered = filterLocalitiesForHorizon(denseRecords, {
+      scrubbedAgeMa: 66.8,
+      periodFilter: 'all',
+      focalTaxon: trex,
+      mode: 'horizon',
+    });
+    const clusters = clusterProjectedLocalities(filtered, 16, 8);
+    assert.equal(clusters.length, 1);
+    assert.equal(clusters[0]!.count, 25);
+    assert.equal(clusters[0]!.hasFocal, true);
+    assert.notEqual(clusters[0]!.labelSide, 'none');
   });
 });
