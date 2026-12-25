@@ -85,18 +85,18 @@ jobs:
 
           aws s3 cp "${SITE_DIR}/index.html" "${DEST}/index.html" \
             --content-type "text/html; charset=utf-8" \
-            --cache-control "public, max-age=0, must-revalidate"
+            --cache-control "no-cache, max-age=0, s-maxage=0, must-revalidate"
 
           if [ -f "${SITE_DIR}/sw.js" ]; then
             aws s3 cp "${SITE_DIR}/sw.js" "${DEST}/sw.js" \
               --content-type "application/javascript; charset=utf-8" \
-              --cache-control "public, max-age=0, must-revalidate"
+              --cache-control "no-cache, no-store, must-revalidate"
           fi
 
           if [ -f "${SITE_DIR}/manifest.webmanifest" ]; then
             aws s3 cp "${SITE_DIR}/manifest.webmanifest" "${DEST}/manifest.webmanifest" \
               --content-type "application/manifest+json; charset=utf-8" \
-              --cache-control "public, max-age=0, must-revalidate"
+              --cache-control "no-cache, max-age=0, s-maxage=0, must-revalidate"
           fi
 
       - name: Invalidate CDN cache

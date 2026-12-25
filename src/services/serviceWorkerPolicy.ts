@@ -13,8 +13,24 @@ import {
  * directly under Node `--experimental-strip-types`.
  */
 
-export const SW_CACHE_VERSION = 'v1';
-export const SW_SHELL_CACHE_NAME = `clade-explorer-shell-${SW_CACHE_VERSION}`;
+export const SW_CACHE_VERSION = 'v2';
+export const SW_UNSTAMPED_BUILD_ID = '__CLADE_SW_BUILD_ID__';
+
+export function isStampedBuildId(buildId: string | null | undefined): buildId is string {
+  return (
+    typeof buildId === 'string' &&
+    buildId.trim().length > 0 &&
+    !buildId.trim().startsWith('__')
+  );
+}
+
+export function resolveShellCacheName(buildId?: string | null): string {
+  return isStampedBuildId(buildId)
+    ? `clade-explorer-shell-${SW_CACHE_VERSION}-${buildId.trim()}`
+    : `clade-explorer-shell-${SW_CACHE_VERSION}`;
+}
+
+export const SW_SHELL_CACHE_NAME = resolveShellCacheName();
 export const SW_API_CACHE_NAME = `clade-explorer-sci-api-${SW_CACHE_VERSION}`;
 export const SW_MEDIA_CACHE_NAME = `clade-explorer-sci-media-${SW_CACHE_VERSION}`;
 
@@ -136,8 +152,9 @@ export function extractAssetUrlsFromHtml(html: string): string[] {
 
 export function selectStaleCacheNames(
   existingCacheNames: readonly string[],
+  activeCaches: readonly string[] = SW_CURRENT_CACHES,
 ): string[] {
-  const active = new Set<string>(SW_CURRENT_CACHES);
+  const active = new Set<string>(activeCaches);
   return existingCacheNames.filter(
     (name) => name.startsWith('clade-explorer-') && !active.has(name),
   );
