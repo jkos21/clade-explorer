@@ -68,14 +68,14 @@ Execute via parallel workstreams against the locked Phase 0 contracts (exact fil
 
 ## Phase 3: Public-Readiness, Legal Disclaimers, CI & History Scrub
 
-- [ ] **3.1 License, Legal Disclaimers & Attribution Audit**
+- [x] **3.1 License, Legal Disclaimers & Attribution Audit**
   - Add root `LICENSE` (`MIT`).
   - Polish `README.md` (overview, screenshot, live link, dev commands, attributions, educational/no-warranty/wildlife-safety disclaimer, zero-tracking privacy note).
   - Confirm `AboutProvenanceSheet` surfaces the same disclaimers, privacy disclosure, MIT license, and live provenance ledger in-app.
-- [ ] **3.2 CI Verification & Dependabot**
+- [x] **3.2 CI Verification & Dependabot**
   - Add `.github/workflows/ci.yml` running `npm ci && npm run verify` with required status check name `test-and-syntax`.
   - Add `.github/dependabot.yml` for grouped npm updates.
-- [ ] **3.3 Full Git-History Scrub & Secret Scan**
+- [x] **3.3 Full Git-History Scrub & Secret Scan**
   - Back up the repo, rewrite history with `git filter-repo` to purge legacy infra identifiers, local paths, and parent-directory links, and verify `gitleaks detect --source . -v` plus history grep return zero matches.
 
 ---
