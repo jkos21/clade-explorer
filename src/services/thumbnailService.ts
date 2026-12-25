@@ -1,17 +1,47 @@
 import { getOfflineFallbackThumbnail } from '../data/taxonSilhouettes.ts';
-import type { CladeNode, TaxonMediaThumbnail } from '../types/lineage.ts';
-import { auditedScientificFetch, fetchPhylopicSilhouette } from './scientificApiClient.ts';
+import type {
+  TaxonMediaAttribution,
+  TaxonMediaSource,
+  TaxonNode,
+  TaxonRankId,
+} from '../domain/contracts.ts';
+import { isPlaceholderImageUrl } from '../domain/extinctionInference.ts';
+import type {
+  CladeNode,
+  StratigraphicInterval,
+  TaxonomicRank,
+  TaxonMediaThumbnail,
+} from '../types/lineage.ts';
+import {
+  assertAllowedScientificMediaUrl,
+  auditedScientificFetch,
+  fetchPhylopicSilhouette,
+} from './scientificApiClient.ts';
 
 // ============================================================================
-// OPEN-LICENSE THUMBNAIL RESOLVER (Wikimedia Commons + PhyloPic + CC0 Seed)
+// OPEN-LICENSE THUMBNAIL RESOLVER (Wikipedia / Wikimedia + PhyloPic + CC0 SVG)
 // ============================================================================
 
 const STORAGE_KEY_THUMBNAILS = 'clade_explorer_thumbnails_v1';
 const THUMB_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7-day TTL for resolved thumbnails
+const MAX_LOCAL_STORAGE_THUMBS = 160;
+const MAX_MEMORY_THUMBS = 400;
+
 const thumbnailMemoryCache = new Map<string, TaxonMediaThumbnail>();
 const pendingThumbnailPromises = new Map<string, Promise<TaxonMediaThumbnail>>();
 
+const DEFAULT_STRATIGRAPHY: StratigraphicInterval = {
+  era: 'Cenozoic',
+  period: 'Quaternary',
+  epoch: 'Holocene',
+  stage: 'Modern',
+  earlyAgeMa: 0,
+  lateAgeMa: 0,
+  icsColorHex: '#38bdf8',
+};
+
 export const WIKI_TITLE_OVERRIDES: Record<string, string> = {
+  // Legacy underscore IDs
   root_luca: 'Last universal common ancestor',
   domain_bacteria: 'Bacteria',
   genus_cyanobacteria: 'Cyanobacteria',
@@ -81,10 +111,98 @@ export const WIKI_TITLE_OVERRIDES: Record<string, string> = {
   genus_archaeopteryx: 'Archaeopteryx',
   class_aves: 'Bird',
   species_falco_peregrinus: 'Peregrine falcon',
+
+  // Canonical kebab-case IDs
+  luca: 'Last universal common ancestor',
+  'cellular-organisms': 'Organism',
+  bacteria: 'Bacteria',
+  cyanobacteria: 'Cyanobacteria',
+  'escherichia-coli': 'Escherichia coli',
+  archaea: 'Archaea',
+  lokiarchaeota: 'Lokiarchaeota',
+  eukaryota: 'Eukaryote',
+  metazoa: 'Animal',
+  bilateria: 'Bilateria',
+  arthropoda: 'Arthropod',
+  trilobita: 'Trilobite',
+  paradoxides: 'Paradoxides',
+  'apis-mellifera': 'Western honey bee',
+  chordata: 'Chordate',
+  vertebrata: 'Vertebrate',
+  'otodus-megalodon': 'Megalodon',
+  gnathostomata: 'Gnathostomata',
+  osteichthyes: 'Osteichthyes',
+  sarcopterygii: 'Sarcopterygii',
+  actinistia: 'Coelacanth',
+  'tiktaalik-roseae': 'Tiktaalik',
+  tetrapoda: 'Tetrapod',
+  amniota: 'Amniote',
+  synapsida: 'Synapsid',
+  'dimetrodon-grandis': 'Dimetrodon',
+  therapsida: 'Therapsid',
+  cynodontia: 'Cynodont',
+  mammalia: 'Mammal',
+  'bradypus-variegatus': 'Brown-throated sloth',
+  'balaenoptera-musculus': 'Blue whale',
+  'mammuthus-primigenius': 'Woolly mammoth',
+  'smilodon-fatalis': 'Smilodon',
+  primates: 'Primate',
+  hominidae: 'Hominidae',
+  gorillini: 'Gorilla',
+  pan: 'Chimpanzee',
+  'australopithecus-afarensis': 'Australopithecus afarensis',
+  homo: 'Homo',
+  'homo-habilis': 'Homo habilis',
+  'homo-floresiensis': 'Homo floresiensis',
+  'homo-heidelbergensis': 'Homo heidelbergensis',
+  'homo-denisova': 'Denisovan',
+  'homo-neanderthalensis': 'Neanderthal',
+  'homo-sapiens': 'Human',
+  sauropsida: 'Sauropsida',
+  lepidosauria: 'Lepidosauria',
+  'sphenodon-punctatus': 'Tuatara',
+  archosauria: 'Archosaur',
+  pseudosuchia: 'Pseudosuchia',
+  'alligator-mississippiensis': 'American alligator',
+  dinosauria: 'Dinosaur',
+  ornithischia: 'Ornithischia',
+  'triceratops-horridus': 'Triceratops',
+  'stegosaurus-stenops': 'Stegosaurus',
+  'edmontosaurus-annectens': 'Edmontosaurus',
+  sauropodomorpha: 'Sauropodomorpha',
+  'brachiosaurus-altithorax': 'Brachiosaurus',
+  theropoda: 'Theropoda',
+  'tyrannosaurus-rex': 'Tyrannosaurus',
+  'tyrannosaurus-mcraeensis': 'Tyrannosaurus',
+  'tarbosaurus-bataar': 'Tarbosaurus',
+  albertosaurus: 'Albertosaurus',
+  'velociraptor-mongoliensis': 'Velociraptor',
+  'archaeopteryx-lithographica': 'Archaeopteryx',
+  aves: 'Bird',
+  'falco-peregrinus': 'Peregrine falcon',
+  'raphus-cucullatus': 'Dodo',
+  'ginkgo-biloba': 'Ginkgo biloba',
+  'sequoiadendron-giganteum': 'Sequoiadendron giganteum',
+  'amanita-muscaria': 'Amanita muscaria',
 };
 
+export function isNonRepresentativeDiagramUrl(url: string): boolean {
+  const lower = url.trim().toLowerCase();
+  return (
+    lower.endsWith('.svg') ||
+    lower.includes('.svg?') ||
+    lower.includes('range_map') ||
+    lower.includes('distribution') ||
+    lower.includes('locator') ||
+    lower.includes('status_iucn') ||
+    lower.includes('question_book') ||
+    lower.includes('commons-logo') ||
+    lower.includes('red_pencil')
+  );
+}
+
 /**
- * Normalizes a clade's scientificName or ID into an accurate Wikipedia / Wikimedia Commons article title.
+ * Normalizes a taxon's scientificName or ID into an accurate Wikipedia / Wikimedia Commons article title.
  */
 export function cleanTaxonQueryName(rawScientificName: string, cladeId?: string): string {
   if (cladeId && WIKI_TITLE_OVERRIDES[cladeId]) {
@@ -94,8 +212,73 @@ export function cleanTaxonQueryName(rawScientificName: string, cladeId?: string)
   if (trimmed.startsWith('LUCA')) {
     return 'Last universal common ancestor';
   }
-  const withoutParens = trimmed.split('(')[0].trim();
+  const withoutParens = trimmed.split('(')[0]?.trim() ?? '';
   return withoutParens || trimmed;
+}
+
+const RANK_MAPPING: Readonly<Record<TaxonRankId, TaxonomicRank>> = {
+  root: 'root',
+  domain: 'domain',
+  supergroup: 'clade',
+  kingdom: 'kingdom',
+  superphylum: 'phylum',
+  phylum: 'phylum',
+  subphylum: 'subphylum',
+  superdivision: 'phylum',
+  superclass: 'superclass',
+  class: 'class',
+  subclass: 'class',
+  infraclass: 'class',
+  magnorder: 'class',
+  clade: 'clade',
+  superorder: 'superorder',
+  order: 'order',
+  suborder: 'suborder',
+  infraorder: 'infraorder',
+  parvorder: 'infraorder',
+  superfamily: 'superfamily',
+  family: 'family',
+  subfamily: 'subfamily',
+  tribe: 'tribe',
+  genus: 'genus',
+  species: 'species',
+  subspecies: 'species',
+};
+
+export function mapTaxonRankToLegacyRank(rank: TaxonRankId): TaxonomicRank {
+  return RANK_MAPPING[rank] ?? 'clade';
+}
+
+function isTaxonNodeShape(node: CladeNode | TaxonNode): node is TaxonNode {
+  return 'isExtinct' in node;
+}
+
+function toOfflineFallbackInput(
+  node: CladeNode | TaxonNode,
+): Pick<CladeNode, 'id' | 'scientificName' | 'commonName' | 'rank' | 'parentId' | 'stratigraphy'> {
+  if (!isTaxonNodeShape(node)) {
+    return node;
+  }
+  return {
+    id: node.id,
+    scientificName: node.scientificName,
+    commonName: node.commonName ?? '',
+    rank: mapTaxonRankToLegacyRank(node.rank),
+    parentId: node.parentId,
+    stratigraphy: node.stratigraphy ?? DEFAULT_STRATIGRAPHY,
+  };
+}
+
+function setBoundedThumbnailMemory(id: string, thumb: TaxonMediaThumbnail): void {
+  if (thumbnailMemoryCache.has(id)) {
+    thumbnailMemoryCache.delete(id);
+  } else if (thumbnailMemoryCache.size >= MAX_MEMORY_THUMBS) {
+    const oldestKey = thumbnailMemoryCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      thumbnailMemoryCache.delete(oldestKey);
+    }
+  }
+  thumbnailMemoryCache.set(id, thumb);
 }
 
 interface StoredThumbnailEnvelope {
@@ -105,6 +288,7 @@ interface StoredThumbnailEnvelope {
 
 function loadPersistedThumbnails(): void {
   try {
+    if (typeof localStorage === 'undefined') return;
     const raw = localStorage.getItem(STORAGE_KEY_THUMBNAILS);
     if (!raw) return;
     const parsed = JSON.parse(raw) as StoredThumbnailEnvelope | Record<string, TaxonMediaThumbnail>;
@@ -115,8 +299,12 @@ function loadPersistedThumbnails(): void {
           : {}
         : (parsed as Record<string, TaxonMediaThumbnail>);
     for (const [cladeId, thumb] of Object.entries(items)) {
-      if (thumb && typeof thumb.imageUrl === 'string') {
-        thumbnailMemoryCache.set(cladeId, thumb);
+      if (
+        thumb &&
+        typeof thumb.imageUrl === 'string' &&
+        isAllowedRemoteOrDataUrl(thumb.imageUrl)
+      ) {
+        setBoundedThumbnailMemory(cladeId, thumb);
       }
     }
   } catch {
@@ -126,13 +314,14 @@ function loadPersistedThumbnails(): void {
 
 function persistThumbnailsToStorage(): void {
   try {
+    if (typeof localStorage === 'undefined') return;
     const items: Record<string, TaxonMediaThumbnail> = {};
     let count = 0;
     for (const [cladeId, thumb] of thumbnailMemoryCache.entries()) {
-      if (thumb.source !== 'CuratedSilhouette') {
+      if (thumb.source !== 'CuratedSilhouette' && !isPlaceholderImageUrl(thumb.imageUrl)) {
         items[cladeId] = thumb;
         count += 1;
-        if (count >= 160) break;
+        if (count >= MAX_LOCAL_STORAGE_THUMBS) break;
       }
     }
     const envelope: StoredThumbnailEnvelope = {
@@ -149,47 +338,162 @@ loadPersistedThumbnails();
 
 export function clearThumbnailCache(): void {
   thumbnailMemoryCache.clear();
+  pendingThumbnailPromises.clear();
   try {
-    localStorage.removeItem(STORAGE_KEY_THUMBNAILS);
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(STORAGE_KEY_THUMBNAILS);
+    }
   } catch {
     // Ignore storage errors
   }
 }
 
 /**
- * Returns true if a non-fallback (or finalized) thumbnail is already cached in memory for `cladeId`.
+ * Returns true if a finalized thumbnail is already cached in memory for `cladeId`.
  */
 export function hasResolvedTaxonThumbnail(cladeId: string): boolean {
   return thumbnailMemoryCache.has(cladeId);
 }
 
+function inferMediaSourceFromUrl(imageUrl: string): TaxonMediaSource {
+  try {
+    const parsed = new URL(imageUrl);
+    if (parsed.hostname.includes('inaturalist')) return 'iNaturalist';
+    if (parsed.hostname.includes('phylopic')) return 'PhyloPic';
+    return 'WikimediaCommons';
+  } catch {
+    return 'WikimediaCommons';
+  }
+}
+
+function toLegacyThumbSource(source: TaxonMediaSource): TaxonMediaThumbnail['source'] {
+  if (source === 'PhyloPic') return 'PhyloPic';
+  if (source === 'CuratedSilhouette') return 'CuratedSilhouette';
+  return 'WikimediaCommons';
+}
+
+function isAllowedRemoteOrDataUrl(imageUrl: string): boolean {
+  if (isPlaceholderImageUrl(imageUrl)) return false;
+  if (imageUrl.startsWith('data:image/svg+xml')) return true;
+  try {
+    assertAllowedScientificMediaUrl(imageUrl);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Synchronously returns the best immediately available thumbnail for a clade:
+ * Synchronously returns the best immediately available thumbnail for a clade or taxon:
  * 1. Resolved live/cached Wikimedia Commons or PhyloPic thumbnail in memory/localStorage
- * 2. Node's explicit pre-seeded thumbnail
+ * 2. Node's explicit pre-seeded media/imageUrl/thumbnail (rejecting placeholder URLs)
  * 3. Instant offline CC0 SVG taxonomic archetype silhouette (`data:image/svg+xml`)
  */
 export function getImmediateTaxonThumbnail(
-  node: CladeNode,
-  ancestorIds: string[] = [],
+  node: CladeNode | TaxonNode,
+  ancestorIds: readonly string[] = [],
 ): TaxonMediaThumbnail {
   const cached = thumbnailMemoryCache.get(node.id);
-  if (cached) return cached;
-  if (node.thumbnail) {
-    thumbnailMemoryCache.set(node.id, node.thumbnail);
+  if (cached && !isPlaceholderImageUrl(cached.imageUrl)) {
+    return cached;
+  }
+
+  if (isTaxonNodeShape(node)) {
+    if (
+      node.media &&
+      !isPlaceholderImageUrl(node.media.imageUrl) &&
+      isAllowedRemoteOrDataUrl(node.media.imageUrl)
+    ) {
+      const thumb: TaxonMediaThumbnail = {
+        imageUrl: node.media.imageUrl,
+        source: toLegacyThumbSource(node.media.source),
+        license: node.media.license,
+        attribution: node.media.attribution,
+        pageUrl: node.media.sourcePageUrl,
+        isSilhouette: node.media.isSilhouette ?? false,
+      };
+      setBoundedThumbnailMemory(node.id, thumb);
+      return thumb;
+    }
+    if (
+      node.imageUrl &&
+      !isPlaceholderImageUrl(node.imageUrl) &&
+      isAllowedRemoteOrDataUrl(node.imageUrl)
+    ) {
+      const source = inferMediaSourceFromUrl(node.imageUrl);
+      const thumb: TaxonMediaThumbnail = {
+        imageUrl: node.imageUrl,
+        source: toLegacyThumbSource(source),
+        license:
+          source === 'iNaturalist'
+            ? 'Creative Commons (iNaturalist)'
+            : 'CC BY-SA / Public Domain (Wikimedia Commons)',
+        attribution: `${source} (${node.scientificName})`,
+        isSilhouette: false,
+      };
+      setBoundedThumbnailMemory(node.id, thumb);
+      return thumb;
+    }
+  } else if (
+    node.thumbnail &&
+    !isPlaceholderImageUrl(node.thumbnail.imageUrl) &&
+    isAllowedRemoteOrDataUrl(node.thumbnail.imageUrl)
+  ) {
+    setBoundedThumbnailMemory(node.id, node.thumbnail);
     return node.thumbnail;
   }
-  return getOfflineFallbackThumbnail(node, ancestorIds);
+
+  const effectiveAncestors =
+    ancestorIds.length > 0
+      ? [...ancestorIds]
+      : isTaxonNodeShape(node)
+        ? [...node.ancestorPathIds]
+        : [];
+  return getOfflineFallbackThumbnail(toOfflineFallbackInput(node), effectiveAncestors);
+}
+
+/**
+ * Synchronously returns a TaxonMediaAttribution for a TaxonNode without network I/O.
+ */
+export function getImmediateTaxonMedia(
+  node: TaxonNode,
+  ancestorIds: readonly string[] = [],
+): TaxonMediaAttribution {
+  if (
+    node.media &&
+    !isPlaceholderImageUrl(node.media.imageUrl) &&
+    isAllowedRemoteOrDataUrl(node.media.imageUrl)
+  ) {
+    return node.media;
+  }
+
+  const thumb = getImmediateTaxonThumbnail(node, ancestorIds);
+  const source: TaxonMediaSource =
+    thumb.source === 'CuratedSilhouette'
+      ? 'CuratedSilhouette'
+      : thumb.source === 'PhyloPic'
+        ? 'PhyloPic'
+        : inferMediaSourceFromUrl(thumb.imageUrl);
+
+  return {
+    imageUrl: thumb.imageUrl,
+    source,
+    license: thumb.license,
+    attribution: thumb.attribution,
+    sourcePageUrl: thumb.pageUrl,
+    isSilhouette: thumb.isSilhouette,
+  };
 }
 
 /**
  * Batch-fetches open-licensed Wikipedia/Wikimedia Commons page thumbnails for up to 50 clades
  * per HTTP request via the MediaWiki Action API (`prop=pageimages`), with automatic
- * redirect resolution and `upload.wikimedia.org` host verification.
+ * redirect resolution, `origin=*` CORS parameter, diagram filtering, and host verification.
  */
 export async function fetchWikimediaBatchThumbnails(
-  nodes: CladeNode[],
+  nodes: (CladeNode | TaxonNode)[],
   thumbSize = 160,
+  signal?: AbortSignal,
 ): Promise<Map<string, TaxonMediaThumbnail>> {
   const results = new Map<string, TaxonMediaThumbnail>();
   const uncachedNodes = nodes.filter((n) => !thumbnailMemoryCache.has(n.id));
@@ -203,7 +507,7 @@ export async function fetchWikimediaBatchThumbnails(
 
   for (let offset = 0; offset < uncachedNodes.length; offset += 50) {
     const batchSlice = uncachedNodes.slice(offset, offset + 50);
-    const titleToNodes = new Map<string, CladeNode[]>();
+    const titleToNodes = new Map<string, (CladeNode | TaxonNode)[]>();
     for (const node of batchSlice) {
       const title = cleanTaxonQueryName(node.scientificName, node.id);
       const list = titleToNodes.get(title) ?? [];
@@ -247,9 +551,10 @@ export async function fetchWikimediaBatchThumbnails(
 
     try {
       const { data } = await auditedScientificFetch<MwBatchResponse>(
-        'Wikimedia',
+        'WikimediaCommons',
         url,
         'CC BY-SA / Public Domain / Fair-Use Thumbnail (Wikimedia Commons)',
+        signal ? { signal } : undefined,
       );
 
       const normMap = new Map<string, string>();
@@ -272,7 +577,13 @@ export async function fetchWikimediaBatchThumbnails(
       const pageByTitle = new Map<string, { source: string; title: string }>();
       for (const page of pageList) {
         const src = page.thumbnail?.source;
-        if (page.title && src && src.startsWith('https://upload.wikimedia.org/')) {
+        if (
+          page.title &&
+          src &&
+          src.startsWith('https://upload.wikimedia.org/') &&
+          !isPlaceholderImageUrl(src) &&
+          !isNonRepresentativeDiagramUrl(src)
+        ) {
           pageByTitle.set(page.title.toLowerCase(), { source: src, title: page.title });
         }
       }
@@ -291,7 +602,7 @@ export async function fetchWikimediaBatchThumbnails(
               pageUrl: `https://en.wikipedia.org/wiki/${encodeURIComponent(matchedPage.title.replace(/ /g, '_'))}`,
               isSilhouette: false,
             };
-            thumbnailMemoryCache.set(node.id, thumb);
+            setBoundedThumbnailMemory(node.id, thumb);
             results.set(node.id, thumb);
           }
         }
@@ -310,17 +621,25 @@ export async function fetchWikimediaBatchThumbnails(
 
 /**
  * Resolves a single taxon's thumbnail with cascading fallback:
- * 1. Memory / LocalStorage cache
- * 2. Wikimedia REST Summary API (`https://en.wikipedia.org/api/rest_v1/page/summary/{title}`)
+ * 1. Memory / LocalStorage cache or explicit pre-seeded media
+ * 2. Wikipedia REST Summary API (`https://en.wikipedia.org/api/rest_v1/page/summary/{title}`)
  * 3. PhyloPic v2 API (`https://api.phylopic.org`)
  * 4. Curated CC0 SVG Silhouette (`getOfflineFallbackThumbnail`)
  */
 export async function resolveTaxonThumbnail(
-  node: CladeNode,
-  ancestorIds: string[] = [],
+  node: CladeNode | TaxonNode,
+  ancestorIds: readonly string[] = [],
+  signal?: AbortSignal,
 ): Promise<TaxonMediaThumbnail> {
   const cached = thumbnailMemoryCache.get(node.id);
-  if (cached) return cached;
+  if (cached && !isPlaceholderImageUrl(cached.imageUrl)) return cached;
+
+  if (isTaxonNodeShape(node)) {
+    const immediate = getImmediateTaxonThumbnail(node, ancestorIds);
+    if (!immediate.isSilhouette) {
+      return immediate;
+    }
+  }
 
   const inflight = pendingThumbnailPromises.get(node.id);
   if (inflight) return inflight;
@@ -328,31 +647,43 @@ export async function resolveTaxonThumbnail(
   const task = (async (): Promise<TaxonMediaThumbnail> => {
     const cleanTitle = cleanTaxonQueryName(node.scientificName, node.id);
 
-    // 1. Try Wikimedia REST Summary endpoint
+    // 1. Try Wikipedia REST Summary endpoint
     try {
       const encoded = encodeURIComponent(cleanTitle.replace(/ /g, '_'));
       const wikiUrl = `https://en.wikipedia.org/api/rest_v1/page/summary/${encoded}`;
       interface WikiSummaryResponse {
         title?: string;
         thumbnail?: { source?: string };
+        originalimage?: { source?: string };
         content_urls?: { desktop?: { page?: string } };
       }
       const { data } = await auditedScientificFetch<WikiSummaryResponse>(
-        'Wikimedia',
+        'Wikipedia',
         wikiUrl,
         'CC BY-SA / Public Domain (Wikimedia Commons)',
+        signal ? { signal } : undefined,
       );
-      const src = data.thumbnail?.source;
-      if (src && src.startsWith('https://upload.wikimedia.org/')) {
+      const thumbSrc = data.thumbnail?.source;
+      const origSrc = data.originalimage?.source;
+      const candidate =
+        [thumbSrc, origSrc].find(
+          (src): src is string =>
+            typeof src === 'string' &&
+            src.startsWith('https://upload.wikimedia.org/') &&
+            !isPlaceholderImageUrl(src) &&
+            !isNonRepresentativeDiagramUrl(src),
+        ) ?? null;
+
+      if (candidate) {
         const thumb: TaxonMediaThumbnail = {
-          imageUrl: src,
+          imageUrl: candidate,
           source: 'WikimediaCommons',
           license: 'CC BY-SA / Public Domain (Wikimedia)',
           attribution: `Wikimedia Commons (${data.title ?? node.scientificName})`,
           pageUrl: data.content_urls?.desktop?.page,
           isSilhouette: false,
         };
-        thumbnailMemoryCache.set(node.id, thumb);
+        setBoundedThumbnailMemory(node.id, thumb);
         persistThumbnailsToStorage();
         return thumb;
       }
@@ -361,23 +692,29 @@ export async function resolveTaxonThumbnail(
     }
 
     // 2. Try PhyloPic v2 Open Silhouette API
-    const phylo = await fetchPhylopicSilhouette(node.scientificName);
-    if (phylo) {
+    const phylo = await fetchPhylopicSilhouette(node.scientificName, signal);
+    if (phylo && !isPlaceholderImageUrl(phylo.imageUrl)) {
       const thumb: TaxonMediaThumbnail = {
         imageUrl: phylo.imageUrl,
         source: 'PhyloPic',
-        license: 'CC0 / CC-BY (PhyloPic v2)',
+        license: phylo.license || 'CC0 / CC-BY (PhyloPic v2)',
         attribution: phylo.attribution,
         isSilhouette: true,
       };
-      thumbnailMemoryCache.set(node.id, thumb);
+      setBoundedThumbnailMemory(node.id, thumb);
       persistThumbnailsToStorage();
       return thumb;
     }
 
     // 3. Offline Curated CC0 SVG Silhouette Fallback
-    const fallback = getOfflineFallbackThumbnail(node, ancestorIds);
-    thumbnailMemoryCache.set(node.id, fallback);
+    const effectiveAncestors =
+      ancestorIds.length > 0
+        ? [...ancestorIds]
+        : isTaxonNodeShape(node)
+          ? [...node.ancestorPathIds]
+          : [];
+    const fallback = getOfflineFallbackThumbnail(toOfflineFallbackInput(node), effectiveAncestors);
+    setBoundedThumbnailMemory(node.id, fallback);
     return fallback;
   })();
 
@@ -387,4 +724,60 @@ export async function resolveTaxonThumbnail(
   } finally {
     pendingThumbnailPromises.delete(node.id);
   }
+}
+
+/**
+ * Resolves a TaxonMediaAttribution for SpeciesImage without importing onlineTaxonomyService.ts.
+ * Order: taxon.media -> taxon.imageUrl -> Wikipedia REST Summary / PhyloPic v2 -> CC0 SVG silhouette.
+ */
+export async function fetchTaxonMedia(
+  taxon: TaxonNode,
+  signal?: AbortSignal,
+): Promise<TaxonMediaAttribution> {
+  if (
+    taxon.media &&
+    !isPlaceholderImageUrl(taxon.media.imageUrl) &&
+    isAllowedRemoteOrDataUrl(taxon.media.imageUrl) &&
+    !taxon.media.isSilhouette
+  ) {
+    return taxon.media;
+  }
+
+  if (
+    taxon.imageUrl &&
+    !isPlaceholderImageUrl(taxon.imageUrl) &&
+    isAllowedRemoteOrDataUrl(taxon.imageUrl) &&
+    !isNonRepresentativeDiagramUrl(taxon.imageUrl)
+  ) {
+    const source = inferMediaSourceFromUrl(taxon.imageUrl);
+    return {
+      imageUrl: taxon.imageUrl,
+      source,
+      license:
+        taxon.media?.license ||
+        (source === 'iNaturalist'
+          ? 'Creative Commons (iNaturalist)'
+          : 'CC BY-SA / Public Domain (Wikimedia Commons)'),
+      attribution: taxon.media?.attribution || `${source} (${taxon.scientificName})`,
+      sourcePageUrl: taxon.media?.sourcePageUrl,
+      isSilhouette: false,
+    };
+  }
+
+  const thumb = await resolveTaxonThumbnail(taxon, taxon.ancestorPathIds, signal);
+  const source: TaxonMediaSource =
+    thumb.source === 'CuratedSilhouette'
+      ? 'CuratedSilhouette'
+      : thumb.source === 'PhyloPic'
+        ? 'PhyloPic'
+        : inferMediaSourceFromUrl(thumb.imageUrl);
+
+  return {
+    imageUrl: thumb.imageUrl,
+    source,
+    license: thumb.license,
+    attribution: thumb.attribution,
+    sourcePageUrl: thumb.pageUrl,
+    isSilhouette: thumb.isSilhouette,
+  };
 }

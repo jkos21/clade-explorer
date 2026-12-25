@@ -1,32 +1,62 @@
 import { CANONICAL_CLADES } from '../data/canonicalSplits.ts';
+import type { TaxonNode } from '../domain/contracts.ts';
+import { taxonomyDatabase } from '../domain/taxonomyDatabase.ts';
 import type {
   CladeNode,
   PaleoLocality,
-  ProvenanceRecord,
   TaxonomicRank,
 } from '../types/lineage.ts';
-import { cleanTaxonQueryName, clearThumbnailCache } from './thumbnailService.ts';
+import type {
+  AuditedFetchResult,
+  OnlineMrcaVerificationResult,
+  ScientificAllowedHost,
+  ScientificApiClientContract,
+  ScientificApiHost,
+  ScientificHostAllowlistContract,
+  ScientificMediaHost,
+  ScientificProvenanceEntry,
+  ScientificSourceApi,
+} from './contracts.ts';
 
 /**
- * Audited, Privacy-Hardened Scientific API Gateway
- * - Strict hostname allowlist (PBDB, OpenTreeOfLife, GPlates, PhyloPic, Macrostrat, GBIF, Wikimedia)
- * - Vernacular & Common-Name Synonym Resolver ("Denisovans", "T-rex", "Hobbit", "Woolly Mammoth", "Megalodon", etc.)
- * - Multi-source live taxon grafting (PBDB + GBIF Backbone fallback) with localStorage persistence across reloads
- * - Live GPlates GeoJSON -> 2D Equirectangular SVG path converter
- * - Live PhyloPic v2 & Wikimedia Commons open-license organism thumbnail resolver
+ * Audited, Privacy-Hardened 13-Host Scientific API Gateway
+ * - Strict 13-host HTTPS allowlist (9 JSON API hosts + 4 Media CDN hosts)
+ * - Strips any custom User-Agent headers to prevent browser CORS preflight failures
+ * - Bounded in-memory response cache & 250-entry provenance ring buffer
+ * - Vernacular synonym resolver, PBDB paleolocalities, GPlates coastlines, PhyloPic v2, OTOL v3 MRCA
  */
 
-export const ALLOWED_SCIENTIFIC_HOSTS = new Set<string>([
+export const ALLOWED_SCIENTIFIC_API_HOSTS: ReadonlySet<ScientificApiHost> = new Set<ScientificApiHost>([
+  'api.inaturalist.org',
+  'api.gbif.org',
+  'en.wikipedia.org',
+  'commons.wikimedia.org',
   'paleobiodb.org',
   'api.opentreeoflife.org',
   'gws.gplates.org',
   'api.phylopic.org',
-  'images.phylopic.org',
   'macrostrat.org',
-  'api.gbif.org',
-  'en.wikipedia.org',
-  'upload.wikimedia.org',
 ]);
+
+export const ALLOWED_SCIENTIFIC_MEDIA_HOSTS: ReadonlySet<ScientificMediaHost> = new Set<ScientificMediaHost>([
+  'upload.wikimedia.org',
+  'images.phylopic.org',
+  'inaturalist-open-data.s3.amazonaws.com',
+  'static.inaturalist.org',
+]);
+
+export const ALLOWED_SCIENTIFIC_HOSTS: ReadonlySet<ScientificAllowedHost> = new Set<ScientificAllowedHost>([
+  ...ALLOWED_SCIENTIFIC_API_HOSTS,
+  ...ALLOWED_SCIENTIFIC_MEDIA_HOSTS,
+]);
+
+export const SCIENTIFIC_HOST_ALLOWLIST: ScientificHostAllowlistContract = {
+  apiHosts: ALLOWED_SCIENTIFIC_API_HOSTS,
+  mediaHosts: ALLOWED_SCIENTIFIC_MEDIA_HOSTS,
+  allAllowedHosts: ALLOWED_SCIENTIFIC_HOSTS,
+};
+
+export type ProvenanceRecord = ScientificProvenanceEntry;
 
 export const VERNACULAR_SYNONYM_MAP: Record<string, string> = {
   't-rex': 'Tyrannosaurus rex',
@@ -59,31 +89,236 @@ export const VERNACULAR_SYNONYM_MAP: Record<string, string> = {
 };
 
 const STORAGE_KEY_GRAFTED = 'clade_explorer_grafted_nodes_v1';
-const provenanceLedger: ProvenanceRecord[] = [];
-const memoryResponseCache = new Map<string, unknown>();
-const silhouetteCache = new Map<string, { imageUrl: string; attribution: string } | null>();
+const MAX_PROVENANCE_ENTRIES = 250;
+const MAX_MEMORY_CACHE_ENTRIES = 500;
 
-export function getProvenanceLedger(): readonly ProvenanceRecord[] {
+const provenanceLedger: ScientificProvenanceEntry[] = [];
+const memoryResponseCache = new Map<string, unknown>();
+const silhouetteCache = new Map<string, { imageUrl: string; attribution: string; license: string } | null>();
+
+function recordProvenance(entry: ScientificProvenanceEntry): void {
+  provenanceLedger.unshift(entry);
+  if (provenanceLedger.length > MAX_PROVENANCE_ENTRIES) {
+    provenanceLedger.length = MAX_PROVENANCE_ENTRIES;
+  }
+}
+
+function setBoundedResponseCache(key: string, value: unknown): void {
+  if (memoryResponseCache.has(key)) {
+    memoryResponseCache.delete(key);
+  } else if (memoryResponseCache.size >= MAX_MEMORY_CACHE_ENTRIES) {
+    const oldestKey = memoryResponseCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      memoryResponseCache.delete(oldestKey);
+    }
+  }
+  memoryResponseCache.set(key, value);
+}
+
+function inlineCleanTaxonName(rawScientificName: string): string {
+  const trimmed = rawScientificName.trim();
+  if (trimmed.startsWith('LUCA')) {
+    return 'Last universal common ancestor';
+  }
+  const withoutParens = trimmed.split('(')[0]?.trim() ?? '';
+  return withoutParens || trimmed;
+}
+
+export function getProvenanceLedger(): readonly ScientificProvenanceEntry[] {
   return provenanceLedger;
 }
 
 export function clearScientificCache(): void {
   memoryResponseCache.clear();
   silhouetteCache.clear();
-  clearThumbnailCache();
+  provenanceLedger.length = 0;
   try {
-    localStorage.removeItem(STORAGE_KEY_GRAFTED);
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(STORAGE_KEY_GRAFTED);
+    }
   } catch {
     // Ignore storage errors in non-browser contexts
   }
 }
 
-/**
- * Restores previously live-grafted nodes from localStorage on startup
- * so user discoveries persist across browser reloads.
- */
+export function assertAllowedScientificUrl(rawUrl: string): URL {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error(`[Security Guardrail] Invalid scientific URL: "${rawUrl}"`);
+  }
+  if (
+    parsed.protocol !== 'https:' ||
+    parsed.username !== '' ||
+    parsed.password !== '' ||
+    parsed.port !== '' ||
+    !ALLOWED_SCIENTIFIC_HOSTS.has(parsed.hostname as ScientificAllowedHost)
+  ) {
+    throw new Error(
+      `[Security Guardrail] Blocked request to non-allowlisted URL "${parsed.protocol}//${parsed.hostname}". Allowed hosts: ${Array.from(ALLOWED_SCIENTIFIC_HOSTS).join(', ')}`,
+    );
+  }
+  return parsed;
+}
+
+export function assertAllowedScientificMediaUrl(rawUrl: string): URL {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error(`[Security Guardrail] Invalid media URL: "${rawUrl}"`);
+  }
+  if (
+    parsed.protocol !== 'https:' ||
+    parsed.username !== '' ||
+    parsed.password !== '' ||
+    parsed.port !== '' ||
+    !ALLOWED_SCIENTIFIC_MEDIA_HOSTS.has(parsed.hostname as ScientificMediaHost)
+  ) {
+    throw new Error(
+      `[Security Guardrail] Blocked media URL on non-allowlisted CDN host "${parsed.protocol}//${parsed.hostname}". Allowed media hosts: ${Array.from(ALLOWED_SCIENTIFIC_MEDIA_HOSTS).join(', ')}`,
+    );
+  }
+  return parsed;
+}
+
+function sanitizeRequestHeaders(rawHeaders: RequestInit['headers']): Headers | undefined {
+  if (!rawHeaders) return undefined;
+  const sanitized = new Headers(rawHeaders);
+  sanitized.delete('user-agent');
+  sanitized.delete('User-Agent');
+  for (const _entry of sanitized.entries()) {
+    return sanitized;
+  }
+  return undefined;
+}
+
+function buildMergedAbortSignal(
+  externalSignal: AbortSignal | null | undefined,
+  timeoutMs: number,
+): AbortSignal {
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  if (!externalSignal) return timeoutSignal;
+  if (typeof AbortSignal.any === 'function') {
+    return AbortSignal.any([externalSignal, timeoutSignal]);
+  }
+  const controller = new AbortController();
+  const abortFrom = (src: AbortSignal) => {
+    if (!controller.signal.aborted) {
+      controller.abort(src.reason);
+    }
+  };
+  if (externalSignal.aborted) {
+    abortFrom(externalSignal);
+  } else {
+    externalSignal.addEventListener('abort', () => abortFrom(externalSignal), { once: true });
+  }
+  if (timeoutSignal.aborted) {
+    abortFrom(timeoutSignal);
+  } else {
+    timeoutSignal.addEventListener('abort', () => abortFrom(timeoutSignal), { once: true });
+  }
+  return controller.signal;
+}
+
+export async function auditedScientificFetch<T>(
+  sourceApi: ScientificSourceApi,
+  rawUrl: string,
+  license: string,
+  init?: RequestInit,
+): Promise<AuditedFetchResult<T>> {
+  const validatedUrl = assertAllowedScientificUrl(rawUrl);
+  const method = (init?.method ?? 'GET').toUpperCase();
+  const bodySuffix = typeof init?.body === 'string' ? `:${init.body}` : '';
+  const cacheKey = `${method}:${validatedUrl.toString()}${bodySuffix}`;
+
+  if (memoryResponseCache.has(cacheKey)) {
+    const provenance: ScientificProvenanceEntry = {
+      id: `prov_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      sourceApi,
+      requestUrl: validatedUrl.toString(),
+      timestampIso: new Date().toISOString(),
+      latencyMs: 0,
+      fromCache: true,
+      status: 'ok',
+      license,
+    };
+    recordProvenance(provenance);
+    return { data: memoryResponseCache.get(cacheKey) as T, provenance };
+  }
+
+  const timeoutMs =
+    sourceApi === 'GPlates' || sourceApi === 'OpenTreeOfLife' ? 10000 : 8000;
+  const sanitizedHeaders = sanitizeRequestHeaders(init?.headers);
+  const mergedSignal = buildMergedAbortSignal(init?.signal, timeoutMs);
+
+  const fetchInit: RequestInit = {
+    ...init,
+    method,
+    signal: mergedSignal,
+  };
+  if (sanitizedHeaders) {
+    fetchInit.headers = sanitizedHeaders;
+  } else {
+    delete fetchInit.headers;
+  }
+
+  const startMs = performance.now();
+  try {
+    const response = await fetch(validatedUrl.toString(), fetchInit);
+
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status} from ${validatedUrl.hostname}`);
+    }
+
+    const data = (await response.json()) as T;
+    const latencyMs = Math.round(performance.now() - startMs);
+    setBoundedResponseCache(cacheKey, data);
+
+    const provenance: ScientificProvenanceEntry = {
+      id: `prov_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      sourceApi,
+      requestUrl: validatedUrl.toString(),
+      timestampIso: new Date().toISOString(),
+      latencyMs,
+      fromCache: false,
+      status: 'ok',
+      license,
+    };
+    recordProvenance(provenance);
+    return { data, provenance };
+  } catch (error) {
+    const latencyMs = Math.round(performance.now() - startMs);
+    const provenance: ScientificProvenanceEntry = {
+      id: `prov_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      sourceApi,
+      requestUrl: validatedUrl.toString(),
+      timestampIso: new Date().toISOString(),
+      latencyMs,
+      fromCache: false,
+      status: 'error',
+      license,
+      notes: error instanceof Error ? error.message : String(error),
+    };
+    recordProvenance(provenance);
+    throw error;
+  }
+}
+
+export const scientificApiClient: ScientificApiClientContract = {
+  auditedFetch: auditedScientificFetch,
+  getProvenanceLedger,
+  clearCache: clearScientificCache,
+};
+
+// ============================================================================
+// LEGACY GRAFT HELPERS (Preserved until Milestone 2 removes legacy App.tsx)
+// ============================================================================
+
 export function restorePersistedGraftedNodes(): number {
   try {
+    if (typeof localStorage === 'undefined') return 0;
     const raw = localStorage.getItem(STORAGE_KEY_GRAFTED);
     if (!raw) return 0;
     const savedNodes = JSON.parse(raw) as CladeNode[];
@@ -111,6 +346,7 @@ export function restorePersistedGraftedNodes(): number {
 
 function persistGraftedNode(node: CladeNode): void {
   try {
+    if (typeof localStorage === 'undefined') return;
     const raw = localStorage.getItem(STORAGE_KEY_GRAFTED);
     const list: CladeNode[] = raw ? (JSON.parse(raw) as CladeNode[]) : [];
     const filtered = list.filter((n) => n.id !== node.id);
@@ -118,86 +354,6 @@ function persistGraftedNode(node: CladeNode): void {
     localStorage.setItem(STORAGE_KEY_GRAFTED, JSON.stringify(filtered.slice(-60)));
   } catch {
     // Ignore storage quota errors
-  }
-}
-
-function assertAllowedUrl(rawUrl: string): URL {
-  const parsed = new URL(rawUrl);
-  if (parsed.protocol !== 'https:' || !ALLOWED_SCIENTIFIC_HOSTS.has(parsed.hostname)) {
-    throw new Error(
-      `[Security Guardrail] Blocked request to non-allowlisted host "${parsed.hostname}". Allowed hosts: ${Array.from(ALLOWED_SCIENTIFIC_HOSTS).join(', ')}`,
-    );
-  }
-  return parsed;
-}
-
-export async function auditedScientificFetch<T>(
-  sourceApi: ProvenanceRecord['sourceApi'],
-  rawUrl: string,
-  license: string,
-  init?: RequestInit,
-): Promise<{ data: T; provenance: ProvenanceRecord }> {
-  const validatedUrl = assertAllowedUrl(rawUrl);
-  const bodySuffix = typeof init?.body === 'string' ? `:${init.body}` : '';
-  const cacheKey = `${init?.method ?? 'GET'}:${validatedUrl.toString()}${bodySuffix}`;
-
-  if (memoryResponseCache.has(cacheKey)) {
-    const provenance: ProvenanceRecord = {
-      id: `prov_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-      sourceApi,
-      requestUrl: validatedUrl.toString(),
-      timestampIso: new Date().toISOString(),
-      latencyMs: 0,
-      fromCache: true,
-      status: 'ok',
-      license,
-    };
-    provenanceLedger.unshift(provenance);
-    return { data: memoryResponseCache.get(cacheKey) as T, provenance };
-  }
-
-  const startMs = performance.now();
-  try {
-    const response = await fetch(validatedUrl.toString(), {
-      ...init,
-      signal: AbortSignal.timeout(8000),
-    });
-
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status} from ${validatedUrl.hostname}`);
-    }
-
-    const data = (await response.json()) as T;
-    const latencyMs = Math.round(performance.now() - startMs);
-    memoryResponseCache.set(cacheKey, data);
-
-    const provenance: ProvenanceRecord = {
-      id: `prov_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-      sourceApi,
-      requestUrl: validatedUrl.toString(),
-      timestampIso: new Date().toISOString(),
-      latencyMs,
-      fromCache: false,
-      status: 'ok',
-      license,
-    };
-    provenanceLedger.unshift(provenance);
-    return { data, provenance };
-  } catch (error) {
-    const latencyMs = Math.round(performance.now() - startMs);
-    const provenance: ProvenanceRecord = {
-      id: `prov_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-      sourceApi,
-      requestUrl: validatedUrl.toString(),
-      timestampIso: new Date().toISOString(),
-      latencyMs,
-      fromCache: false,
-      status: 'error',
-      license,
-      notes: error instanceof Error ? error.message : String(error),
-    };
-    provenanceLedger.unshift(provenance);
-    throw error;
   }
 }
 
@@ -225,7 +381,7 @@ async function resolveScientificNameViaGbif(rawQuery: string): Promise<{
       class?: string;
     }
     const { data } = await auditedScientificFetch<{ results?: GbifItem[] }>(
-      'OpenTreeOfLife',
+      'GBIF',
       url,
       'CC0 1.0 (GBIF Backbone Taxonomy)',
     );
@@ -343,13 +499,13 @@ export async function fetchAndGraftPbdbTaxon(taxonQuery: string): Promise<CladeN
       childIds: [],
       extinct: false,
       diagnosticTraits: [
-        `Resolved via GBIF Backbone Taxonomy (${[gbifHint.class, gbifHint.order, gbifHint.family].filter(Boolean).join(' → ')})`,
+        `Resolved via GBIF Backbone Taxonomy (${[gbifHint.class, gbifHint.order, gbifHint.family].filter(Boolean).join(' -> ')})`,
       ],
       diet: 'varied',
       stratigraphy: {
         era: 'Cenozoic',
         period: 'Quaternary-Modern',
-        epoch: 'Pleistocene–Holocene',
+        epoch: 'Pleistocene-Holocene',
         stage: 'Modern',
         earlyAgeMa: 2.5,
         lateAgeMa: 0.0,
@@ -413,19 +569,19 @@ export async function fetchAndGraftPbdbTaxon(taxonQuery: string): Promise<CladeN
     extinct: primary.is_extant !== 'extant',
     diagnosticTraits: [
       `Live-resolved from Paleobiology Database (Taxon #${primary.taxon_no})`,
-      `Classification: ${[primary.class, primary.order, primary.family].filter(Boolean).join(' → ') || 'Bilateria'}`,
+      `Classification: ${[primary.class, primary.order, primary.family].filter(Boolean).join(' -> ') || 'Bilateria'}`,
     ],
     diet: (primary.diet as CladeNode['diet']) || 'varied',
     stratigraphy: {
       era,
       period: earlyMa > 252 ? 'Paleozoic' : earlyMa > 145 ? 'Jurassic/Triassic' : earlyMa > 66 ? 'Cretaceous' : 'Cenozoic',
-      epoch: `${earlyMa}–${lateMa} Ma`,
+      epoch: `${earlyMa}-${lateMa} Ma`,
       stage: 'PBDB Stratigraphic Range',
       earlyAgeMa: earlyMa,
       lateAgeMa: lateMa,
       icsColorHex: '#38bdf8',
     },
-    paleogeographySummary: `Dynamically fetched from Paleobiology Database (${earlyMa}–${lateMa} Ma).`,
+    paleogeographySummary: `Dynamically fetched from Paleobiology Database (${earlyMa}-${lateMa} Ma).`,
     pbdbTaxonNo: primary.taxon_no,
   };
 
@@ -477,7 +633,7 @@ export async function fetchAndGraftPbdbTaxon(taxonQuery: string): Promise<CladeN
             earlyAgeMa: chEarly,
             lateAgeMa: chLate,
           },
-          paleogeographySummary: `Recorded in PBDB (${chEarly}–${chLate} Ma).`,
+          paleogeographySummary: `Recorded in PBDB (${chEarly}-${chLate} Ma).`,
           pbdbTaxonNo: ch.taxon_no,
         };
         CANONICAL_CLADES[chId] = childNode;
@@ -495,7 +651,14 @@ export async function fetchAndGraftPbdbTaxon(taxonQuery: string): Promise<CladeN
   return graftedNode;
 }
 
-export async function fetchPbdbPaleoLocalities(taxonName: string): Promise<PaleoLocality[]> {
+// ============================================================================
+// WEB-NATIVE PALEONTOLOGY, PALEOGEOGRAPHY, SILHOUETTE & OTOL HELPERS
+// ============================================================================
+
+export async function fetchPbdbPaleoLocalities(
+  taxonName: string,
+  signal?: AbortSignal,
+): Promise<PaleoLocality[]> {
   const params = new URLSearchParams({
     base_name: taxonName,
     show: 'coords,paleoloc,time,strat',
@@ -520,6 +683,7 @@ export async function fetchPbdbPaleoLocalities(taxonName: string): Promise<Paleo
     'PBDB',
     url,
     'CC BY 4.0 (Paleobiology Database)',
+    signal ? { signal } : undefined,
   );
 
   return (data.records ?? [])
@@ -540,7 +704,10 @@ export async function fetchPbdbPaleoLocalities(taxonName: string): Promise<Paleo
  * Fetches reconstructed continental coastlines (GeoJSON) at `ageMa` from GPlates Web Service
  * and converts them into 2D Equirectangular SVG `<path d="...">` strings for [0..720, 0..360].
  */
-export async function fetchGplatesCoastlinesSvgPaths(ageMa: number): Promise<string[]> {
+export async function fetchGplatesCoastlinesSvgPaths(
+  ageMa: number,
+  signal?: AbortSignal,
+): Promise<string[]> {
   const clampedAge = Math.max(0, Math.min(750, Math.round(ageMa)));
   const url = `https://gws.gplates.org/reconstruct/coastlines/?time=${clampedAge}&model=MERDITH2021`;
 
@@ -555,6 +722,7 @@ export async function fetchGplatesCoastlinesSvgPaths(ageMa: number): Promise<str
     'GPlates',
     url,
     'CC BY 4.0 (EarthByte / GPlates Web Service)',
+    signal ? { signal } : undefined,
   );
 
   const svgPaths: string[] = [];
@@ -569,7 +737,6 @@ export async function fetchGplatesCoastlinesSvgPaths(ageMa: number): Promise<str
     for (let i = 0; i < ring.length; i++) {
       const pt = ring[i];
       if (!Array.isArray(pt) || pt.length < 2) continue;
-      // Skip antimeridian wrap jumps > 150 degrees longitude
       if (i > 0 && Math.abs(pt[0] - ring[i - 1][0]) > 150) {
         const [x, y] = toSvgCoord(pt[0], pt[1]);
         segments.push(`M${x},${y}`);
@@ -610,8 +777,9 @@ export async function fetchGplatesCoastlinesSvgPaths(ageMa: number): Promise<str
  */
 export async function fetchPhylopicSilhouette(
   scientificName: string,
-): Promise<{ imageUrl: string; attribution: string } | null> {
-  const clean = cleanTaxonQueryName(scientificName).split(' ')[0].toLowerCase();
+  signal?: AbortSignal,
+): Promise<{ imageUrl: string; attribution: string; license: string } | null> {
+  const clean = inlineCleanTaxonName(scientificName).split(/\s+/)[0]?.toLowerCase() ?? '';
   if (!clean) return null;
   if (silhouetteCache.has(clean)) {
     return silhouetteCache.get(clean) ?? null;
@@ -627,6 +795,7 @@ export async function fetchPhylopicSilhouette(
       _embedded?: {
         primaryImage?: {
           attribution?: string;
+          license?: string;
           _links?: {
             vectorFile?: { href: string };
             rasterFiles?: { href: string }[];
@@ -638,6 +807,7 @@ export async function fetchPhylopicSilhouette(
       'PhyloPic',
       url,
       'CC0 / CC-BY (PhyloPic v2)',
+      signal ? { signal } : undefined,
     );
     const img = data._embedded?.primaryImage;
     const href = img?._links?.vectorFile?.href ?? img?._links?.rasterFiles?.[0]?.href;
@@ -645,9 +815,16 @@ export async function fetchPhylopicSilhouette(
       silhouetteCache.set(clean, null);
       return null;
     }
+    try {
+      assertAllowedScientificMediaUrl(href);
+    } catch {
+      silhouetteCache.set(clean, null);
+      return null;
+    }
     const result = {
       imageUrl: href,
       attribution: img?.attribution || 'PhyloPic Open Silhouette',
+      license: img?.license || 'CC0 / CC-BY (PhyloPic v2)',
     };
     silhouetteCache.set(clean, result);
     return result;
@@ -661,6 +838,7 @@ export interface OtolMrcaResult {
   mrcaName: string;
   mrcaRank: string;
   ottId?: number;
+  matchedLocalTaxonId?: string;
   matchedLocalCladeId?: string;
 }
 
@@ -669,11 +847,12 @@ export interface OtolMrcaResult {
  * `tree_of_life/mrca` for their synthetic-tree Most Recent Common Ancestor.
  */
 export async function fetchOtolSyntheticMrca(
-  taxonA: CladeNode,
-  taxonB: CladeNode,
-): Promise<OtolMrcaResult | null> {
-  const nameA = cleanTaxonQueryName(taxonA.scientificName);
-  const nameB = cleanTaxonQueryName(taxonB.scientificName);
+  taxonA: Pick<TaxonNode, 'scientificName' | 'ottId'>,
+  taxonB: Pick<TaxonNode, 'scientificName' | 'ottId'>,
+  signal?: AbortSignal,
+): Promise<(OtolMrcaResult & OnlineMrcaVerificationResult) | null> {
+  const nameA = inlineCleanTaxonName(taxonA.scientificName);
+  const nameB = inlineCleanTaxonName(taxonB.scientificName);
   if (!nameA || !nameB) return null;
 
   interface OtolTnrsResponse {
@@ -701,6 +880,7 @@ export async function fetchOtolSyntheticMrca(
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ names: [nameA, nameB], do_approximate_matching: false }),
+        signal,
       },
     );
     const results = tnrsData.results ?? [];
@@ -744,6 +924,7 @@ export async function fetchOtolSyntheticMrca(
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ott_ids: [ottIdA, ottIdB] }),
+      signal,
     },
   );
 
@@ -753,7 +934,9 @@ export async function fetchOtolSyntheticMrca(
 
   const mrcaRank = taxonObj?.rank || 'clade';
   const ottId = taxonObj?.ott_id;
-  const matchedLocal = Object.values(CANONICAL_CLADES).find((c) =>
+
+  const matchedDbTaxon = taxonomyDatabase.findTaxonByScientificName(mrcaName);
+  const matchedLegacyClade = Object.values(CANONICAL_CLADES).find((c) =>
     c.scientificName.toLowerCase().includes(mrcaName.toLowerCase()),
   );
 
@@ -761,21 +944,7 @@ export async function fetchOtolSyntheticMrca(
     mrcaName,
     mrcaRank,
     ottId,
-    matchedLocalCladeId: matchedLocal?.id,
+    matchedLocalTaxonId: matchedDbTaxon?.id,
+    matchedLocalCladeId: matchedLegacyClade?.id ?? matchedDbTaxon?.id,
   };
 }
-
-// ============================================================================
-// OPEN-LICENSE THUMBNAIL RESOLVER (Delegated to src/services/thumbnailService.ts)
-// ============================================================================
-
-export {
-  WIKI_TITLE_OVERRIDES,
-  cleanTaxonQueryName,
-  fetchWikimediaBatchThumbnails,
-  getImmediateTaxonThumbnail,
-  hasResolvedTaxonThumbnail,
-  resolveTaxonThumbnail,
-} from './thumbnailService.ts';
-
-
