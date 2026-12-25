@@ -1686,14 +1686,16 @@ button {
 .modal-sheet {
   width: 100%;
   max-width: 760px;
-  max-height: min(92dvh, calc(100dvh - env(safe-area-inset-top, 0px) - 16px));
+  max-height: min(
+    90dvh,
+    calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 24px)
+  );
   display: flex;
   flex-direction: column;
   background-color: var(--bio-surface);
   color: var(--bio-on-surface);
   border: 1px solid var(--bio-outline);
-  border-top-left-radius: var(--radius-xl);
-  border-top-right-radius: var(--radius-xl);
+  border-radius: var(--radius-xl);
   box-shadow: var(--shadow-lg);
   overflow: hidden;
   padding-left: env(safe-area-inset-left, 0px);
@@ -1714,10 +1716,40 @@ button {
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
+.pwa-dialog-sheet:modal {
+  overscroll-behavior: contain;
+}
+
+.pwa-dialog-sheet > .modal-surface {
+  max-height: min(
+    90dvh,
+    calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 24px)
+  ) !important;
+}
+
+.lineage-dialog-sheet {
+  padding: 0;
+  margin: auto;
+  width: min(96vw, 760px);
+  border: 1px solid var(--bio-outline);
+  border-radius: var(--radius-xl);
+  background-color: var(--bio-surface);
+  color: var(--bio-on-surface);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+}
+
+.lineage-dialog-sheet > .modal-sheet {
+  border: none;
+  box-shadow: none;
+}
+
 .pwa-dialog-sheet::backdrop {
   background-color: var(--backdrop-scrim);
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
+  overflow: hidden;
+  overscroll-behavior: contain;
 }
 
 @media (min-width: 768px) {
@@ -1734,6 +1766,7 @@ button {
   padding: 14px 18px;
   border-bottom: 1px solid var(--bio-outline-subtle);
   background-color: var(--bio-surface);
+  flex-shrink: 0;
 }
 
 .modal-sheet-title-group {
@@ -1781,9 +1814,10 @@ button {
 }
 
 .modal-sheet-body {
-  flex: 1 1 0;
+  flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 16px 18px;
   display: flex;
   flex-direction: column;
