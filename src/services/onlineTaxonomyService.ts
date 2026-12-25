@@ -26,6 +26,7 @@ import {
 import {
   isBundledLocalTaxonImageUrl,
   isNonRepresentativeDiagramUrl,
+  normalizeWikimediaThumbStepUrl,
 } from './thumbnailService.ts';
 
 export { isNonRepresentativeDiagramUrl };
@@ -312,7 +313,7 @@ export function extractWikimediaExtMetadata(
 
   const thumbUrl = typeof imageInfo.thumburl === 'string' ? imageInfo.thumburl.trim() : '';
   const origUrl = typeof imageInfo.url === 'string' ? imageInfo.url.trim() : '';
-  const imageUrl = thumbUrl || origUrl;
+  const imageUrl = normalizeWikimediaThumbStepUrl(thumbUrl || origUrl);
 
   if (!isAllowedMediaUrl(imageUrl)) {
     return null;
@@ -2296,8 +2297,10 @@ export class OnlineTaxonomyService implements OnlineTaxonomyRepositoryContract {
         const thumb = pageObj.thumbnail?.source;
         const orig = pageObj.original?.source;
         const candidate =
-          [thumb, orig].find((s): s is string => typeof s === 'string' && isAllowedMediaUrl(s)) ??
-          null;
+          [thumb, orig]
+            .filter((s): s is string => typeof s === 'string')
+            .map((s) => normalizeWikimediaThumbStepUrl(s))
+            .find((s) => s.length > 0 && isAllowedMediaUrl(s)) ?? null;
         if (candidate) {
           const pageTitle = pageObj.title || title.trim();
           return {

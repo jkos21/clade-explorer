@@ -58,6 +58,8 @@ export function SpatialCrossroadsView(props: SpatialCrossroadsViewProps): ReactE
 
   const extantCount = directChildren.filter((child) => !child.isExtinct).length;
   const extinctCount = directChildren.filter((child) => child.isExtinct).length;
+  const isTerminalSpeciesRank =
+    selectedTaxon.rank === 'species' || selectedTaxon.rank === 'subspecies';
 
   function toggleExpandedChild(childId: string): void {
     setExpandedChildIds((prev) => {
@@ -210,7 +212,7 @@ export function SpatialCrossroadsView(props: SpatialCrossroadsViewProps): ReactE
               );
             })}
           </div>
-        ) : !isLoadingDetails ? (
+        ) : !isLoadingDetails || isTerminalSpeciesRank ? (
           <div className="terminal-leaf-card">
             <div className="terminal-leaf-header">
               <div

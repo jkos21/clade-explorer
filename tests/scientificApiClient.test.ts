@@ -320,7 +320,7 @@ describe('iNaturalist & Wikimedia media license / diagram filtering', () => {
 });
 
 describe('MediaWiki CORS (origin=*) & OnlineTaxonomyService integration', () => {
-  test('fetchWikimediaBatchThumbnails sends origin=*, pilicense=free, omits User-Agent, accepts thumb.wikimedia.org, and filters diagrams', async () => {
+  test('fetchWikimediaBatchThumbnails sends origin=*, pilicense=free, omits User-Agent, canonicalizes thumb.wikimedia.org to upload.wikimedia.org, and filters diagrams', async () => {
     const db = createTaxonomyDatabase();
     const bradypus = db.getTaxonById('bradypus-variegatus');
     const ginkgo = db.getTaxonById('ginkgo-biloba');
@@ -334,7 +334,7 @@ describe('MediaWiki CORS (origin=*) & OnlineTaxonomyService integration', () => 
               {
                 title: 'Brown-throated sloth',
                 thumbnail: {
-                  source: 'https://thumb.wikimedia.org/wikipedia/commons/thumb/1/11/Sloth.jpg/500px-Sloth.jpg',
+                  source: 'https://thumb.wikimedia.org/wikipedia/commons/thumb/1/11/Sloth.jpg/500px-Sloth.jpg?utm_source=en.wikipedia.org',
                 },
               },
               {
@@ -360,7 +360,10 @@ describe('MediaWiki CORS (origin=*) & OnlineTaxonomyService integration', () => 
     assert.equal(sentHeaders.has('user-agent'), false);
 
     assert.ok(res.get('bradypus-variegatus'));
-    assert.ok(res.get('bradypus-variegatus')!.imageUrl.startsWith('https://thumb.wikimedia.org/'));
+    assert.equal(
+      res.get('bradypus-variegatus')!.imageUrl,
+      'https://upload.wikimedia.org/wikipedia/commons/thumb/1/11/Sloth.jpg/500px-Sloth.jpg',
+    );
     assert.equal(res.get('ginkgo-biloba'), undefined);
   });
 

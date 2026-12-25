@@ -621,11 +621,11 @@ describe('WS-2 TaxonomyDatabase & Extinction Inference', () => {
     const db = createTaxonomyDatabase(SEED_TAXA);
     assert.equal(db.getSeedTaxonCount(), SEED_TAXA.length);
 
-    // Enrich a seed taxon with a non-placeholder image
-    db.updateTaxonImage(
-      'homo-sapiens',
-      'https://upload.wikimedia.org/wikipedia/commons/test/Homo_sapiens.jpg',
-    );
+    // Enrich a non-bundled seed taxon with a non-placeholder image
+    const unbundledSeed = SEED_TAXA.find((t) => !t.imageUrl?.startsWith('/images/taxa/'));
+    assert.ok(unbundledSeed, 'Expected at least one seed taxon without a bundled local image');
+    const enrichedImageUrl = 'https://upload.wikimedia.org/wikipedia/commons/test/Enriched_seed.jpg';
+    db.updateTaxonImage(unbundledSeed.id, enrichedImageUrl);
 
     // Insert 225 unseeded absorbed taxa
     const toEpithet = (n: number): string => {
@@ -663,10 +663,7 @@ describe('WS-2 TaxonomyDatabase & Extinction Inference', () => {
     assert.ok(db.getTaxonById('online-lru-225'));
 
     // Seed enrichment must never be evicted by the unseeded LRU cap
-    assert.equal(
-      db.getTaxonById('homo-sapiens')?.imageUrl,
-      'https://upload.wikimedia.org/wikipedia/commons/test/Homo_sapiens.jpg',
-    );
+    assert.equal(db.getTaxonById(unbundledSeed.id)?.imageUrl, enrichedImageUrl);
 
     const exported = db.exportAbsorbedCache();
     assert.equal(exported.version, 1);
@@ -681,10 +678,7 @@ describe('WS-2 TaxonomyDatabase & Extinction Inference', () => {
     assert.equal(loaded, exported.taxa.length);
     assert.equal(restoredDb.getAbsorbedCount(), MAX_ABSORBED_TAXA_CACHE);
     assert.ok(restoredDb.getTaxonById('online-lru-225'));
-    assert.equal(
-      restoredDb.getTaxonById('homo-sapiens')?.imageUrl,
-      'https://upload.wikimedia.org/wikipedia/commons/test/Homo_sapiens.jpg',
-    );
+    assert.equal(restoredDb.getTaxonById(unbundledSeed.id)?.imageUrl, enrichedImageUrl);
   });
 
   it('metadata helpers, featured IDs, and extinction text guards behave accurately', () => {
