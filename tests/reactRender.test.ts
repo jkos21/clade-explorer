@@ -9,14 +9,14 @@ import { taxonomyDatabase } from '../src/domain/taxonomyDatabase.ts';
 import { ALLOWED_SCIENTIFIC_HOSTS } from '../src/services/scientificApiClient.ts';
 
 /**
- * In-process ESM loader for `.tsx` (via esbuild) and `.css` stubs so `tests/reactRender.test.ts`
+ * In-process ESM loader for `.tsx` (via Vite Oxc) and `.css` stubs so `tests/reactRender.test.ts`
  * executes directly under Node 22+ `--experimental-strip-types` without altering production files.
  */
-const esbuildModuleUrl = import.meta.resolve('esbuild');
+const viteModuleUrl = import.meta.resolve('vite');
 const loaderSource = `
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import * as esbuild from ${JSON.stringify(esbuildModuleUrl)};
+import { transformWithOxc } from ${JSON.stringify(viteModuleUrl)};
 
 export async function resolve(specifier, context, nextResolve) {
   if (specifier.endsWith('.css')) {
@@ -30,11 +30,9 @@ export async function load(url, context, nextLoad) {
   if (cleanUrl.endsWith('.tsx')) {
     const filePath = fileURLToPath(cleanUrl);
     const source = readFileSync(filePath, 'utf8');
-    const transformed = esbuild.transformSync(source, {
-      loader: 'tsx',
-      jsx: 'automatic',
-      format: 'esm',
-      sourcefile: filePath,
+    const transformed = await transformWithOxc(source, filePath, {
+      lang: 'tsx',
+      jsx: { runtime: 'automatic' },
     });
     return { shortCircuit: true, format: 'module', source: transformed.code };
   }
