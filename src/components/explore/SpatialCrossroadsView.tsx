@@ -22,6 +22,7 @@ export interface SpatialCrossroadsViewProps {
   isCachedTaxon?: (taxonId: string) => boolean;
   onSelectTaxon: (taxon: TaxonNode) => void;
   onOpenLineageSheet: () => void;
+  onOpenPaleoMapSheet?: () => void;
   onOpenCompareWith: (taxon: TaxonNode) => void;
 }
 
@@ -38,6 +39,7 @@ export function SpatialCrossroadsView(props: SpatialCrossroadsViewProps): ReactE
     isCachedTaxon,
     onSelectTaxon,
     onOpenLineageSheet,
+    onOpenPaleoMapSheet,
     onOpenCompareWith,
   } = props;
 
@@ -359,13 +361,25 @@ export function SpatialCrossroadsView(props: SpatialCrossroadsViewProps): ReactE
             </div>
           ) : null}
 
-          <button
-            type="button"
-            className="primary-action-btn"
-            onClick={onOpenLineageSheet}
-          >
-            <span>Open Full Cladogram ({ancestrySteps.length} Steps)</span>
-          </button>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <button
+              type="button"
+              className="primary-action-btn"
+              onClick={onOpenLineageSheet}
+            >
+              <span>Open Full Cladogram ({ancestrySteps.length} Steps)</span>
+            </button>
+            {onOpenPaleoMapSheet ? (
+              <button
+                type="button"
+                className="tonal-action-btn"
+                data-testid="timelapse_open_paleomap_button"
+                onClick={onOpenPaleoMapSheet}
+              >
+                <span>🗺️ Open 2D Paleogeographic Atlas</span>
+              </button>
+            ) : null}
+          </div>
         </div>
       </section>
     </div>

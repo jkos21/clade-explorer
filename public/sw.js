@@ -24,6 +24,7 @@ const SW_CURRENT_CACHES = [
 const SW_PRECACHE_SHELL_URLS = [
   '/',
   '/index.html',
+  '/boot-guard.js',
   '/manifest.webmanifest',
   '/favicon.svg',
   '/apple-touch-icon.png',
@@ -191,27 +192,49 @@ async function precacheAppShell() {
 
 async function handleNavigationShell(request) {
   const cache = await caches.open(SW_SHELL_CACHE_NAME);
+  const existingCached = (await cache.match('/index.html')) || (await cache.match('/'));
+  const hasTimeoutSupport =
+    typeof AbortController !== 'undefined' &&
+    typeof setTimeout === 'function' &&
+    Boolean(existingCached);
+  const controller = hasTimeoutSupport ? new AbortController() : null;
+  const timeoutId =
+    controller !== null
+      ? setTimeout(() => {
+          controller.abort();
+        }, 4500)
+      : null;
+
   try {
     const navUrl = typeof request === 'string' ? request : request.url;
-    const networkResponse = await fetch(navUrl, {
+    const fetchInit = {
       cache: 'no-cache',
       credentials: 'same-origin',
       redirect: 'follow',
-    });
+    };
+    if (controller !== null) {
+      fetchInit.signal = controller.signal;
+    }
+    const networkResponse = await fetch(navUrl, fetchInit);
     if (isCacheableResponse(networkResponse)) {
       await cache.put('/index.html', networkResponse.clone());
       await cache.put('/', networkResponse.clone());
+      return networkResponse;
+    }
+    if (existingCached) {
+      return existingCached;
     }
     return networkResponse;
   } catch {
-    const cachedIndex = await cache.match('/index.html');
-    if (cachedIndex) return cachedIndex;
-    const cachedRoot = await cache.match('/');
-    if (cachedRoot) return cachedRoot;
+    if (existingCached) return existingCached;
     return new Response('Offline — Clade Explorer app shell is not cached yet.', {
       status: 503,
       headers: { 'Content-Type': 'text/plain; charset=utf-8' },
     });
+  } finally {
+    if (timeoutId !== null && typeof clearTimeout === 'function') {
+      clearTimeout(timeoutId);
+    }
   }
 }
 
@@ -221,8 +244,30 @@ async function handleImmutableAsset(request) {
   if (cached) {
     return cached;
   }
+  try {
+    const allKeys = await caches.keys();
+    for (const key of allKeys) {
+      if (key.startsWith('clade-explorer-shell-') && key !== SW_SHELL_CACHE_NAME) {
+        const legacyCache = await caches.open(key);
+        const legacyMatch = await legacyCache.match(request.url);
+        if (legacyMatch) {
+          return legacyMatch;
+        }
+      }
+    }
+  } catch {
+    // Proceed to network fetch
+  }
   const networkResponse = await fetch(request);
-  if (isCacheableResponse(networkResponse)) {
+  const contentType =
+    networkResponse &&
+    networkResponse.headers &&
+    typeof networkResponse.headers.get === 'function'
+      ? (networkResponse.headers.get('content-type') || '').toLowerCase()
+      : '';
+  const isErrorBody =
+    contentType.includes('text/html') || contentType.includes('application/xml');
+  if (isCacheableResponse(networkResponse) && !isErrorBody) {
     await cache.put(request.url, networkResponse.clone());
   }
   return networkResponse;

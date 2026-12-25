@@ -14,6 +14,7 @@ import {
   SW_CURRENT_CACHES,
   SW_MAX_API_CACHE_ENTRIES,
   SW_MEDIA_CACHE_NAME,
+  SW_PRECACHE_SHELL_URLS,
   SW_SHELL_CACHE_NAME,
   SW_UNSTAMPED_BUILD_ID,
   classifyServiceWorkerRequest,
@@ -123,6 +124,10 @@ describe('PWA Manifest, Icons & HTML Metadata', () => {
     assert.ok(html.includes('href="/manifest.webmanifest"'));
     assert.ok(html.includes('href="/apple-touch-icon.png"'));
     assert.ok(html.includes('href="/favicon.svg"'));
+    assert.ok(html.includes('src="/boot-guard.js"'));
+    assert.ok(html.includes('#app:empty::before'));
+    assert.ok(existsSync(resolve(PUBLIC_DIR, 'boot-guard.js')), 'public/boot-guard.js must exist');
+    assert.ok(SW_PRECACHE_SHELL_URLS.includes('/boot-guard.js'), 'SW must precache /boot-guard.js');
     assert.ok(html.includes('viewport-fit=cover'));
     assert.ok(html.includes('name="theme-color"'));
     assert.ok(html.includes("manifest-src 'self'"));
@@ -573,6 +578,27 @@ describe('public/sw.js Runtime Integration (VM)', () => {
     assert.equal(navResult.intercepted, true);
     assert.equal(navResult.response?.status, 200);
     assert.equal(navResult.response?.bodyText, indexHtml);
+
+    // Non-200 navigation responses (e.g., 403 / 503) also fall back to cached /index.html
+    harness.setFetchImpl(async () => makeMockResponse('denied', 403, 'basic'));
+    const deniedNav = await harness.dispatchFetch({
+      url: `${APP_ORIGIN}/?mode=explore`,
+      method: 'GET',
+      mode: 'navigate',
+    });
+    assert.equal(deniedNav.intercepted, true);
+    assert.equal(deniedNav.response?.status, 200);
+    assert.equal(deniedNav.response?.bodyText, indexHtml);
+
+    harness.setFetchImpl(async () => makeMockResponse('unavailable', 503, 'basic'));
+    const errorNav = await harness.dispatchFetch({
+      url: `${APP_ORIGIN}/?mode=game`,
+      method: 'GET',
+      mode: 'navigate',
+    });
+    assert.equal(errorNav.intercepted, true);
+    assert.equal(errorNav.response?.status, 200);
+    assert.equal(errorNav.response?.bodyText, indexHtml);
 
     // Non-allowlisted host is ignored
     const blockedResult = await harness.dispatchFetch({
