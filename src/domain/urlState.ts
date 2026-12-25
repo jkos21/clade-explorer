@@ -1,10 +1,26 @@
 import { CANONICAL_CLADES, CANONICAL_SPLITS } from '../data/canonicalSplits.ts';
+import {
+  LEGACY_ID_ALIASES,
+  SEED_TAXA_BY_ID,
+  resolveLegacyTaxonId,
+} from '../data/seedTaxa/index.ts';
 import { VERNACULAR_SYNONYM_MAP } from '../services/scientificApiClient.ts';
 import type {
+  CladeNode,
   ExplorerState,
+  GeologicalEra,
   GeologicalPeriodFilter,
   MainStageViewMode,
+  StratigraphicInterval,
+  TaxonomicRank,
 } from '../types/lineage.ts';
+import type {
+  AppMode,
+  DomainId,
+  FieldGuideCollectionTab,
+  TaxonNode,
+  TaxonRankId,
+} from './contracts.ts';
 import {
   MAX_AGE_MA,
   PERIOD_BOUNDS,
@@ -13,11 +29,510 @@ import {
   getRepresentativeAgeMa,
 } from './geochronology.ts';
 import { type CladeRegistry, matchesSearchQuery } from './phylogeny.ts';
+import type {
+  BackNavigationAction,
+  FieldGuideViewLens,
+  OverlaySheetId,
+  PwaRouteState,
+  UrlStateCodecContract,
+} from './routeContracts.ts';
 
 /**
- * Pure URL query-parameter parser and serializer for deep-linking and browser
- * Back/Forward navigation (`popstate`). Free of DOM and `window` access.
+ * Pure URL query-parameter parser, serializer, back-navigation resolver, and
+ * temporal adapter for the mobile-first PWA. Free of DOM and `window` access.
  */
+
+export const DEFAULT_PWA_ROUTE_STATE: PwaRouteState = {
+  mode: 'explore',
+  selectedTaxonId: 'homo-sapiens',
+  compareTaxonId: null,
+  activeSheet: null,
+  activeJourneyId: null,
+  activeJourneyStep: 0,
+  scrubbedAgeMa: null,
+  periodFilter: 'all',
+  domainFilter: null,
+  fieldGuideTab: 'discovered',
+  fieldGuideLens: 'grid',
+};
+
+const VALID_APP_MODES = new Set<AppMode>([
+  'explore',
+  'journeys',
+  'game',
+  'field-guide',
+]);
+
+const VALID_OVERLAY_SHEETS = new Set<OverlaySheetId>([
+  'search',
+  'compare',
+  'lineage',
+  'paleomap',
+  'about',
+]);
+
+const VALID_DOMAINS = new Set<DomainId>([
+  'ANIMAL',
+  'PLANT',
+  'FUNGI',
+  'BACTERIA',
+  'ARCHAEA',
+  'PROTIST',
+  'ROOT',
+]);
+
+const VALID_FIELD_GUIDE_TABS = new Set<FieldGuideCollectionTab>([
+  'discovered',
+  'bookmarked',
+  'milestones',
+  'all',
+]);
+
+const VALID_FIELD_GUIDE_LENSES = new Set<FieldGuideViewLens>(['grid', 'matrix']);
+
+const VALID_PERIODS = new Set<GeologicalPeriodFilter>(
+  Object.keys(PERIOD_BOUNDS) as GeologicalPeriodFilter[],
+);
+
+const PERIOD_BY_LOWERCASE = new Map<string, GeologicalPeriodFilter>(
+  (Object.keys(PERIOD_BOUNDS) as GeologicalPeriodFilter[]).map((period) => [
+    period.toLowerCase(),
+    period,
+  ]),
+);
+
+const VALID_VIEWS = new Set<MainStageViewMode>(['zoom', 'windows', 'splits']);
+
+function hasOwn(
+  record: Readonly<Record<string, unknown>>,
+  key: string,
+): boolean {
+  return Object.prototype.hasOwnProperty.call(record, key);
+}
+
+export function resolveTaxonIdFromParam(
+  rawParam: string,
+  taxaById?: Readonly<Record<string, TaxonNode>>,
+): string | null {
+  const trimmed = rawParam.trim();
+  if (!trimmed) return null;
+
+  const registry = taxaById ?? SEED_TAXA_BY_ID;
+  const lower = trimmed.toLowerCase();
+
+  // 1. Check LEGACY_ID_ALIASES and verify the resolved canonical ID exists in `registry`
+  const hasAlias =
+    hasOwn(LEGACY_ID_ALIASES, trimmed) || hasOwn(LEGACY_ID_ALIASES, lower);
+  if (hasAlias) {
+    const aliasedId = resolveLegacyTaxonId(trimmed);
+    if (hasOwn(registry, aliasedId)) {
+      return aliasedId;
+    }
+  }
+
+  // 2. Direct exact ID match in `registry`
+  if (hasOwn(registry, trimmed)) {
+    return trimmed;
+  }
+  if (hasOwn(registry, lower)) {
+    return lower;
+  }
+
+  // 3. Vernacular synonym & scientific/common name resolution
+  const mappedSynonym = VERNACULAR_SYNONYM_MAP[lower]?.toLowerCase();
+  const nodes = Object.values(registry);
+
+  const exactSci = nodes.find((node) => {
+    const sciLower = node.scientificName.toLowerCase();
+    return (
+      sciLower === lower ||
+      sciLower.startsWith(`${lower} `) ||
+      (mappedSynonym !== undefined &&
+        (sciLower === mappedSynonym || sciLower.startsWith(`${mappedSynonym} `)))
+    );
+  });
+  if (exactSci) {
+    return exactSci.id;
+  }
+
+  const exactCommon = nodes.find(
+    (node) => node.commonName !== null && node.commonName.toLowerCase() === lower,
+  );
+  if (exactCommon) {
+    return exactCommon.id;
+  }
+
+  const substringMatch = nodes.find(
+    (node) =>
+      node.scientificName.toLowerCase().includes(lower) ||
+      (node.commonName !== null && node.commonName.toLowerCase().includes(lower)),
+  );
+  return substringMatch ? substringMatch.id : null;
+}
+
+export function parseSearchQueryParam(rawSearch: string): string | null {
+  const cleanSearch = rawSearch.startsWith('?') ? rawSearch.slice(1) : rawSearch;
+  const params = new URLSearchParams(cleanSearch);
+  const rawQuery = params.get('q');
+  if (!rawQuery) return null;
+  const trimmed = rawQuery.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+export function parseUrlSearch(
+  rawSearch: string,
+  taxaById?: Readonly<Record<string, TaxonNode>>,
+): Partial<PwaRouteState> {
+  const cleanSearch = rawSearch.startsWith('?') ? rawSearch.slice(1) : rawSearch;
+  const params = new URLSearchParams(cleanSearch);
+  const result: { -readonly [K in keyof PwaRouteState]?: PwaRouteState[K] } = {};
+
+  // `?mode=` wins over legacy `?view=` if both appear
+  const rawMode = params.get('mode')?.trim() as AppMode | undefined;
+  const hasExplicitMode = Boolean(rawMode && VALID_APP_MODES.has(rawMode));
+  if (hasExplicitMode && rawMode) {
+    result.mode = rawMode;
+  } else {
+    const legacyView = params.get('view')?.trim() as MainStageViewMode | undefined;
+    if (legacyView === 'windows') {
+      result.mode = 'field-guide';
+      result.fieldGuideLens = 'matrix';
+    } else if (legacyView === 'splits') {
+      result.mode = 'journeys';
+    } else if (legacyView === 'zoom') {
+      result.mode = 'explore';
+    }
+  }
+
+  const rawTaxon = params.get('taxon') ?? params.get('clade');
+  if (rawTaxon) {
+    const resolvedTaxon = resolveTaxonIdFromParam(rawTaxon, taxaById);
+    if (resolvedTaxon) {
+      result.selectedTaxonId = resolvedTaxon;
+    }
+  }
+
+  const rawCompare = params.get('compare');
+  if (rawCompare) {
+    const resolvedCompare = resolveTaxonIdFromParam(rawCompare, taxaById);
+    if (resolvedCompare) {
+      result.compareTaxonId = resolvedCompare;
+    }
+  }
+
+  const rawSheet = params.get('sheet')?.trim() as OverlaySheetId | undefined;
+  if (rawSheet && VALID_OVERLAY_SHEETS.has(rawSheet)) {
+    result.activeSheet = rawSheet;
+  }
+
+  const rawJourney = params.get('journey')?.trim();
+  if (rawJourney && rawJourney.length > 0) {
+    result.activeJourneyId = rawJourney;
+  }
+
+  const rawStep = params.get('step')?.trim();
+  if (rawStep && /^\d+$/.test(rawStep)) {
+    const parsedStep = Number(rawStep);
+    if (Number.isSafeInteger(parsedStep) && parsedStep >= 0) {
+      result.activeJourneyStep = parsedStep;
+    }
+  }
+
+  const rawAge = params.get('age')?.trim();
+  if (rawAge && rawAge.length > 0) {
+    const parsedAge = Number(rawAge);
+    if (Number.isFinite(parsedAge) && parsedAge >= 0 && parsedAge <= MAX_AGE_MA) {
+      result.scrubbedAgeMa =
+        parsedAge < 10 ? Number(parsedAge.toFixed(2)) : Number(parsedAge.toFixed(1));
+    }
+  }
+
+  const rawPeriod = params.get('period')?.trim();
+  const normalizedPeriod = rawPeriod
+    ? PERIOD_BY_LOWERCASE.get(rawPeriod.toLowerCase())
+    : undefined;
+  if (normalizedPeriod) {
+    result.periodFilter = normalizedPeriod;
+  }
+
+  const rawDomain = params.get('domain')?.trim().toUpperCase() as DomainId | undefined;
+  if (rawDomain && VALID_DOMAINS.has(rawDomain)) {
+    result.domainFilter = rawDomain;
+  }
+
+  const rawCollection = params.get('collection')?.trim() as FieldGuideCollectionTab | undefined;
+  if (rawCollection && VALID_FIELD_GUIDE_TABS.has(rawCollection)) {
+    result.fieldGuideTab = rawCollection;
+  }
+
+  const rawLens = params.get('lens')?.trim() as FieldGuideViewLens | undefined;
+  if (rawLens && VALID_FIELD_GUIDE_LENSES.has(rawLens)) {
+    result.fieldGuideLens = rawLens;
+  }
+
+  return result;
+}
+
+export function formatUrlSearch(state: PwaRouteState): string {
+  const params = new URLSearchParams();
+
+  if (state.mode !== DEFAULT_PWA_ROUTE_STATE.mode) {
+    params.set('mode', state.mode);
+  }
+  if (
+    state.selectedTaxonId &&
+    state.selectedTaxonId !== DEFAULT_PWA_ROUTE_STATE.selectedTaxonId
+  ) {
+    params.set('taxon', state.selectedTaxonId);
+  }
+  if (state.compareTaxonId) {
+    params.set('compare', state.compareTaxonId);
+  }
+  if (state.activeSheet) {
+    params.set('sheet', state.activeSheet);
+  }
+  if (state.activeJourneyId) {
+    params.set('journey', state.activeJourneyId);
+  }
+  if (state.activeJourneyStep > 0) {
+    params.set('step', String(Math.floor(state.activeJourneyStep)));
+  }
+  if (state.scrubbedAgeMa !== null && Number.isFinite(state.scrubbedAgeMa)) {
+    const clamped = Math.max(0, Math.min(MAX_AGE_MA, state.scrubbedAgeMa));
+    params.set('age', String(clamped));
+  }
+  if (state.periodFilter !== DEFAULT_PWA_ROUTE_STATE.periodFilter) {
+    params.set('period', state.periodFilter);
+  }
+  if (state.domainFilter !== null) {
+    params.set('domain', state.domainFilter);
+  }
+  if (state.fieldGuideTab !== DEFAULT_PWA_ROUTE_STATE.fieldGuideTab) {
+    params.set('collection', state.fieldGuideTab);
+  }
+  if (state.fieldGuideLens !== DEFAULT_PWA_ROUTE_STATE.fieldGuideLens) {
+    params.set('lens', state.fieldGuideLens);
+  }
+
+  const encoded = params.toString();
+  return encoded.length > 0 ? `?${encoded}` : '';
+}
+
+export function resolveBackAction(
+  activeSheet: OverlaySheetId | null,
+  mode: AppMode,
+  historyTrailIds: readonly string[],
+): BackNavigationAction {
+  if (activeSheet !== null) {
+    return { type: 'close-sheet', closedSheet: activeSheet };
+  }
+  if (mode !== 'explore') {
+    return { type: 'return-to-explore' };
+  }
+  if (historyTrailIds.length > 1) {
+    const targetTaxonId = historyTrailIds[historyTrailIds.length - 2];
+    if (targetTaxonId) {
+      return { type: 'pop-taxon-history', targetTaxonId };
+    }
+  }
+  return { type: 'noop' };
+}
+
+export const urlStateCodec: UrlStateCodecContract = {
+  resolveTaxonIdFromParam,
+  parseUrlSearch,
+  formatUrlSearch,
+  resolveBackAction,
+};
+
+function mapTaxonRankToLegacy(rank: TaxonRankId): TaxonomicRank {
+  switch (rank) {
+    case 'supergroup':
+      return 'clade';
+    case 'superphylum':
+    case 'superdivision':
+      return 'phylum';
+    case 'subclass':
+    case 'infraclass':
+    case 'magnorder':
+      return 'class';
+    case 'parvorder':
+      return 'infraorder';
+    case 'subspecies':
+      return 'species';
+    default:
+      return rank;
+  }
+}
+
+function clampAgeMa(age: number): number {
+  if (!Number.isFinite(age)) return 0;
+  const clamped = Math.max(0, Math.min(MAX_AGE_MA, age));
+  return clamped < 1 ? Number(clamped.toFixed(2)) : Number(clamped.toFixed(1));
+}
+
+function parseAgesFromText(rawText: string): [number, number] | null {
+  const text = rawText.trim();
+  if (!text) return null;
+
+  const lower = text.toLowerCase();
+  const matches = [...text.matchAll(/(\d[\d,]*(?:\.\d+)?)/g)];
+  if (matches.length === 0) return null;
+
+  const scaleFactor =
+    lower.includes('bya') || /\bga\b/.test(lower)
+      ? 1000
+      : lower.includes('years ago') || /\bya\b/.test(lower)
+        ? 0.000001
+        : lower.includes('ka') || lower.includes('kya')
+          ? 0.001
+          : 1;
+
+  const values = matches
+    .map((m) => Number((m[1] ?? '').replace(/,/g, '')) * scaleFactor)
+    .filter((v) => Number.isFinite(v) && v >= 0 && v <= MAX_AGE_MA);
+
+  if (values.length === 0) return null;
+
+  const hasPresent =
+    lower.includes('present') ||
+    lower.includes('extant') ||
+    lower.includes('living');
+
+  const first = clampAgeMa(values[0] ?? 0);
+  if (values.length >= 2) {
+    const second = clampAgeMa(values[1] ?? first);
+    const early = Math.max(first, second);
+    const late = hasPresent ? 0 : Math.min(first, second);
+    return [early, late];
+  }
+
+  return [first, hasPresent ? 0 : first];
+}
+
+function ageMaToGeologicalEra(ageMa: number): GeologicalEra {
+  if (ageMa > 541) return 'Precambrian';
+  if (ageMa > 251.9) return 'Paleozoic';
+  if (ageMa > 66.0) return 'Mesozoic';
+  return 'Cenozoic';
+}
+
+function eraToDefaultHex(era: GeologicalEra): string {
+  switch (era) {
+    case 'Precambrian':
+      return '#F0047F';
+    case 'Paleozoic':
+      return '#7FB874';
+    case 'Mesozoic':
+      return '#67C5CA';
+    case 'Cenozoic':
+      return '#F2C14E';
+  }
+}
+
+export function getTaxonRepresentativeAgeMa(taxon: TaxonNode): number {
+  if (taxon.stratigraphy) {
+    const { earlyAgeMa, lateAgeMa, period } = taxon.stratigraphy;
+    if (!taxon.isExtinct && lateAgeMa === 0) {
+      if (period === 'Quaternary-Modern' || earlyAgeMa <= 10) {
+        return 0;
+      }
+      return clampAgeMa(earlyAgeMa);
+    }
+    return clampAgeMa((earlyAgeMa + lateAgeMa) / 2);
+  }
+
+  const parsedRange = parseAgesFromText(taxon.temporalRange);
+  if (parsedRange) {
+    const [earlyAgeMa, lateAgeMa] = parsedRange;
+    if (!taxon.isExtinct && lateAgeMa === 0) {
+      if (earlyAgeMa <= 10) return 0;
+      return clampAgeMa(earlyAgeMa);
+    }
+    return clampAgeMa((earlyAgeMa + lateAgeMa) / 2);
+  }
+
+  if (taxon.extinctionTime) {
+    const parsedExt = parseAgesFromText(taxon.extinctionTime);
+    if (parsedExt) {
+      return clampAgeMa((parsedExt[0] + parsedExt[1]) / 2);
+    }
+  }
+
+  return taxon.isExtinct ? 66 : 0;
+}
+
+export function toCladeTemporalShape(taxon: TaxonNode): CladeNode {
+  let stratigraphy: StratigraphicInterval;
+
+  if (taxon.stratigraphy) {
+    stratigraphy = { ...taxon.stratigraphy };
+  } else {
+    const repAge = getTaxonRepresentativeAgeMa(taxon);
+    const parsedRange = parseAgesFromText(taxon.temporalRange);
+    const parsedExt = taxon.extinctionTime
+      ? parseAgesFromText(taxon.extinctionTime)
+      : null;
+
+    let earlyAgeMa = parsedRange
+      ? parsedRange[0]
+      : parsedExt
+        ? parsedExt[0]
+        : repAge;
+    let lateAgeMa = parsedRange
+      ? parsedRange[1]
+      : parsedExt
+        ? parsedExt[1]
+        : taxon.isExtinct
+          ? repAge
+          : 0;
+
+    if (!taxon.isExtinct) {
+      lateAgeMa = 0;
+    }
+    if (earlyAgeMa < lateAgeMa) {
+      earlyAgeMa = lateAgeMa;
+    }
+
+    const era = ageMaToGeologicalEra(repAge);
+    const fallbackPeriod = ageMaToGeologicalPeriod(repAge);
+    const periodLabel =
+      taxon.geologicalPeriod && taxon.geologicalPeriod.trim().length > 0
+        ? taxon.geologicalPeriod
+        : fallbackPeriod;
+
+    stratigraphy = {
+      era,
+      period: periodLabel,
+      epoch: periodLabel,
+      stage: periodLabel,
+      earlyAgeMa: clampAgeMa(earlyAgeMa),
+      lateAgeMa: clampAgeMa(lateAgeMa),
+      icsColorHex: eraToDefaultHex(era),
+    };
+  }
+
+  return {
+    id: taxon.id,
+    scientificName: taxon.scientificName,
+    commonName: taxon.commonName ?? taxon.scientificName,
+    rank: mapTaxonRankToLegacy(taxon.rank),
+    parentId: taxon.parentId,
+    sisterCladeIds: [],
+    childIds: [...taxon.childrenIds],
+    extinct: taxon.isExtinct,
+    diagnosticTraits: taxon.synapomorphy ? [taxon.synapomorphy] : [],
+    diet: 'varied',
+    stratigraphy,
+    paleogeographySummary: taxon.fossilOrDiscoveryLocation ?? taxon.habitat ?? '',
+    pbdbTaxonNo: taxon.pbdbTaxonNo,
+    ottId: taxon.ottId,
+  };
+}
+
+// ============================================================================
+// Temporary Backward-Compatible Legacy Exports (until Milestone 2 replaces App.tsx)
+// ============================================================================
 
 export type DeepLinkState = Pick<
   ExplorerState,
@@ -28,11 +543,6 @@ export type DeepLinkState = Pick<
   | 'activeSplitId'
   | 'compareCladeId'
 >;
-
-const VALID_VIEWS = new Set<MainStageViewMode>(['zoom', 'windows', 'splits']);
-const VALID_PERIODS = new Set<GeologicalPeriodFilter>(
-  Object.keys(PERIOD_BOUNDS) as GeologicalPeriodFilter[],
-);
 
 export function resolveCladeIdFromParam(
   rawParam: string,
@@ -69,7 +579,7 @@ export function parseExplorerUrlSearch(
   const result: Partial<DeepLinkState> = {};
 
   const taxonParam = params.get('taxon') ?? params.get('clade');
-  let resolvedNode = undefined;
+  let resolvedNode: CladeNode | undefined;
   if (taxonParam) {
     const resolvedId = resolveCladeIdFromParam(taxonParam, registry);
     if (resolvedId && registry[resolvedId]) {
