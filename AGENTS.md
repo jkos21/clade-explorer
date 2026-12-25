@@ -2,33 +2,36 @@
 
 ## 1. Architectural Invariants
 
-1. **Focused Main Stage with 3-Way View Toggle & Persistent Paleogeography**:
-    1. Maintain a single, uncluttered **Main Stage** controlled by a 3-way mode switcher in the top context bar:
-        1. `zoom` — **Lineage Zoom** (3-zone view: *Direct Ancestors $\rightarrow$ Focal Taxon & Near Neighbors $\rightarrow$ Descendants* with **MRCA Common Ancestor Finder**)
-        1. `windows` — **Taxonomic Level Matrix** (5 rank columns from *Root/Domain/Kingdom* to *Genus/Species*)
-        1. `splits` — **Sister-Clade Split Inspector** (side-by-side comparison of major dichotomies such as *Synapsida vs. Sauropsida* and *Archosauria vs. Lepidosauria*)
-    1. **Persistent 2D Paleogeography Mini-Map & Popover Atlas**: The 2D geography exists in the bottom-right corner of the content panel as an interactive, real-time mini-map syncing with the timeline. Expanding it opens a high-fidelity 2D Paleogeographic Atlas popover (`popover="auto"`) with offline recognizable continental coastlines, GPlates GeoJSON reconstructions, and PBDB `paleolat`/`paleolng` fossil localities.
-    1. **3-Row Locked Viewport Shell (`100dvh`)**: Lock `.app-shell` to `height: 100dvh; max-height: 100dvh; overflow: hidden; grid-template-rows: auto minmax(0, 1fr) auto;` so `.top-bar` and `.timeline-bar` stay permanently pinned while only `.main-stage` (`min-height: 0; overflow-y: auto`) scrolls.
-    1. **Single Top Bar with Unified Omni-Search & Landmarks Popover**: Never add a separate filter bar or permanent preset ribbon row. Keep search in the top header's **Omni-Search Box**, which auto-opens the era-grouped **Landmarks Popover** (`popover="auto"`) on focus/click and morphs in place into live search results when typing.
-    1. **Left-to-Right Chronological Timeline (`4,200 Ma` $\rightarrow$ `0 Ma`) & Period Sync**: Keep all time controls in the bottom `.timeline-bar` with `4,200 Ma` (Origin of Life) on the far left (`0`) and `0 Ma` (Modern Present) on the far right (`1000`). Synchronize the timeline scrubber, the **Geological Period selector**, and period-aware dimming (`.out-of-period`) inside the Landmarks Popover.
-    1. **Context-Aware Temporal Taxon Thumbnails**: Every species, genus, family, and clade tile (plus the focal hero card and sister-clade split cards) must render an open-license thumbnail (`WikimediaCommons` CC/PD $\rightarrow$ `PhyloPic` CC0/CC-BY $\rightarrow$ offline CC0 SVG silhouette from `src/data/taxonSilhouettes.ts`) styled according to its stratigraphic status in the active period or scrubbed timestamp:
-        1. `temporal-extant` (`● LIVE`): Full color when the taxon existed during the active period/time (`earlyAgeMa > periodEndMa && lateAgeMa < periodStartMa`).
-        1. `temporal-unoriginated` (`⏳ PRE`): Grayscale with dashed border when the taxon had not yet evolved at that period/time (`periodEndMa >= earlyAgeMa`).
-        1. `temporal-extinct` (`† EXT`): Crimson red tint when the taxon was already extinct by that period/time (`periodStartMa <= lateAgeMa`).
-1. **React + TypeScript Stack**:
-    1. Use functional React + TypeScript + Vite components (`src/App.tsx` and modular view components in `src/components/`) backed by the pure domain layer (`src/domain/`) and scientific services (`src/services/`).
-    1. **Preserve Active Input Focus & Pointer Capture**: Keep `<input type="range">` and `<input type="text">` mounted across renders so slider pointer capture and text focus are never interrupted during `onChange` events.
-    1. **Surgical Thumbnail Hydration (`CLS = 0`) & Popover CSS**: Render offline SVG silhouettes immediately with explicit `width`/`height` and `aspect-ratio: 1 / 1` (`fetchPriority="high"` with `loading="eager"` only on the focal hero card; `loading="lazy" decoding="async"` without `fetchPriority` on tiles). Hydrate visible tiles via `IntersectionObserver` + batched MediaWiki `pageimages` queries (`fetchWikimediaBatchThumbnails`) after off-DOM `new Image()` preloading. Always style popovers with forgiving `:is(:popover-open, .\:popover-open)` selectors.
-    1. **Pure Domain Layer (`src/domain/`)**: Keep timeline math, period bounds, temporal status (`geochronology.ts`) and tree traversal/search (`phylogeny.ts`) free of DOM, network, and global `state` access—pass context explicitly. `src/App.tsx` wires React state to modular view components.
-    1. **Tests (`tests/*.test.ts`)**: Use `node:test` + `node:assert/strict`, runnable via `node --experimental-strip-types`. Because Node's native type stripper does not transform `.tsx` JSX syntax, keep pure helper logic in `.ts` modules and use `React.createElement` + `renderToStaticMarkup` (`react-dom/server`) in `tests/*.test.ts`. Build fixture trees with `tests/fixtures.ts` (`makeNode`, `makeRegistry`) rather than mutating `CANONICAL_CLADES`.
+1. **Mobile-First 4-Mode PWA & 5 Overlay Sheets (`src/App.tsx`, `src/state/useCladeExplorerController.ts`)**:
+    1. Maintain a clean 4-mode root navigation shell via `BottomModeDock` (floating pill dock on mobile/tablet, compact left rail on desktop `>= 1100px`):
+        1. `explore` — **`ExploreStage`** (`SpeciesSpotlightCard` + `SpatialCrossroadsView` 4-section layout: *Immediate Ancestor $\rightarrow$ Diverging Daughter Lineages $\rightarrow$ Sister Lineages $\rightarrow$ Deep Time-Lapse Ribbon*, plus optional `ActiveJourneyBanner` slot).
+        1. `journeys` — **`JourneysScreen`** (6 Guided Evolutionary Tours / 42 stops, 14 Major Evolutionary Leaps, and Major Evolutionary Forks from `CANONICAL_SPLITS`).
+        1. `game` — **`WhosCloserGameScreen`** (12 interactive MRCA challenges with streak, score, and comparator launch).
+        1. `field-guide` — **`FieldGuideScreen`** (discovery mastery progress, 6 non-ROOT domain filter cards with safe `0/0` handling for `PROTIST`, collection tabs, and **Rank Matrix** 5-column lens).
+    1. **5 Overlay Sheets & Optional Desktop Inline PaleoMap**:
+        1. `SearchOverlaySheet` (debounced 4-way iNaturalist + GBIF + local search, domain/extinct/bookmarked filters, All Results modal).
+        1. `MrcaCompareModal` (interactive Organism A vs B MRCA finder + live **Open Tree of Life v3** synthetic MRCA verification).
+        1. `LineageCladogramSheet` (full ancestry chain from LUCA to focal taxon).
+        1. `PaleoMapSheet` (equirectangular paleogeographic atlas with offline continental outlines, GPlates coastline vectors, PBDB `paleolat`/`paleolng` fossil localities, and `4,200 Ma` $\rightarrow$ `0 Ma` chronological scrubber; also toggleable as an inline desktop `>= 1100px` side panel alongside `ExploreStage`).
+        1. `AboutProvenanceSheet` (educational/no-warranty/wildlife-safety disclaimers, privacy notice, MIT & third-party licensing, 13-host allowlist, and live `ScientificProvenanceEntry` ledger with cache reset).
+    1. **Locked Viewport Shell (`100dvh`)**: Lock `.app-shell` to `height: 100dvh; max-height: 100dvh; overflow: hidden;` with safe-area insets (`viewport-fit=cover`) so `.app-main-viewport` (`min-height: 0; overflow-y: auto`) scrolls cleanly while `BottomModeDock` stays pinned.
+    1. **Left-to-Right Chronological Timeline (`4,200 Ma` $\rightarrow$ `0 Ma`) & Paleogeography Sync**: Keep timeline scrubbing in `PaleoMapSheet` with `4,200 Ma` on the far left (`0`) and `0 Ma` on the far right (`1000`), synchronized with `GeologicalPeriodFilter`, URL `?age=`/`?period=` state (`replaceState`), and `toCladeTemporalShape`.
+    1. **Open-License Taxon Media (`SpeciesImage`)**: Every organism card and spotlight renders an immediate offline CC0 SVG silhouette (`CLS = 0`), hydrating open-license imagery (`WikimediaCommons` CC/PD `extmetadata`, `iNaturalist` `license_code != null`, `PhyloPic` CC0/CC-BY, or offline CC0 SVG archetypes from `src/data/taxonSilhouettes.ts`) with visible per-item license/attribution captions and `ExtinctionBadge` status (`Alive (Extant)` vs `Extinct`).
+1. **React 19 + TypeScript Stack**:
+    1. Use functional React 19 + TypeScript + Vite components (`src/App.tsx`, `src/state/useCladeExplorerController.ts`, `src/components/**`) backed by the pure domain layer (`src/domain/`) and scientific services (`src/services/`). Import `type { ReactElement, ReactNode } from 'react'` (never global `JSX.Element`). Keep `.tsx` files free of `.css` imports (only `src/main.tsx` imports `./styles/mobileTheme.css`).
+    1. **Preserve Active Input Focus & Pointer Capture**: Keep `<input type="range">` and `<input type="search">` mounted across renders so slider pointer capture and text focus are never interrupted during `onChange` events.
+    1. **Pure Domain Layer (`src/domain/`)**: Keep `taxonomyDatabase.ts`, `extinctionInference.ts`, `urlState.ts`, `geochronology.ts`, and `phylogeny.ts` free of DOM, `window`, `localStorage`, and network access—pass context explicitly.
+    1. **Tests (`tests/*.test.ts`)**: Use `node:test` + `node:assert/strict`, runnable via `node --experimental-strip-types`. Keep pure helper logic in `.ts` modules and use `React.createElement` + `renderToStaticMarkup` (`react-dom/server`) with an in-process `.tsx` loader in `tests/reactRender.test.ts`. Build fixture trees with `tests/fixtures.ts` (`makeNode`, `makeRegistry`) rather than mutating `SEED_TAXA` or `CANONICAL_CLADES`.
 1. **Offline-First Curated Backbone**:
-    1. `src/data/canonicalSplits.ts` must always render immediately with zero network dependency. Live external API calls enrich and expand nodes on demand.
+    1. `src/data/seedTaxa/` (127 mobile seed taxa + grafted web fossil additions), `src/data/discoveryContent.ts`, and `src/data/canonicalSplits.ts` must always render immediately with zero network dependency. Live external API calls enrich and expand nodes on demand into the bounded absorbed-taxa cache (`MAX_ABSORBED_TAXA_CACHE = 200`).
 
 ## 2. Security, Privacy & Observability Guardrails
 
-1. **Allowlisted Scientific Endpoints Only**: Every external `fetch` call must route through `src/services/scientificApiClient.ts`, which enforces `ALLOWED_SCIENTIFIC_HOSTS` (`paleobiodb.org`, `api.opentreeoflife.org`, `gws.gplates.org`, `api.phylopic.org`, `images.phylopic.org`, `macrostrat.org`, `api.gbif.org`, `en.wikipedia.org`, `upload.wikimedia.org`).
-1. **Zero Telemetry or Third-Party Scripts**: Never add analytics, external font CDNs, tracking pixels, or unverified third-party scripts to `index.html` or `package.json`.
-1. **Full Provenance & Troubleshooting Log**: Every API response or cached fallback must emit a structured `ProvenanceRecord` inspectable in the in-app **Security & Provenance Drawer**.
+1. **Allowlisted Scientific Endpoints Only (13 HTTPS Hosts)**: Every external `fetch` call must route through `auditedScientificFetch` in `src/services/scientificApiClient.ts` (never sending custom `User-Agent` headers, always adding `origin=*` on MediaWiki calls), enforcing `ALLOWED_SCIENTIFIC_HOSTS`:
+    1. **9 API Hosts**: `api.inaturalist.org`, `api.gbif.org`, `en.wikipedia.org`, `commons.wikimedia.org`, `paleobiodb.org`, `api.opentreeoflife.org`, `gws.gplates.org`, `api.phylopic.org`, `macrostrat.org`
+    1. **4 Media CDN Hosts**: `upload.wikimedia.org`, `images.phylopic.org`, `inaturalist-open-data.s3.amazonaws.com`, `static.inaturalist.org`
+1. **Zero Telemetry or Third-Party Scripts**: Never add analytics, external font CDNs, tracking pixels, cookies, accounts, AI calls, or unverified third-party scripts to `index.html` or `package.json`.
+1. **Full Provenance & Troubleshooting Log**: Every API response or cached fallback must emit a structured `ScientificProvenanceEntry` inspectable in `AboutProvenanceSheet` (`?sheet=about`).
 
 ## 3. Terminal & Build Hygiene
 

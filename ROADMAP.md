@@ -32,24 +32,24 @@
 
 Execute via parallel workstreams against the locked Phase 0 contracts (exact file ownership in [`docs/PARITY.md`](./docs/PARITY.md) §6.3):
 
-- [ ] **1.1 Seed Datasets & Discovery Content (`WS-1`)**
+- [x] **1.1 Seed Datasets & Discovery Content (`WS-1`)**
   - Port the 127 mobile seed taxa (71 core animal/root, 25 Xenarthra/sloth, 31 plant/microbe/invertebrate) under `src/data/seedTaxa/` with kebab-case IDs, optional stratigraphic ranges, and Wikimedia CC attribution metadata.
   - Graft web-only fossil taxa (`homo-denisova`, `homo-floresiensis`, `dimetrodon`, etc.) and maintain legacy underscore ID aliases for deep links.
   - Port `src/data/discoveryContent.ts` (6 journeys / 42 stops, 14 evolutionary leaps, 12 Who's Closer challenges).
-- [ ] **1.2 Pure Taxonomy Engine & Extinction Invariants (`WS-2`)**
+- [x] **1.2 Pure Taxonomy Engine & Extinction Invariants (`WS-2`)**
   - Port `src/domain/extinctionInference.ts` and `src/domain/taxonomyDatabase.ts`: 220+ known extinct clades/genera, living-fossil/relatives text guards, 2-pass `absorbTaxa` aliasing/re-parenting, 3-pass upward/downward extinction propagation (skipping `luca`), 6-key extant-first search ranking, `getAncestryToLuca`, and `computeMrcaComparison`.
   - Port all taxonomy invariants from `TaxonomyDatabaseTest.kt` into `tests/taxonomyDatabase.test.ts` (`node:test`).
-- [ ] **1.3 13-Host Scientific API Gateway & Online Repository (`WS-3`)**
+- [x] **1.3 13-Host Scientific API Gateway & Online Repository (`WS-3`)**
   - Expand `src/services/scientificApiClient.ts` to the 13-host allowlist (9 JSON API + 4 media CDN hosts), browser-safe CORS (`origin=*`, no custom `User-Agent`), timeouts, and bounded provenance logging.
   - Implement `src/services/onlineTaxonomyService.ts` (4-way concurrent iNaturalist + GBIF search, parallel Wikipedia REST summary hydration, `buildAncestryPathToLuca`, sibling/descendant fetch, non-representative diagram filter, per-photo CC license filtering).
   - Update `src/services/thumbnailService.ts` for attribution propagation and `images.unsplash.com` rejection.
-- [ ] **1.4 Mobile-First Design System & Core Explore UI (`WS-4`)**
+- [x] **1.4 Mobile-First Design System & Core Explore UI (`WS-4`)**
   - Port bio-emerald/cyan/amber dark & light palettes into `src/styles/mobileTheme.css` with accessible distinct light-mode container tokens and `>= 48px` touch targets.
   - Build `DomainBadge`, `ExtinctionBadge`, `SpeciesImage` (offline CC0 SVG fallback, `CLS = 0`, visible attribution), `BottomModeDock`, `ExploreStage` (`SpeciesSpotlightCard` + `SpatialCrossroadsView` + `ActiveJourneyBanner`), and `LineageCladogramSheet`.
-- [ ] **1.5 Discovery Modes, Overlay Sheets & URL-State Codec (`WS-5`)**
+- [x] **1.5 Discovery Modes, Overlay Sheets & URL-State Codec (`WS-5`)**
   - Implement `JourneysScreen` (6 tours, 14 leaps, canonical sister-clade splits), `WhosCloserGameScreen`, `FieldGuideScreen` (mastery progress, 6-domain filter cards, collection tabs, desktop `>= 900px` Rank Matrix lens), `MrcaCompareModal` (+ OTOL v3 verification), `SearchOverlaySheet`, `PaleoMapSheet` (GPlates + PBDB + 4,200→0 Ma scrubber), and `AboutProvenanceSheet`.
   - Upgrade `src/domain/urlState.ts` to implement `PwaRouteState` + `resolveBackAction`.
-- [ ] **1.6 Seam Integration & Full Verification (Milestone 2)**
+- [x] **1.6 Seam Integration & Full Verification (Milestone 2)**
   - Implement `src/state/useCladeExplorerController.ts`, rewire `src/App.tsx`, update `index.html` CSP to the 13-host policy, remove superseded legacy stage components, update `tests/seedIntegrity.test.ts` & `tests/reactRender.test.ts` (including `ExtinctionBadge` visibility assertions), and pass `npm run verify`.
 
 ---
