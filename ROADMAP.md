@@ -82,9 +82,9 @@ Execute via parallel workstreams against the locked Phase 0 contracts (exact fil
 
 ## Phase 4: Static CDN Deployment & Live Edge Verification
 
-- [ ] **4.1 Provider-Neutral Deploy Workflow**
+- [x] **4.1 Provider-Neutral Deploy Workflow**
   - Add `.github/workflows/deploy.yml` deploying `dist/` via keyless GitHub Actions OIDC and repository secrets (immutable caching on `assets/**`; `max-age=0, must-revalidate` and invalidation on `index.html`, `sw.js`, and `manifest.webmanifest`).
-- [ ] **4.2 Live Edge & Browser Verification (`https://clade.kosterman.com`)**
+- [x] **4.2 Live Edge & Browser Verification (`https://clade.kosterman.com`)**
   - Confirm `HTTP/2 200` with matching 13-host CSP, `worker-src 'self' blob:`, `manifest-src 'self'`, HSTS, and zero CSP violations or console errors in a real browser.
 
 ---
