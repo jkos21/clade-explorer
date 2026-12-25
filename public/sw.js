@@ -3,8 +3,15 @@
  */
 'use strict';
 
-const SW_CACHE_VERSION = 'v1';
-const SW_SHELL_CACHE_NAME = 'clade-explorer-shell-' + SW_CACHE_VERSION;
+const SW_CACHE_VERSION = 'v2';
+const SW_BUILD_ID = '__CLADE_SW_BUILD_ID__';
+const SW_HAS_STAMPED_BUILD =
+  typeof SW_BUILD_ID === 'string' &&
+  SW_BUILD_ID.length > 0 &&
+  !SW_BUILD_ID.startsWith('__');
+const SW_SHELL_CACHE_NAME = SW_HAS_STAMPED_BUILD
+  ? 'clade-explorer-shell-' + SW_CACHE_VERSION + '-' + SW_BUILD_ID
+  : 'clade-explorer-shell-' + SW_CACHE_VERSION;
 const SW_API_CACHE_NAME = 'clade-explorer-sci-api-' + SW_CACHE_VERSION;
 const SW_MEDIA_CACHE_NAME = 'clade-explorer-sci-media-' + SW_CACHE_VERSION;
 
@@ -184,7 +191,12 @@ async function precacheAppShell() {
 async function handleNavigationShell(request) {
   const cache = await caches.open(SW_SHELL_CACHE_NAME);
   try {
-    const networkResponse = await fetch(request);
+    const navUrl = typeof request === 'string' ? request : request.url;
+    const networkResponse = await fetch(navUrl, {
+      cache: 'no-cache',
+      credentials: 'same-origin',
+      redirect: 'follow',
+    });
     if (isCacheableResponse(networkResponse)) {
       await cache.put('/index.html', networkResponse.clone());
       await cache.put('/', networkResponse.clone());
@@ -324,7 +336,20 @@ self.addEventListener('activate', (event) => {
           selectStaleCacheNames(keys).map((staleKey) => caches.delete(staleKey)),
         ),
       )
-      .then(() => self.clients.claim()),
+      .then(() => self.clients.claim())
+      .then(async () => {
+        if (self.clients && typeof self.clients.matchAll === 'function') {
+          const windowClients = await self.clients.matchAll({
+            type: 'window',
+            includeUncontrolled: true,
+          });
+          for (const client of windowClients) {
+            if (client && typeof client.postMessage === 'function') {
+              client.postMessage({ type: 'SW_ACTIVATED', buildId: SW_BUILD_ID });
+            }
+          }
+        }
+      }),
   );
 });
 
@@ -334,6 +359,16 @@ self.addEventListener('message', (event) => {
 
   if (data.type === 'SKIP_WAITING') {
     self.skipWaiting();
+    return;
+  }
+
+  if (data.type === 'GET_BUILD_ID') {
+    const payload = { type: 'SW_BUILD_ID', buildId: SW_BUILD_ID };
+    if (event.ports && event.ports[0] && typeof event.ports[0].postMessage === 'function') {
+      event.ports[0].postMessage(payload);
+    } else if (event.source && typeof event.source.postMessage === 'function') {
+      event.source.postMessage(payload);
+    }
     return;
   }
 

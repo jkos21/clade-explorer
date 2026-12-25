@@ -343,5 +343,7 @@ describe('R4 Compliance: AboutProvenanceSheet', () => {
       assert.ok(html.includes(host), `AboutProvenanceSheet missing host ${host}`);
     }
     assert.ok(html.includes('https://api.opentreeoflife.org/v3/tree_of_life/mrca'));
+    assert.ok(html.includes('data-testid="refresh_app_button"'));
+    assert.ok(html.includes('data-testid="clear_local_cache_button"'));
   });
 });

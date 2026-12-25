@@ -14,10 +14,13 @@ import {
   SW_MAX_API_CACHE_ENTRIES,
   SW_MEDIA_CACHE_NAME,
   SW_SHELL_CACHE_NAME,
+  SW_UNSTAMPED_BUILD_ID,
   classifyServiceWorkerRequest,
   computeCacheEvictionCount,
   extractAssetUrlsFromHtml,
   isCacheableResponse,
+  isStampedBuildId,
+  resolveShellCacheName,
   selectStaleCacheNames,
 } from '../src/services/serviceWorkerPolicy.ts';
 
@@ -257,6 +260,29 @@ describe('Service Worker Policy Helpers', () => {
       ]),
       ['clade-explorer-shell-v0', 'clade-explorer-old'],
     );
+    assert.equal(isStampedBuildId(SW_UNSTAMPED_BUILD_ID), false);
+    assert.equal(isStampedBuildId(''), false);
+    assert.equal(isStampedBuildId('a1b2c3d4e5f6'), true);
+    assert.equal(resolveShellCacheName(SW_UNSTAMPED_BUILD_ID), 'clade-explorer-shell-v2');
+    assert.equal(resolveShellCacheName('a1b2c3d4e5f6'), 'clade-explorer-shell-v2-a1b2c3d4e5f6');
+    assert.deepEqual(
+      selectStaleCacheNames(
+        [
+          'clade-explorer-shell-v2-a1b2c3d4e5f6',
+          'clade-explorer-shell-v2-oldhash',
+          'clade-explorer-shell-v1',
+          'clade-explorer-sci-api-v1',
+          SW_API_CACHE_NAME,
+          SW_MEDIA_CACHE_NAME,
+        ],
+        ['clade-explorer-shell-v2-a1b2c3d4e5f6', SW_API_CACHE_NAME, SW_MEDIA_CACHE_NAME],
+      ),
+      [
+        'clade-explorer-shell-v2-oldhash',
+        'clade-explorer-shell-v1',
+        'clade-explorer-sci-api-v1',
+      ],
+    );
     assert.equal(SW_CURRENT_CACHES.length, 3);
     assert.equal(computeCacheEvictionCount(125, 120), 5);
     assert.equal(computeCacheEvictionCount(120, 120), 0);
@@ -293,9 +319,10 @@ function makeMockResponse(
   };
 }
 
-function createSwHarness() {
+function createSwHarness(options?: { buildId?: string }) {
   const store = new Map<string, Map<string, MockResponse>>();
   const listeners = new Map<string, Array<(event: unknown) => void>>();
+  const clientMessages: unknown[] = [];
   let skipWaitingCalled = false;
   let clientsClaimCalled = false;
 
@@ -371,6 +398,15 @@ function createSwHarness() {
         clientsClaimCalled = true;
         return Promise.resolve();
       },
+      async matchAll() {
+        return [
+          {
+            postMessage(msg: unknown) {
+              clientMessages.push(msg);
+            },
+          },
+        ];
+      },
     },
   };
 
@@ -392,13 +428,17 @@ function createSwHarness() {
     fetch: (input: string | { url: string }, init?: RequestInit) => fetchImpl(input, init),
   });
 
-  const swSource = readFileSync(resolve(PUBLIC_DIR, 'sw.js'), 'utf8');
+  const rawSwSource = readFileSync(resolve(PUBLIC_DIR, 'sw.js'), 'utf8');
+  const swSource = options?.buildId
+    ? rawSwSource.replaceAll(SW_UNSTAMPED_BUILD_ID, options.buildId)
+    : rawSwSource;
   vm.runInContext(swSource, context, { filename: 'public/sw.js' });
 
   return {
     store,
     caches,
     swSource,
+    clientMessages,
     setFetchImpl(
       fn: (input: string | { url: string }, init?: RequestInit) => Promise<MockResponse>,
     ) {
@@ -415,11 +455,15 @@ function createSwHarness() {
       }
       await Promise.all(promises);
     },
-    async dispatchMessage(data: unknown) {
+    async dispatchMessage(
+      data: unknown,
+      ports: Array<{ postMessage: (msg: unknown) => void }> = [],
+    ) {
       const promises: Promise<unknown>[] = [];
       for (const handler of listeners.get('message') ?? []) {
         handler({
           data,
+          ports,
           waitUntil(p: Promise<unknown>) {
             promises.push(p);
           },
@@ -571,5 +615,58 @@ describe('public/sw.js Runtime Integration (VM)', () => {
     assert.equal(harness.store.has(SW_API_CACHE_NAME), false);
     assert.equal(harness.store.has(SW_MEDIA_CACHE_NAME), false);
     assert.equal(harness.store.has(SW_SHELL_CACHE_NAME), true);
+  });
+
+  test('build-stamped SW revalidates navigations with no-cache, reports buildId, and prunes old shell caches', async () => {
+    const stampedId = 'f00dbabe1234';
+    const harness = createSwHarness({ buildId: stampedId });
+    const stampedShell = resolveShellCacheName(stampedId);
+    const navInits: Array<RequestInit | undefined> = [];
+
+    harness.setFetchImpl(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.url;
+      if (url.startsWith(`${APP_ORIGIN}/`) || url === '/index.html' || url === '/') {
+        navInits.push(init);
+        return makeMockResponse('<!doctype html><html><body>new</body></html>', 200, 'basic');
+      }
+      return makeMockResponse('ok', 200, 'basic');
+    });
+
+    await harness.dispatchLifecycle('install');
+    assert.ok(harness.store.has(stampedShell));
+
+    // Seed old build-stamped shell, unstamped v2 shell, and active v2 API cache
+    harness.store.set('clade-explorer-shell-v2-oldbuild0000', new Map([['old', makeMockResponse('old')]]));
+    harness.store.set('clade-explorer-shell-v2', new Map([['old', makeMockResponse('old')]]));
+    harness.store.set(SW_API_CACHE_NAME, new Map([['https://api.gbif.org/v1/species/1', makeMockResponse('{}', 200, 'cors')]]));
+
+    await harness.dispatchLifecycle('activate');
+    assert.equal(harness.store.has('clade-explorer-shell-v2-oldbuild0000'), false);
+    assert.equal(harness.store.has('clade-explorer-shell-v2'), false);
+    assert.equal(harness.store.has(stampedShell), true);
+    assert.equal(harness.store.has(SW_API_CACHE_NAME), true);
+    assert.deepEqual(JSON.parse(JSON.stringify(harness.clientMessages)), [
+      { type: 'SW_ACTIVATED', buildId: stampedId },
+    ]);
+
+    // GET_BUILD_ID responds over ports[0]
+    const replies: unknown[] = [];
+    await harness.dispatchMessage({ type: 'GET_BUILD_ID' }, [
+      { postMessage: (msg) => replies.push(msg) },
+    ]);
+    assert.deepEqual(JSON.parse(JSON.stringify(replies)), [
+      { type: 'SW_BUILD_ID', buildId: stampedId },
+    ]);
+
+    // Navigation requests force cache: 'no-cache'
+    navInits.length = 0;
+    const navResult = await harness.dispatchFetch({
+      url: `${APP_ORIGIN}/?taxon=homo-sapiens`,
+      method: 'GET',
+      mode: 'navigate',
+    });
+    assert.equal(navResult.intercepted, true);
+    assert.equal(navResult.response?.bodyText, '<!doctype html><html><body>new</body></html>');
+    assert.equal(navInits[0]?.cache, 'no-cache');
   });
 });

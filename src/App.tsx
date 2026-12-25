@@ -1,4 +1,4 @@
-import type { ReactElement } from 'react';
+import { useRef, useState, type ReactElement, type TouchEvent } from 'react';
 import { ExploreStage } from './components/explore/ExploreStage.tsx';
 import { FieldGuideScreen } from './components/fieldguide/FieldGuideScreen.tsx';
 import { WhosCloserGameScreen } from './components/game/WhosCloserGameScreen.tsx';
@@ -10,10 +10,84 @@ import { AboutProvenanceSheet } from './components/sheets/AboutProvenanceSheet.t
 import { LineageCladogramSheet } from './components/sheets/LineageCladogramSheet.tsx';
 import { PaleoMapSheet } from './components/sheets/PaleoMapSheet.tsx';
 import { BottomModeDock } from './components/shell/BottomModeDock.tsx';
+import { refreshAppVersion } from './services/registerServiceWorker.ts';
 import { useCladeExplorerController } from './state/useCladeExplorerController.ts';
+
+const PULL_REFRESH_START_PX = 18;
+const PULL_REFRESH_TRIGGER_PX = 56;
+const PULL_REFRESH_MAX_PX = 96;
 
 export function App(): ReactElement {
   const controller = useCladeExplorerController();
+  const mainViewportRef = useRef<HTMLElement | null>(null);
+  const pullStateRef = useRef<{ startX: number; startY: number; active: boolean }>({
+    startX: 0,
+    startY: 0,
+    active: false,
+  });
+  const [pullDistance, setPullDistance] = useState(0);
+  const [isRefreshingApp, setIsRefreshingApp] = useState(false);
+
+  const handleTouchStart = (event: TouchEvent<HTMLElement>): void => {
+    if (controller.activeSheet !== null || isRefreshingApp) return;
+    const viewport = mainViewportRef.current;
+    if (!viewport || viewport.scrollTop > 0 || event.touches.length !== 1) {
+      pullStateRef.current.active = false;
+      return;
+    }
+    const target = event.target as HTMLElement | null;
+    if (
+      target &&
+      typeof target.closest === 'function' &&
+      target.closest('input, textarea, select, [data-section="sisters"]')
+    ) {
+      pullStateRef.current.active = false;
+      return;
+    }
+    const touch = event.touches[0];
+    if (!touch) return;
+    pullStateRef.current = {
+      startX: touch.clientX,
+      startY: touch.clientY,
+      active: true,
+    };
+  };
+
+  const handleTouchMove = (event: TouchEvent<HTMLElement>): void => {
+    if (!pullStateRef.current.active || isRefreshingApp) return;
+    const viewport = mainViewportRef.current;
+    const touch = event.touches[0];
+    if (!viewport || !touch || viewport.scrollTop > 0) {
+      pullStateRef.current.active = false;
+      if (pullDistance !== 0) setPullDistance(0);
+      return;
+    }
+    const dy = touch.clientY - pullStateRef.current.startY;
+    const dx = touch.clientX - pullStateRef.current.startX;
+    if (dy > PULL_REFRESH_START_PX && dy > Math.abs(dx) * 1.5) {
+      const damped = Math.min(
+        PULL_REFRESH_MAX_PX,
+        Math.round((dy - PULL_REFRESH_START_PX) * 0.65),
+      );
+      setPullDistance(damped);
+    } else if (pullDistance !== 0) {
+      setPullDistance(0);
+    }
+  };
+
+  const handleTouchEnd = (): void => {
+    if (!pullStateRef.current.active) return;
+    pullStateRef.current.active = false;
+    if (pullDistance >= PULL_REFRESH_TRIGGER_PX && !isRefreshingApp) {
+      setIsRefreshingApp(true);
+      setPullDistance(0);
+      void refreshAppVersion();
+      return;
+    }
+    if (pullDistance !== 0) {
+      setPullDistance(0);
+    }
+  };
 
   const showDesktopInlinePaleoMap =
     controller.activeMode === 'explore' &&
@@ -45,7 +119,32 @@ export function App(): ReactElement {
         onOpenAboutSheet={() => controller.openSheet('about')}
       />
 
-      <main className="app-main-viewport" id="main-viewport">
+      {(pullDistance > 0 || isRefreshingApp) && (
+        <div
+          className={`pull-refresh-pill${
+            pullDistance >= PULL_REFRESH_TRIGGER_PX || isRefreshingApp ? ' is-ready' : ''
+          }`}
+          role="status"
+          aria-live="polite"
+          data-testid="pull_to_refresh_indicator"
+        >
+          {isRefreshingApp
+            ? '↻ Checking for latest version…'
+            : pullDistance >= PULL_REFRESH_TRIGGER_PX
+              ? '↑ Release to refresh app'
+              : '↓ Pull down to refresh'}
+        </div>
+      )}
+
+      <main
+        ref={mainViewportRef}
+        className="app-main-viewport"
+        id="main-viewport"
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+        onTouchCancel={handleTouchEnd}
+      >
         <div className="app-stage-container">
           {controller.activeMode === 'explore' && (
             <ExploreStage
@@ -261,6 +360,9 @@ export function App(): ReactElement {
           allowedHosts={controller.allowedHosts}
           seedTaxonCount={controller.seedTaxonCount}
           absorbedTaxonCount={controller.absorbedTaxonCount}
+          onRefreshApp={() => {
+            void refreshAppVersion();
+          }}
           onClearCache={controller.clearLocalCache}
           onDismiss={controller.dismissSheet}
         />

@@ -7,6 +7,7 @@ export interface AboutProvenanceSheetProps {
   allowedHosts?: readonly string[];
   seedTaxonCount: number;
   absorbedTaxonCount: number;
+  onRefreshApp?: () => void;
   onClearCache: () => void;
   onDismiss: () => void;
 }
@@ -16,6 +17,7 @@ export function AboutProvenanceSheet({
   allowedHosts,
   seedTaxonCount,
   absorbedTaxonCount,
+  onRefreshApp,
   onClearCache,
   onDismiss,
 }: AboutProvenanceSheetProps): ReactElement {
@@ -353,24 +355,51 @@ export function AboutProvenanceSheet({
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={onClearCache}
-                data-testid="clear_local_cache_button"
-                style={{
-                  minHeight: '48px',
-                  padding: '0 14px',
-                  borderRadius: '12px',
-                  border: '1px solid var(--extinct-text, #be123c)',
-                  backgroundColor: 'var(--extinct-bg, rgba(244, 63, 94, 0.12))',
-                  color: 'var(--extinct-text, #be123c)',
-                  fontWeight: 800,
-                  fontSize: '0.8rem',
-                  cursor: 'pointer',
-                }}
-              >
-                Clear Local Cache
-              </button>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (onRefreshApp) {
+                      onRefreshApp();
+                    } else if (typeof window !== 'undefined') {
+                      window.location.reload();
+                    }
+                  }}
+                  data-testid="refresh_app_button"
+                  style={{
+                    minHeight: '48px',
+                    padding: '0 14px',
+                    borderRadius: '12px',
+                    border: '1px solid var(--bio-primary, #047857)',
+                    backgroundColor: 'var(--bio-primary-container, #d1fae5)',
+                    color: 'var(--bio-on-primary-container, #064e3b)',
+                    fontWeight: 800,
+                    fontSize: '0.8rem',
+                    cursor: 'pointer',
+                  }}
+                >
+                  ↻ Refresh App
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onClearCache}
+                  data-testid="clear_local_cache_button"
+                  style={{
+                    minHeight: '48px',
+                    padding: '0 14px',
+                    borderRadius: '12px',
+                    border: '1px solid var(--extinct-text, #be123c)',
+                    backgroundColor: 'var(--extinct-bg, rgba(244, 63, 94, 0.12))',
+                    color: 'var(--extinct-text, #be123c)',
+                    fontWeight: 800,
+                    fontSize: '0.8rem',
+                    cursor: 'pointer',
+                  }}
+                >
+                  Clear Local Cache
+                </button>
+              </div>
             </div>
 
             {provenanceLedger.length === 0 ? (
