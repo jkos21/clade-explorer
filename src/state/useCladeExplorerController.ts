@@ -65,7 +65,8 @@ const STORAGE_KEY_DISCOVERED = 'clade_explorer_discovered_v1';
 const STORAGE_KEY_BOOKMARKED = 'clade_explorer_bookmarked_v1';
 const STORAGE_KEY_ABSORBED = 'clade_explorer_absorbed_taxa_v2';
 const LEGACY_STORAGE_KEY_ABSORBED_V1 = 'clade_explorer_absorbed_taxa_v1';
-const STORAGE_KEY_THUMBNAILS = 'clade_explorer_thumbnails_v1';
+const STORAGE_KEY_THUMBNAILS = 'clade_explorer_thumbnails_v2';
+const LEGACY_STORAGE_KEY_THUMBNAILS_V1 = 'clade_explorer_thumbnails_v1';
 
 const DEFAULT_DISCOVERED_IDS: readonly string[] = [
   'luca',
@@ -1432,6 +1433,7 @@ export function useCladeExplorerController(): CladeExplorerController {
       try {
         window.localStorage.removeItem(STORAGE_KEY_ABSORBED);
         window.localStorage.removeItem(LEGACY_STORAGE_KEY_ABSORBED_V1);
+        window.localStorage.removeItem(LEGACY_STORAGE_KEY_THUMBNAILS_V1);
         window.localStorage.removeItem(STORAGE_KEY_THUMBNAILS);
       } catch {
         // Ignore storage errors

@@ -127,7 +127,11 @@ export function SpeciesSpotlightCard(props: SpeciesSpotlightCardProps): ReactEle
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                     <path d="M3 18h4l4-10 4 6 4-8h2" />
                   </svg>
-                  <span>{stepCountToLuca} steps from LUCA</span>
+                  <span>
+                    {taxon.id === 'luca' || stepCountToLuca === 0
+                      ? 'Origin at LUCA'
+                      : `${stepCountToLuca} ${stepCountToLuca === 1 ? 'step' : 'steps'} from LUCA`}
+                  </span>
                 </button>
               </div>
 
@@ -261,7 +265,7 @@ export function SpeciesSpotlightCard(props: SpeciesSpotlightCardProps): ReactEle
                   </svg>
                   <span>
                     {taxon.geologicalPeriod.trim()
-                      ? `PaleoMap • ${taxon.geologicalPeriod}`
+                      ? `PaleoMap • ${taxon.geologicalPeriod.replace(/\s*\([^)]*\)/g, '').trim()}`
                       : 'Open PaleoMap'}
                   </span>
                 </button>

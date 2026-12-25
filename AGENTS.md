@@ -13,7 +13,7 @@
         1. `MrcaCompareModal` (interactive Organism A vs B MRCA finder + live **Open Tree of Life v3** synthetic MRCA verification).
         1. `LineageCladogramSheet` (full ancestry chain from LUCA to focal taxon).
         1. `PaleoMapSheet` (equirectangular paleogeographic atlas with offline continental outlines, GPlates coastline vectors, PBDB `paleolat`/`paleolng` fossil localities, and `4,200 Ma` $\rightarrow$ `0 Ma` chronological scrubber; also toggleable as an inline desktop `>= 1100px` side panel alongside `ExploreStage`).
-        1. `AboutProvenanceSheet` (educational/no-warranty/wildlife-safety disclaimers, privacy notice, MIT & third-party licensing, 13-host allowlist, and live `ScientificProvenanceEntry` ledger with cache reset).
+        1. `AboutProvenanceSheet` (educational/no-warranty/wildlife-safety disclaimers, privacy notice, MIT & third-party licensing, 14-host allowlist, and live `ScientificProvenanceEntry` ledger with cache reset).
     1. **Locked Viewport Shell (`100dvh`)**: Lock `.app-shell` to `height: 100dvh; max-height: 100dvh; overflow: hidden;` with safe-area insets (`viewport-fit=cover`) so `.app-main-viewport` (`min-height: 0; overflow-y: auto`) scrolls cleanly while `BottomModeDock` stays pinned.
     1. **Left-to-Right Chronological Timeline (`4,200 Ma` $\rightarrow$ `0 Ma`) & Paleogeography Sync**: Keep timeline scrubbing in `PaleoMapSheet` with `4,200 Ma` on the far left (`0`) and `0 Ma` on the far right (`1000`), synchronized with `GeologicalPeriodFilter`, URL `?age=`/`?period=` state (`replaceState`), and `toCladeTemporalShape`.
     1. **Open-License Taxon Media (`SpeciesImage`)**: Every organism card and spotlight renders an immediate offline CC0 SVG silhouette (`CLS = 0`), hydrating open-license imagery (`WikimediaCommons` CC/PD `extmetadata`, `iNaturalist` `license_code != null`, `PhyloPic` CC0/CC-BY, or offline CC0 SVG archetypes from `src/data/taxonSilhouettes.ts`) with visible per-item license/attribution captions and `ExtinctionBadge` status (`Alive (Extant)` vs `Extinct`).
@@ -27,9 +27,9 @@
 
 ## 2. Security, Privacy & Observability Guardrails
 
-1. **Allowlisted Scientific Endpoints Only (13 HTTPS Hosts)**: Every external `fetch` call must route through `auditedScientificFetch` in `src/services/scientificApiClient.ts` (never sending custom `User-Agent` headers, always adding `origin=*` on MediaWiki calls), enforcing `ALLOWED_SCIENTIFIC_HOSTS`:
+1. **Allowlisted Scientific Endpoints Only (14 HTTPS Hosts)**: Every external `fetch` call must route through `auditedScientificFetch` in `src/services/scientificApiClient.ts` (never sending custom `User-Agent` headers, always adding `origin=*` on MediaWiki calls), enforcing `ALLOWED_SCIENTIFIC_HOSTS`:
     1. **9 API Hosts**: `api.inaturalist.org`, `api.gbif.org`, `en.wikipedia.org`, `commons.wikimedia.org`, `paleobiodb.org`, `api.opentreeoflife.org`, `gws.gplates.org`, `api.phylopic.org`, `macrostrat.org`
-    1. **4 Media CDN Hosts**: `upload.wikimedia.org`, `images.phylopic.org`, `inaturalist-open-data.s3.amazonaws.com`, `static.inaturalist.org`
+    1. **5 Media CDN Hosts**: `upload.wikimedia.org`, `thumb.wikimedia.org`, `images.phylopic.org`, `inaturalist-open-data.s3.amazonaws.com`, `static.inaturalist.org`
 1. **Zero Telemetry or Third-Party Scripts**: Never add analytics, external font CDNs, tracking pixels, cookies, accounts, AI calls, or unverified third-party scripts to `index.html` or `package.json`.
 1. **Full Provenance & Troubleshooting Log**: Every API response or cached fallback must emit a structured `ScientificProvenanceEntry` inspectable in `AboutProvenanceSheet` (`?sheet=about`).
 

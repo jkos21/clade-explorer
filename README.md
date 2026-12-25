@@ -19,7 +19,7 @@
 - **MRCA Comparator:** Dual-organism divergence finder comparing shared LUCA ancestry paths and branching splits, with optional live **Open Tree of Life v3** synthetic MRCA verification.
 - **Lineage Cladogram:** Full step-by-step ancestry rail from LUCA to the focal taxon.
 - **2D Paleogeographic Atlas (`4,200 Ma → 0 Ma`):** Equirectangular atlas with offline continental outlines, live **GPlates** tectonic coastline reconstructions, **PBDB** fossil `paleolat`/`paleolng` localities, and URL-synced age/period scrubbing.
-- **About & Live Provenance Ledger:** Educational/no-warranty/wildlife-safety disclaimers, privacy disclosure, MIT & third-party licensing, the 13-host allowlist, and a live `ScientificProvenanceEntry` audit log with one-click cache reset.
+- **About & Live Provenance Ledger:** Educational/no-warranty/wildlife-safety disclaimers, privacy disclosure, MIT & third-party licensing, the 14-host allowlist, and a live `ScientificProvenanceEntry` audit log with one-click cache reset.
 
 ---
 
@@ -27,17 +27,17 @@
 
 - **Installable & Offline-Ready:** Ships with a Web App Manifest (`public/manifest.webmanifest`), first-party MIT icons, notched safe-area insets, and a zero-dependency Service Worker (`public/sw.js`) that precaches the app shell and hashed `/assets/*` bundles. All 146 curated seed and fossil taxa, 6 tours, 14 leaps, 12 challenges, offline PaleoMap outlines, and CC0 SVG silhouettes work completely offline.
 - **Zero Backend / Zero Tracking:** There is no custom application server, database, account system, cookie, analytics/tracking script, or personal data (PII) collection. Discovery progress, bookmarks, game score/streak, and bounded cached taxa/thumbnails stay exclusively in your browser's local storage and Service Worker caches.
-- **Direct Scientific API Transparency:** When you search or resolve taxa online, your browser **contacts the 13 allowlisted public scientific API and media CDN hosts directly** (those external services receive standard HTTP request metadata such as your visitor IP address). Requests honor debouncing, timeouts, and local caching. Use **Clear Local Cache** inside **About & Provenance** (`?sheet=about`) at any time to purge cached scientific data.
+- **Direct Scientific API Transparency:** When you search or resolve taxa online, your browser **contacts the 14 allowlisted public scientific API and media CDN hosts directly** (those external services receive standard HTTP request metadata such as your visitor IP address). Requests honor debouncing, timeouts, and local caching. Use **Clear Local Cache** inside **About & Provenance** (`?sheet=about`) at any time to purge cached scientific data.
 
 ---
 
-## Strict 13-Host Scientific Allowlist & Attributions
+## Strict 14-Host Scientific Allowlist & Attributions
 
 Every external `fetch` routes through [`src/services/scientificApiClient.ts`](./src/services/scientificApiClient.ts) and is enforced by the Content Security Policy in [`index.html`](./index.html). Third-party taxonomic records, fossil occurrences, maps, and media remain the property of their respective creators and repositories:
 
 - **iNaturalist** (`api.inaturalist.org`, `inaturalist-open-data.s3.amazonaws.com`, `static.inaturalist.org`): Open-licensed photos only (CC0, CC-BY, CC-BY-NC; All-Rights-Reserved photos with null license are excluded).
 - **GBIF Backbone Taxonomy** (`api.gbif.org`): Taxonomic hierarchy & nomenclature (CC0 / CC-BY).
-- **Wikipedia & Wikimedia Commons** (`en.wikipedia.org`, `commons.wikimedia.org`, `upload.wikimedia.org`): Encyclopedic summaries and media with extracted `extmetadata` artist & license tags (CC BY-SA / Public Domain).
+- **Wikipedia & Wikimedia Commons** (`en.wikipedia.org`, `commons.wikimedia.org`, `upload.wikimedia.org`, `thumb.wikimedia.org`): Encyclopedic summaries and media with extracted `extmetadata` artist & license tags (CC BY-SA / Public Domain).
 - **Paleobiology Database (PBDB v1.2)** (`paleobiodb.org`): Stratigraphic ranges & fossil paleocoordinates (CC BY 4.0).
 - **Open Tree of Life (OTOL v3)** (`api.opentreeoflife.org`): Synthetic tree MRCA & TNRS verification (CC0).
 - **GPlates Web Service & Macrostrat** (`gws.gplates.org`, `macrostrat.org`): Plate coastline reconstructions & chronostratigraphy (CC BY 4.0).
@@ -59,10 +59,10 @@ Clade Explorer is provided strictly for **educational and informational purposes
 
 ```text
 clade-explorer/
-├── index.html                        # Entry HTML with strict 13-host CSP & PWA meta tags
+├── index.html                        # Entry HTML with strict 14-host CSP & PWA meta tags
 ├── public/
 │   ├── manifest.webmanifest          # Standalone installable PWA manifest & shortcuts
-│   ├── sw.js                         # Zero-dependency offline Service Worker (13-host bounded SWR)
+│   ├── sw.js                         # Zero-dependency offline Service Worker (14-host bounded SWR)
 │   ├── favicon.svg                   # First-party vector icon
 │   ├── apple-touch-icon.png          # 180×180 iOS home-screen icon
 │   └── icons/                        # 192×192, 512×512, maskable 512×512, and SVG icons
@@ -75,7 +75,7 @@ clade-explorer/
 │   │   └── useCladeExplorerController.ts
 │   ├── components/                   # Explore, Journeys, Game, Field Guide, Modals, Sheets, Badges
 │   ├── domain/                       # Pure taxonomy, extinction inference, geochronology, URL codec
-│   ├── services/                     # 13-host API client, online repo, thumbnails, SW policy
+│   ├── services/                     # 14-host API client, online repo, thumbnails, SW policy
 │   ├── data/                         # 146 seed/fossil taxa, journeys, leaps, challenges, silhouettes
 │   └── styles/mobileTheme.css        # Accessible dark/light tokens, safe-area insets, >=48px targets
 ├── tests/                            # Native node:test suite (domain, render, SW, hygiene)

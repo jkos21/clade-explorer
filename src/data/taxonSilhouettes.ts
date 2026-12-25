@@ -11,8 +11,7 @@ import type { CladeNode, TaxonMediaThumbnail } from '../types/lineage.ts';
 
 function toSvgDataUri(svgInner: string, accentColor = '#38bdf8'): string {
   const raw = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
-    <rect width="64" height="64" rx="12" fill="#0b1526"/>
-    <circle cx="32" cy="32" r="26" fill="${accentColor}" fill-opacity="0.12" stroke="${accentColor}" stroke-opacity="0.35" stroke-width="1.2"/>
+    <circle cx="32" cy="32" r="27" fill="${accentColor}" fill-opacity="0.14" stroke="${accentColor}" stroke-opacity="0.38" stroke-width="1.2"/>
     <g fill="${accentColor}" stroke="${accentColor}" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round">
       ${svgInner}
     </g>
@@ -23,9 +22,15 @@ function toSvgDataUri(svgInner: string, accentColor = '#38bdf8'): string {
 export type ArchetypeKey =
   | 'microbe'
   | 'trilobite'
+  | 'insect'
+  | 'plant'
+  | 'conifer'
+  | 'fungus'
   | 'fish'
   | 'tetrapod'
   | 'synapsid'
+  | 'xenarthran'
+  | 'cetacean'
   | 'mammal'
   | 'primate'
   | 'proboscidean'
@@ -59,6 +64,47 @@ const ARCHETYPE_SVGS: Record<ArchetypeKey, { svg: string; label: string }> = {
       <line x1="22" y1="40" x2="42" y2="40"/>
       <path d="M24 19 Q18 12 14 15" fill="none" stroke-width="1.5"/>
       <path d="M40 19 Q46 12 50 15" fill="none" stroke-width="1.5"/>
+    `,
+  },
+  insect: {
+    label: 'CC0 Hexapod / Winged Insect Silhouette Vector',
+    svg: `
+      <ellipse cx="29" cy="34" rx="8" ry="11" fill-opacity="0.48"/>
+      <circle cx="29" cy="21" r="4.2" fill-opacity="0.65"/>
+      <path d="M35 28 Q47 16 53 23 Q49 32 37 32 Z" fill-opacity="0.28"/>
+      <path d="M36 33 Q47 31 49 38 Q41 42 35 37 Z" fill-opacity="0.22"/>
+      <path d="M23 28 Q12 18 14 27 Q18 33 23 32" fill-opacity="0.2"/>
+      <line x1="23" y1="31" x2="35" y2="31" stroke="#0f172a" stroke-opacity="0.45" stroke-width="1.4"/>
+      <line x1="22" y1="36" x2="36" y2="36" stroke="#0f172a" stroke-opacity="0.45" stroke-width="1.4"/>
+      <path d="M27 17 L23 11 M31 17 L35 11" fill="none" stroke-width="1.4"/>
+    `,
+  },
+  plant: {
+    label: 'CC0 Vascular Plant / Fan Leaf Silhouette Vector',
+    svg: `
+      <path d="M32 50 L32 34" fill="none" stroke-width="2.4"/>
+      <path d="M32 36 C17 33 13 19 21 14 C27 10 31 16 32 22 C33 16 37 10 43 14 C51 19 47 33 32 36 Z" fill-opacity="0.38"/>
+      <path d="M32 35 L22 20 M32 35 L27 17 M32 35 L37 17 M32 35 L42 20" fill="none" stroke-width="1.1"/>
+    `,
+  },
+  conifer: {
+    label: 'CC0 Conifer / Giant Sequoia Tree Silhouette Vector',
+    svg: `
+      <rect x="29" y="42" width="6" height="10" rx="1" fill-opacity="0.72"/>
+      <polygon points="32,10 21,26 43,26" fill-opacity="0.5"/>
+      <polygon points="32,19 18,35 46,35" fill-opacity="0.42"/>
+      <polygon points="32,28 15,44 49,44" fill-opacity="0.38"/>
+    `,
+  },
+  fungus: {
+    label: 'CC0 Basidiomycete / Mushroom Sporocarp Vector',
+    svg: `
+      <path d="M14 31 Q14 15 32 15 Q50 15 50 31 Z" fill-opacity="0.48"/>
+      <ellipse cx="32" cy="31" rx="18" ry="3.5" fill-opacity="0.24"/>
+      <rect x="27" y="31" width="10" height="18" rx="3" fill-opacity="0.42"/>
+      <circle cx="23" cy="23" r="2.2" fill="#0f172a" fill-opacity="0.45"/>
+      <circle cx="33" cy="20" r="2" fill="#0f172a" fill-opacity="0.45"/>
+      <circle cx="41" cy="24" r="2.1" fill="#0f172a" fill-opacity="0.45"/>
     `,
   },
   fish: {
@@ -98,6 +144,24 @@ const ARCHETYPE_SVGS: Record<ArchetypeKey, { svg: string; label: string }> = {
       <path d="M11 36 Q25 32 42 37 L53 41 L41 40 L15 40 Z" fill-opacity="0.5"/>
       <line x1="20" y1="40" x2="19" y2="48" stroke-width="2.2"/>
       <line x1="36" y1="40" x2="37" y2="48" stroke-width="2.2"/>
+    `,
+  },
+  xenarthran: {
+    label: 'CC0 Arboreal Xenarthran / Sloth Silhouette Vector',
+    svg: `
+      <line x1="10" y1="22" x2="54" y2="22" stroke-width="2.5" stroke-opacity="0.55"/>
+      <path d="M22 33 Q32 28 43 32 Q46 39 39 42 Q28 45 20 39 Q17 35 22 33 Z" fill-opacity="0.48"/>
+      <circle cx="20" cy="33" r="4.2" fill-opacity="0.55"/>
+      <path d="M24 31 L22 22 M39 31 L42 22" fill="none" stroke-width="2.6"/>
+      <path d="M22 22 Q20 19 24 19 M42 22 Q40 19 44 19" fill="none" stroke-width="1.6"/>
+    `,
+  },
+  cetacean: {
+    label: 'CC0 Cetacean / Baleen Whale Silhouette Vector',
+    svg: `
+      <path d="M10 34 Q18 24 36 27 Q45 29 50 32 L55 26 L53 33 L55 40 L50 35 Q40 39 24 39 Q13 39 10 34 Z" fill-opacity="0.46"/>
+      <path d="M24 36 L20 45 L30 38 Z" fill-opacity="0.62"/>
+      <circle cx="17" cy="32.5" r="1.4" fill="#0f172a" fill-opacity="0.45"/>
     `,
   },
   mammal: {
@@ -224,6 +288,67 @@ export function inferArchetypeForClade(
   ) {
     return 'theropod';
   }
+  if (hay.includes('ginkgo')) {
+    return 'plant';
+  }
+  if (
+    hay.includes('sequoia') ||
+    hay.includes('pinophyta') ||
+    hay.includes('conifer') ||
+    hay.includes('gymnosperm') ||
+    hay.includes('pinus')
+  ) {
+    return 'conifer';
+  }
+  if (
+    hay.includes('amanita') ||
+    hay.includes('fungi') ||
+    hay.includes('basidiomycota') ||
+    hay.includes('ascomycota') ||
+    hay.includes('mycota') ||
+    hay.includes('mushroom')
+  ) {
+    return 'fungus';
+  }
+  if (
+    hay.includes('ginkgo') ||
+    hay.includes('arabidopsis') ||
+    hay.includes('angiosperm') ||
+    hay.includes('archaeplastida') ||
+    hay.includes('viridiplantae') ||
+    hay.includes('embryophyta') ||
+    hay.includes('tracheophyta') ||
+    hay.includes('spermatophyta') ||
+    hay.includes('magnoliophyta') ||
+    hay.includes('plant')
+  ) {
+    return 'plant';
+  }
+  if (
+    hay.includes('balaenoptera') ||
+    hay.includes('cetacea') ||
+    hay.includes('whale') ||
+    hay.includes('delphin')
+  ) {
+    return 'cetacean';
+  }
+  if (
+    hay.includes('bradypus') ||
+    hay.includes('choloepus') ||
+    hay.includes('xenarthra') ||
+    hay.includes('pilosa') ||
+    hay.includes('folivora') ||
+    hay.includes('megather') ||
+    hay.includes('megalonyx') ||
+    hay.includes('mylodon') ||
+    hay.includes('thalassocnus') ||
+    hay.includes('nothrotheriops') ||
+    hay.includes('eremotherium') ||
+    hay.includes('cingulata') ||
+    hay.includes('vermilingua')
+  ) {
+    return 'xenarthran';
+  }
   if (
     hay.includes('mammalia') ||
     hay.includes('theria') ||
@@ -288,6 +413,17 @@ export function inferArchetypeForClade(
     hay.includes('haikouichthys')
   ) {
     return 'fish';
+  }
+  if (
+    hay.includes('apis') ||
+    hay.includes('insecta') ||
+    hay.includes('hexapoda') ||
+    hay.includes('hymenoptera') ||
+    hay.includes('coleoptera') ||
+    hay.includes('diptera') ||
+    hay.includes('lepidoptera')
+  ) {
+    return 'insect';
   }
   if (
     hay.includes('arthropoda') ||

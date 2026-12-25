@@ -225,6 +225,12 @@ describe('Parity Invariant #15: uiViewsAlwaysRenderExtinctionBadge', () => {
     );
     assert.ok(html.includes('Alive (Extant)'));
     assert.ok(html.includes('Extinct'));
+    assert.ok(html.includes('taxon-card-media'), 'Featured cards must use contained .taxon-card-media');
+    assert.ok(html.includes('taxon-rich-card'), 'Featured cards must use .taxon-rich-card');
+    assert.ok(html.includes('Modern Human'), 'Featured card must display common name');
+    assert.ok(html.includes('Homo sapiens'), 'Featured card must display scientific name');
+    assert.ok(html.includes('SPECIES'), 'Featured card must display rank tag');
+    assert.ok(html.includes('High globular braincase'), 'Featured card must display defining trait snippet');
   });
 
   test('4. FieldGuideScreen renders ExtinctionBadge and handles 0/0 PROTIST progress without NaN', () => {
@@ -309,7 +315,7 @@ describe('Parity Invariant #15: uiViewsAlwaysRenderExtinctionBadge', () => {
 });
 
 describe('R4 Compliance: AboutProvenanceSheet', () => {
-  test('renders educational/no-warranty/wildlife-safety/privacy/licensing disclaimers and all 13 hosts', () => {
+  test('renders educational/no-warranty/wildlife-safety/privacy/licensing disclaimers and all 14 hosts', () => {
     const html = renderToStaticMarkup(
       createElement(AboutProvenanceSheet, {
         provenanceLedger: [

@@ -23,7 +23,10 @@ import {
   auditedScientificFetch,
   fetchOtolSyntheticMrca as fetchOtolSyntheticMrcaGateway,
 } from './scientificApiClient.ts';
-import { isNonRepresentativeDiagramUrl } from './thumbnailService.ts';
+import {
+  isBundledLocalTaxonImageUrl,
+  isNonRepresentativeDiagramUrl,
+} from './thumbnailService.ts';
 
 export { isNonRepresentativeDiagramUrl };
 
@@ -92,6 +95,7 @@ interface GbifVernacularPayload {
 interface GbifSpeciesPayload {
   key?: number;
   usageKey?: number;
+  matchType?: string;
   canonicalName?: string;
   scientificName?: string;
   taxonomicStatus?: string;
@@ -227,6 +231,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function isAllowedMediaUrl(rawUrl: string): boolean {
   if (!rawUrl || isPlaceholderImageUrl(rawUrl) || isNonRepresentativeDiagramUrl(rawUrl)) {
     return false;
+  }
+  if (isBundledLocalTaxonImageUrl(rawUrl)) {
+    return true;
   }
   try {
     assertAllowedScientificMediaUrl(rawUrl);
@@ -2266,7 +2273,7 @@ export class OnlineTaxonomyService implements OnlineTaxonomyRepositoryContract {
         prop: 'pageimages',
         redirects: '1',
         piprop: 'original|thumbnail',
-        pithumbsize: '800',
+        pithumbsize: '500',
         format: 'json',
         origin: '*',
       });
@@ -2356,7 +2363,7 @@ export class OnlineTaxonomyService implements OnlineTaxonomyRepositoryContract {
         gsrlimit: '6',
         prop: 'imageinfo',
         iiprop: 'url|mime|extmetadata',
-        iiurlwidth: '800',
+        iiurlwidth: '500',
         format: 'json',
         origin: '*',
       });
@@ -2535,6 +2542,18 @@ export class OnlineTaxonomyService implements OnlineTaxonomyRepositoryContract {
         'CC0 1.0 (GBIF Backbone Taxonomy)',
         signal ? { signal } : undefined,
       );
+      const matchType = (data.matchType ?? '').toUpperCase();
+      const matchedName = (data.canonicalName || data.scientificName || '')
+        .trim()
+        .toLowerCase();
+      const requestedName = scientificName.trim().toLowerCase();
+      if (
+        matchType === 'NONE' ||
+        matchType === 'FUZZY' ||
+        (matchedName && !matchedName.startsWith(requestedName))
+      ) {
+        return null;
+      }
       const usageKey = data.usageKey ?? 0;
       if (usageKey > 0) {
         return (await this.fetchGbifSpeciesJson(usageKey, signal)) ?? data;
@@ -2831,6 +2850,14 @@ export class OnlineTaxonomyService implements OnlineTaxonomyRepositoryContract {
       if (excludeLower && cName.toLowerCase() === excludeLower) continue;
 
       const normKey = cName.toLowerCase();
+      if (
+        domain !== 'ROOT' &&
+        typeof cObj.kingdom === 'string' &&
+        cObj.kingdom.trim().length > 0 &&
+        mapKingdomToDomain(cObj.kingdom) !== domain
+      ) {
+        continue;
+      }
       const cRank = mapRank(cObj.rank ?? 'SPECIES');
       const existingSeed = this.db.findSeedByScientificName(cName);
       if (
@@ -2961,8 +2988,10 @@ export class OnlineTaxonomyService implements OnlineTaxonomyRepositoryContract {
     excludeSciName: string | undefined,
   ): void {
     const excludeLower = excludeSciName?.trim().toLowerCase();
+    let addedCount = 0;
     for (const [normKey, info] of pbdbChildren.entries()) {
       if (outMap.size >= 25) break;
+      if (isSibling && addedCount >= 6) break;
       if (!info.isExtinct || info.isHardInvalid || info.isSynonym) continue;
       if (outMap.has(normKey)) continue;
       if (excludeLower && normKey === excludeLower) continue;
@@ -3029,6 +3058,7 @@ export class OnlineTaxonomyService implements OnlineTaxonomyRepositoryContract {
         [parentSciName, info.scientificName],
       );
       outMap.set(normKey, node);
+      addedCount += 1;
     }
   }
 }

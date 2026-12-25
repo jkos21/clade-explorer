@@ -22,7 +22,8 @@ import {
 // OPEN-LICENSE THUMBNAIL RESOLVER (Wikipedia / Wikimedia + PhyloPic + CC0 SVG)
 // ============================================================================
 
-const STORAGE_KEY_THUMBNAILS = 'clade_explorer_thumbnails_v1';
+const STORAGE_KEY_THUMBNAILS = 'clade_explorer_thumbnails_v2';
+const LEGACY_STORAGE_KEY_THUMBNAILS_V1 = 'clade_explorer_thumbnails_v1';
 const THUMB_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7-day TTL for resolved thumbnails
 const MAX_LOCAL_STORAGE_THUMBS = 160;
 const MAX_MEMORY_THUMBS = 400;
@@ -289,6 +290,7 @@ interface StoredThumbnailEnvelope {
 function loadPersistedThumbnails(): void {
   try {
     if (typeof localStorage === 'undefined') return;
+    localStorage.removeItem(LEGACY_STORAGE_KEY_THUMBNAILS_V1);
     const raw = localStorage.getItem(STORAGE_KEY_THUMBNAILS);
     if (!raw) return;
     const parsed = JSON.parse(raw) as StoredThumbnailEnvelope | Record<string, TaxonMediaThumbnail>;
@@ -341,6 +343,7 @@ export function clearThumbnailCache(): void {
   pendingThumbnailPromises.clear();
   try {
     if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(LEGACY_STORAGE_KEY_THUMBNAILS_V1);
       localStorage.removeItem(STORAGE_KEY_THUMBNAILS);
     }
   } catch {
@@ -355,7 +358,40 @@ export function hasResolvedTaxonThumbnail(cladeId: string): boolean {
   return thumbnailMemoryCache.has(cladeId);
 }
 
+/**
+ * Returns true for safe same-origin bundled taxon asset paths (`/images/taxa/<name>.webp|png|jpg|jpeg|svg`).
+ */
+export function isBundledLocalTaxonImageUrl(url: string): boolean {
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.includes('..')) return false;
+  return /^\/images\/taxa\/[a-z0-9._-]+\.(?:webp|png|jpg|jpeg|svg)$/i.test(trimmed);
+}
+
+/**
+ * Returns true when a URL is served from an allowlisted Wikimedia media host
+ * (`upload.wikimedia.org` or `thumb.wikimedia.org`).
+ */
+function isWikimediaMediaHostUrl(url: string): boolean {
+  const trimmed = url.trim();
+  return (
+    trimmed.startsWith('https://upload.wikimedia.org/') ||
+    trimmed.startsWith('https://thumb.wikimedia.org/')
+  );
+}
+
+/**
+ * Rewrites deprecated `/thumb/.../800px-` Wikimedia thumbnail steps to the supported `/500px-` step.
+ */
+export function normalizeWikimediaThumbStepUrl(url: string): string {
+  const trimmed = url.trim();
+  if (!isWikimediaMediaHostUrl(trimmed)) return trimmed;
+  return trimmed.replace(/(\/thumb\/.+?)\/800px-/, '$1/500px-');
+}
+
 function inferMediaSourceFromUrl(imageUrl: string): TaxonMediaSource {
+  if (isBundledLocalTaxonImageUrl(imageUrl)) {
+    return 'WikimediaCommons';
+  }
   try {
     const parsed = new URL(imageUrl);
     if (parsed.hostname.includes('inaturalist')) return 'iNaturalist';
@@ -375,6 +411,7 @@ function toLegacyThumbSource(source: TaxonMediaSource): TaxonMediaThumbnail['sou
 function isAllowedRemoteOrDataUrl(imageUrl: string): boolean {
   if (isPlaceholderImageUrl(imageUrl)) return false;
   if (imageUrl.startsWith('data:image/svg+xml')) return true;
+  if (isBundledLocalTaxonImageUrl(imageUrl)) return true;
   try {
     assertAllowedScientificMediaUrl(imageUrl);
     return true;
@@ -492,7 +529,7 @@ export function getImmediateTaxonMedia(
  */
 export async function fetchWikimediaBatchThumbnails(
   nodes: (CladeNode | TaxonNode)[],
-  thumbSize = 160,
+  thumbSize = 500,
   signal?: AbortSignal,
 ): Promise<Map<string, TaxonMediaThumbnail>> {
   const results = new Map<string, TaxonMediaThumbnail>();
@@ -523,7 +560,7 @@ export async function fetchWikimediaBatchThumbnails(
       prop: 'pageimages',
       piprop: 'thumbnail',
       pithumbsize: String(thumbSize),
-      pilicense: 'any',
+      pilicense: 'free',
       redirects: '1',
       titles: titlesParam,
       format: 'json',
@@ -553,7 +590,7 @@ export async function fetchWikimediaBatchThumbnails(
       const { data } = await auditedScientificFetch<MwBatchResponse>(
         'WikimediaCommons',
         url,
-        'CC BY-SA / Public Domain / Fair-Use Thumbnail (Wikimedia Commons)',
+        'CC BY-SA / CC BY / Public Domain (Wikimedia Commons Free Media)',
         signal ? { signal } : undefined,
       );
 
@@ -576,11 +613,12 @@ export async function fetchWikimediaBatchThumbnails(
 
       const pageByTitle = new Map<string, { source: string; title: string }>();
       for (const page of pageList) {
-        const src = page.thumbnail?.source;
+        const rawSrc = page.thumbnail?.source;
+        const src = rawSrc ? normalizeWikimediaThumbStepUrl(rawSrc) : undefined;
         if (
           page.title &&
           src &&
-          src.startsWith('https://upload.wikimedia.org/') &&
+          isWikimediaMediaHostUrl(src) &&
           !isPlaceholderImageUrl(src) &&
           !isNonRepresentativeDiagramUrl(src)
         ) {
@@ -647,40 +685,112 @@ export async function resolveTaxonThumbnail(
   const task = (async (): Promise<TaxonMediaThumbnail> => {
     const cleanTitle = cleanTaxonQueryName(node.scientificName, node.id);
 
-    // 1. Try Wikipedia REST Summary endpoint
+    // 1. Try Wikipedia MediaWiki Action API (returns HTTP 200 on missing titles, pilicense=free)
     try {
-      const encoded = encodeURIComponent(cleanTitle.replace(/ /g, '_'));
-      const wikiUrl = `https://en.wikipedia.org/api/rest_v1/page/summary/${encoded}`;
-      interface WikiSummaryResponse {
+      const wikiParams = new URLSearchParams({
+        action: 'query',
+        prop: 'pageimages',
+        piprop: 'thumbnail|original',
+        pithumbsize: '500',
+        pilicense: 'free',
+        redirects: '1',
+        titles: cleanTitle,
+        format: 'json',
+        formatversion: '2',
+        origin: '*',
+      });
+      const wikiUrl = `https://en.wikipedia.org/w/api.php?${wikiParams.toString()}`;
+      interface MwSinglePageItem {
         title?: string;
+        missing?: boolean;
         thumbnail?: { source?: string };
-        originalimage?: { source?: string };
-        content_urls?: { desktop?: { page?: string } };
+        original?: { source?: string };
       }
-      const { data } = await auditedScientificFetch<WikiSummaryResponse>(
+      interface MwSinglePageResponse {
+        query?: {
+          pages?: MwSinglePageItem[];
+        };
+      }
+      const { data } = await auditedScientificFetch<MwSinglePageResponse>(
         'Wikipedia',
         wikiUrl,
-        'CC BY-SA / Public Domain (Wikimedia Commons)',
+        'CC BY-SA / CC BY / Public Domain (Wikimedia Commons Free Media)',
         signal ? { signal } : undefined,
       );
-      const thumbSrc = data.thumbnail?.source;
-      const origSrc = data.originalimage?.source;
+      const page = data.query?.pages?.[0];
+      const thumbSrc = page && !page.missing ? page.thumbnail?.source : undefined;
+      const origSrc = page && !page.missing ? page.original?.source : undefined;
       const candidate =
-        [thumbSrc, origSrc].find(
-          (src): src is string =>
-            typeof src === 'string' &&
-            src.startsWith('https://upload.wikimedia.org/') &&
-            !isPlaceholderImageUrl(src) &&
-            !isNonRepresentativeDiagramUrl(src),
-        ) ?? null;
+        [thumbSrc, origSrc]
+          .filter((src): src is string => typeof src === 'string')
+          .map((src) => normalizeWikimediaThumbStepUrl(src))
+          .find(
+            (src) =>
+              isWikimediaMediaHostUrl(src) &&
+              !isPlaceholderImageUrl(src) &&
+              !isNonRepresentativeDiagramUrl(src),
+          ) ?? null;
 
       if (candidate) {
+        const matchedTitle = page?.title ?? node.scientificName;
         const thumb: TaxonMediaThumbnail = {
           imageUrl: candidate,
           source: 'WikimediaCommons',
           license: 'CC BY-SA / Public Domain (Wikimedia)',
-          attribution: `Wikimedia Commons (${data.title ?? node.scientificName})`,
-          pageUrl: data.content_urls?.desktop?.page,
+          attribution: `Wikimedia Commons (${matchedTitle})`,
+          pageUrl: `https://en.wikipedia.org/wiki/${encodeURIComponent(matchedTitle.replace(/ /g, '_'))}`,
+          isSilhouette: false,
+        };
+        setBoundedThumbnailMemory(node.id, thumb);
+        persistThumbnailsToStorage();
+        return thumb;
+      }
+    } catch {
+      // Proceed to iNaturalist fallback
+    }
+
+    // 2. Try iNaturalist open-license taxa photo fallback (CC-licensed only; null license excluded)
+    try {
+      const inatUrl = `https://api.inaturalist.org/v1/taxa?q=${encodeURIComponent(cleanTitle)}&per_page=3`;
+      interface InatThumbResponse {
+        results?: Array<{
+          name?: string;
+          default_photo?: {
+            license_code?: string | null;
+            attribution?: string | null;
+            medium_url?: string | null;
+            native_page_url?: string | null;
+          } | null;
+        }>;
+      }
+      const { data } = await auditedScientificFetch<InatThumbResponse>(
+        'iNaturalist',
+        inatUrl,
+        'CC BY-NC / CC0 / CC BY (iNaturalist Taxa API)',
+        signal ? { signal } : undefined,
+      );
+      for (const item of data.results ?? []) {
+        const photo = item.default_photo;
+        const licenseCode =
+          typeof photo?.license_code === 'string' ? photo.license_code.trim() : '';
+        const mediumUrl =
+          typeof photo?.medium_url === 'string' ? photo.medium_url.trim() : '';
+        if (!licenseCode || !mediumUrl || !isAllowedRemoteOrDataUrl(mediumUrl)) {
+          continue;
+        }
+        if (isNonRepresentativeDiagramUrl(mediumUrl)) continue;
+        const thumb: TaxonMediaThumbnail = {
+          imageUrl: mediumUrl,
+          source: 'WikimediaCommons',
+          license: licenseCode.toUpperCase(),
+          attribution:
+            (typeof photo?.attribution === 'string' && photo.attribution.trim()) ||
+            `iNaturalist (${licenseCode.toUpperCase()})`,
+          pageUrl:
+            typeof photo?.native_page_url === 'string' &&
+            photo.native_page_url.startsWith('https://')
+              ? photo.native_page_url
+              : undefined,
           isSilhouette: false,
         };
         setBoundedThumbnailMemory(node.id, thumb);
@@ -691,7 +801,7 @@ export async function resolveTaxonThumbnail(
       // Proceed to PhyloPic fallback
     }
 
-    // 2. Try PhyloPic v2 Open Silhouette API
+    // 3. Try PhyloPic v2 Open Silhouette API
     const phylo = await fetchPhylopicSilhouette(node.scientificName, signal);
     if (phylo && !isPlaceholderImageUrl(phylo.imageUrl)) {
       const thumb: TaxonMediaThumbnail = {
@@ -749,9 +859,10 @@ export async function fetchTaxonMedia(
     isAllowedRemoteOrDataUrl(taxon.imageUrl) &&
     !isNonRepresentativeDiagramUrl(taxon.imageUrl)
   ) {
-    const source = inferMediaSourceFromUrl(taxon.imageUrl);
+    const normalizedUrl = normalizeWikimediaThumbStepUrl(taxon.imageUrl);
+    const source = taxon.media?.source ?? inferMediaSourceFromUrl(normalizedUrl);
     return {
-      imageUrl: taxon.imageUrl,
+      imageUrl: normalizedUrl,
       source,
       license:
         taxon.media?.license ||

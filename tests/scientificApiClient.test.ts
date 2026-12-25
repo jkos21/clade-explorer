@@ -56,7 +56,7 @@ afterEach(() => {
   clearThumbnailCache();
 });
 
-describe('13-host scientific allowlist', () => {
+describe('14-host scientific allowlist', () => {
   test('ALLOWED_SCIENTIFIC_API_HOSTS contains exact 9 API hosts', () => {
     assert.deepEqual([...ALLOWED_SCIENTIFIC_API_HOSTS].sort(), [
       'api.gbif.org',
@@ -72,18 +72,19 @@ describe('13-host scientific allowlist', () => {
     assert.equal(ALLOWED_SCIENTIFIC_API_HOSTS.size, 9);
   });
 
-  test('ALLOWED_SCIENTIFIC_MEDIA_HOSTS contains exact 4 media CDN hosts', () => {
+  test('ALLOWED_SCIENTIFIC_MEDIA_HOSTS contains exact 5 media CDN hosts', () => {
     assert.deepEqual([...ALLOWED_SCIENTIFIC_MEDIA_HOSTS].sort(), [
       'images.phylopic.org',
       'inaturalist-open-data.s3.amazonaws.com',
       'static.inaturalist.org',
+      'thumb.wikimedia.org',
       'upload.wikimedia.org',
     ]);
-    assert.equal(ALLOWED_SCIENTIFIC_MEDIA_HOSTS.size, 4);
+    assert.equal(ALLOWED_SCIENTIFIC_MEDIA_HOSTS.size, 5);
   });
 
-  test('ALLOWED_SCIENTIFIC_HOSTS and SCIENTIFIC_HOST_ALLOWLIST match exact 13 hosts', () => {
-    const expected13 = [
+  test('ALLOWED_SCIENTIFIC_HOSTS and SCIENTIFIC_HOST_ALLOWLIST match exact 14 hosts', () => {
+    const expected14 = [
       'api.gbif.org',
       'api.inaturalist.org',
       'api.opentreeoflife.org',
@@ -96,13 +97,14 @@ describe('13-host scientific allowlist', () => {
       'macrostrat.org',
       'paleobiodb.org',
       'static.inaturalist.org',
+      'thumb.wikimedia.org',
       'upload.wikimedia.org',
     ];
-    assert.deepEqual([...ALLOWED_SCIENTIFIC_HOSTS].sort(), expected13);
-    assert.equal(ALLOWED_SCIENTIFIC_HOSTS.size, 13);
+    assert.deepEqual([...ALLOWED_SCIENTIFIC_HOSTS].sort(), expected14);
+    assert.equal(ALLOWED_SCIENTIFIC_HOSTS.size, 14);
     assert.equal(SCIENTIFIC_HOST_ALLOWLIST.apiHosts.size, 9);
-    assert.equal(SCIENTIFIC_HOST_ALLOWLIST.mediaHosts.size, 4);
-    assert.equal(SCIENTIFIC_HOST_ALLOWLIST.allAllowedHosts.size, 13);
+    assert.equal(SCIENTIFIC_HOST_ALLOWLIST.mediaHosts.size, 5);
+    assert.equal(SCIENTIFIC_HOST_ALLOWLIST.allAllowedHosts.size, 14);
   });
 
   test('assertAllowedScientificUrl rejects http://, unknown hosts, and images.unsplash.com', () => {
@@ -318,7 +320,7 @@ describe('iNaturalist & Wikimedia media license / diagram filtering', () => {
 });
 
 describe('MediaWiki CORS (origin=*) & OnlineTaxonomyService integration', () => {
-  test('fetchWikimediaBatchThumbnails sends origin=*, omits User-Agent, and filters diagrams', async () => {
+  test('fetchWikimediaBatchThumbnails sends origin=*, pilicense=free, omits User-Agent, accepts thumb.wikimedia.org, and filters diagrams', async () => {
     const db = createTaxonomyDatabase();
     const bradypus = db.getTaxonById('bradypus-variegatus');
     const ginkgo = db.getTaxonById('ginkgo-biloba');
@@ -332,7 +334,7 @@ describe('MediaWiki CORS (origin=*) & OnlineTaxonomyService integration', () => 
               {
                 title: 'Brown-throated sloth',
                 thumbnail: {
-                  source: 'https://upload.wikimedia.org/wikipedia/commons/thumb/1/11/Sloth.jpg/160px-Sloth.jpg',
+                  source: 'https://thumb.wikimedia.org/wikipedia/commons/thumb/1/11/Sloth.jpg/500px-Sloth.jpg',
                 },
               },
               {
@@ -353,10 +355,12 @@ describe('MediaWiki CORS (origin=*) & OnlineTaxonomyService integration', () => 
 
     const parsedUrl = new URL(calls[0]!.url);
     assert.equal(parsedUrl.searchParams.get('origin'), '*');
+    assert.equal(parsedUrl.searchParams.get('pilicense'), 'free');
     const sentHeaders = new Headers(calls[0]!.init?.headers);
     assert.equal(sentHeaders.has('user-agent'), false);
 
     assert.ok(res.get('bradypus-variegatus'));
+    assert.ok(res.get('bradypus-variegatus')!.imageUrl.startsWith('https://thumb.wikimedia.org/'));
     assert.equal(res.get('ginkgo-biloba'), undefined);
   });
 

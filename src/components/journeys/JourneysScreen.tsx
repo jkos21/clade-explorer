@@ -116,13 +116,14 @@ export function JourneysScreen({
           <button
             type="button"
             role="tab"
+            aria-label={`Guided Tours (${journeys.length})`}
             aria-selected={selectedSection === 'tours'}
             onClick={() => setSelectedSection('tours')}
             data-testid="journeys_tab_tours"
             style={{
-              flex: '1 1 180px',
-              minHeight: '48px',
-              padding: '8px 14px',
+              flex: '1 1 96px',
+              minHeight: '44px',
+              padding: '8px 10px',
               borderRadius: '12px',
               border: '1px solid var(--bio-outline, #c4d5cc)',
               backgroundColor:
@@ -134,23 +135,25 @@ export function JourneysScreen({
                   ? 'var(--bio-on-primary, #ffffff)'
                   : 'var(--bio-on-surface, #131d18)',
               fontWeight: 700,
-              fontSize: '0.82rem',
+              fontSize: '0.78rem',
+              whiteSpace: 'nowrap',
               cursor: 'pointer',
             }}
           >
-            🧭 Guided Tours ({journeys.length})
+            🧭 Tours ({journeys.length})
           </button>
 
           <button
             type="button"
             role="tab"
+            aria-label={`Major Leaps (${leaps.length})`}
             aria-selected={selectedSection === 'leaps'}
             onClick={() => setSelectedSection('leaps')}
             data-testid="journeys_tab_leaps"
             style={{
-              flex: '1 1 180px',
-              minHeight: '48px',
-              padding: '8px 14px',
+              flex: '1 1 96px',
+              minHeight: '44px',
+              padding: '8px 10px',
               borderRadius: '12px',
               border: '1px solid var(--bio-outline, #c4d5cc)',
               backgroundColor:
@@ -162,23 +165,25 @@ export function JourneysScreen({
                   ? 'var(--bio-on-primary, #ffffff)'
                   : 'var(--bio-on-surface, #131d18)',
               fontWeight: 700,
-              fontSize: '0.82rem',
+              fontSize: '0.78rem',
+              whiteSpace: 'nowrap',
               cursor: 'pointer',
             }}
           >
-            ⚡ Major Leaps ({leaps.length})
+            ⚡ Leaps ({leaps.length})
           </button>
 
           <button
             type="button"
             role="tab"
+            aria-label={`Major Evolutionary Forks (${canonicalSplits.length})`}
             aria-selected={selectedSection === 'forks'}
             onClick={() => setSelectedSection('forks')}
             data-testid="journeys_tab_forks"
             style={{
-              flex: '1 1 180px',
-              minHeight: '48px',
-              padding: '8px 14px',
+              flex: '1 1 96px',
+              minHeight: '44px',
+              padding: '8px 10px',
               borderRadius: '12px',
               border: '1px solid var(--bio-outline, #c4d5cc)',
               backgroundColor:
@@ -190,11 +195,12 @@ export function JourneysScreen({
                   ? 'var(--bio-on-primary, #ffffff)'
                   : 'var(--bio-on-surface, #131d18)',
               fontWeight: 700,
-              fontSize: '0.82rem',
+              fontSize: '0.78rem',
+              whiteSpace: 'nowrap',
               cursor: 'pointer',
             }}
           >
-            ⑂ Major Evolutionary Forks ({canonicalSplits.length})
+            ⑂ Forks ({canonicalSplits.length})
           </button>
         </div>
       </header>
@@ -233,9 +239,8 @@ export function JourneysScreen({
                 }}
               >
                 <div
+                  className="taxon-card-media taxon-card-media--hero"
                   style={{
-                    position: 'relative',
-                    height: '160px',
                     backgroundColor: `${domainMeta.themeColor}22`,
                   }}
                 >
@@ -466,16 +471,40 @@ export function JourneysScreen({
                     <DomainBadge domain={leap.domain} showLabel={false} />
                   </div>
 
-                  <h2
+                  <div
                     style={{
-                      margin: 0,
-                      fontSize: '1.02rem',
-                      fontWeight: 800,
-                      color: 'var(--bio-on-surface, #131d18)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '12px',
                     }}
                   >
-                    {leap.title}
-                  </h2>
+                    {targetTaxon && (
+                      <span
+                        style={{
+                          width: '50px',
+                          height: '50px',
+                          borderRadius: '12px',
+                          overflow: 'hidden',
+                          flexShrink: 0,
+                          border: `1px solid ${domainMeta.themeColor}44`,
+                        }}
+                      >
+                        <SpeciesImage taxon={targetTaxon} variant="thumb" />
+                      </span>
+                    )}
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <h2
+                        style={{
+                          margin: 0,
+                          fontSize: '1.02rem',
+                          fontWeight: 800,
+                          color: 'var(--bio-on-surface, #131d18)',
+                        }}
+                      >
+                        {leap.title}
+                      </h2>
+                    </div>
+                  </div>
                   <p
                     style={{
                       margin: 0,
@@ -620,6 +649,7 @@ export function JourneysScreen({
                 >
                   {[split.leftBranch, split.rightBranch].map((branch) => {
                     const branchCanonicalId = resolveLegacyTaxonId(branch.cladeId);
+                    const branchTaxon = resolveTaxon(branchCanonicalId);
                     return (
                       <div
                         key={branch.cladeId}
@@ -632,16 +662,38 @@ export function JourneysScreen({
                           gap: '8px',
                         }}
                       >
-                        <h3
+                        <div
                           style={{
-                            margin: 0,
-                            fontSize: '0.92rem',
-                            fontWeight: 800,
-                            color: 'var(--bio-on-surface, #131d18)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '10px',
                           }}
                         >
-                          {branch.label}
-                        </h3>
+                          {branchTaxon && (
+                            <span
+                              style={{
+                                width: '48px',
+                                height: '48px',
+                                borderRadius: '10px',
+                                overflow: 'hidden',
+                                flexShrink: 0,
+                                border: '1px solid var(--bio-outline, #c4d5cc)',
+                              }}
+                            >
+                              <SpeciesImage taxon={branchTaxon} variant="thumb" />
+                            </span>
+                          )}
+                          <h3
+                            style={{
+                              margin: 0,
+                              fontSize: '0.92rem',
+                              fontWeight: 800,
+                              color: 'var(--bio-on-surface, #131d18)',
+                            }}
+                          >
+                            {branch.label}
+                          </h3>
+                        </div>
                         <ul
                           style={{
                             margin: 0,

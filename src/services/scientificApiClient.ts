@@ -19,8 +19,8 @@ import type {
 } from './contracts.ts';
 
 /**
- * Audited, Privacy-Hardened 13-Host Scientific API Gateway
- * - Strict 13-host HTTPS allowlist (9 JSON API hosts + 4 Media CDN hosts)
+ * Audited, Privacy-Hardened 14-Host Scientific API Gateway
+ * - Strict 14-host HTTPS allowlist (9 JSON API hosts + 5 Media CDN hosts)
  * - Strips any custom User-Agent headers to prevent browser CORS preflight failures
  * - Bounded in-memory response cache & 250-entry provenance ring buffer
  * - Vernacular synonym resolver, PBDB paleolocalities, GPlates coastlines, PhyloPic v2, OTOL v3 MRCA
@@ -40,6 +40,7 @@ export const ALLOWED_SCIENTIFIC_API_HOSTS: ReadonlySet<ScientificApiHost> = new 
 
 export const ALLOWED_SCIENTIFIC_MEDIA_HOSTS: ReadonlySet<ScientificMediaHost> = new Set<ScientificMediaHost>([
   'upload.wikimedia.org',
+  'thumb.wikimedia.org',
   'images.phylopic.org',
   'inaturalist-open-data.s3.amazonaws.com',
   'static.inaturalist.org',
@@ -95,6 +96,7 @@ const MAX_MEMORY_CACHE_ENTRIES = 500;
 const provenanceLedger: ScientificProvenanceEntry[] = [];
 const memoryResponseCache = new Map<string, unknown>();
 const silhouetteCache = new Map<string, { imageUrl: string; attribution: string; license: string } | null>();
+let cachedPhylopicBuild: number | null = null;
 
 function recordProvenance(entry: ScientificProvenanceEntry): void {
   provenanceLedger.unshift(entry);
@@ -131,6 +133,7 @@ export function getProvenanceLedger(): readonly ScientificProvenanceEntry[] {
 export function clearScientificCache(): void {
   memoryResponseCache.clear();
   silhouetteCache.clear();
+  cachedPhylopicBuild = null;
   provenanceLedger.length = 0;
   try {
     if (typeof localStorage !== 'undefined') {
@@ -786,21 +789,48 @@ export async function fetchPhylopicSilhouette(
   }
 
   try {
+    if (cachedPhylopicBuild === null) {
+      try {
+        const { data: rootData } = await auditedScientificFetch<{ build?: number }>(
+          'PhyloPic',
+          'https://api.phylopic.org/',
+          'CC0 / CC-BY (PhyloPic v2)',
+          signal ? { signal } : undefined,
+        );
+        if (typeof rootData?.build === 'number') {
+          cachedPhylopicBuild = rootData.build;
+        }
+      } catch {
+        // Proceed without build param if root metadata fetch fails
+      }
+    }
+
     const params = new URLSearchParams({
       filter_name: clean,
+      page: '0',
+      embed_items: 'true',
       embed_primaryImage: 'true',
     });
+    if (cachedPhylopicBuild !== null) {
+      params.set('build', String(cachedPhylopicBuild));
+    }
     const url = `https://api.phylopic.org/nodes?${params.toString()}`;
+    interface PhyloPicPrimaryImage {
+      attribution?: string;
+      license?: string;
+      _links?: {
+        vectorFile?: { href: string };
+        rasterFiles?: { href: string }[];
+      };
+    }
     interface PhyloPicResponse {
       _embedded?: {
-        primaryImage?: {
-          attribution?: string;
-          license?: string;
-          _links?: {
-            vectorFile?: { href: string };
-            rasterFiles?: { href: string }[];
+        primaryImage?: PhyloPicPrimaryImage;
+        items?: Array<{
+          _embedded?: {
+            primaryImage?: PhyloPicPrimaryImage;
           };
-        };
+        }>;
       };
     }
     const { data } = await auditedScientificFetch<PhyloPicResponse>(
@@ -809,7 +839,9 @@ export async function fetchPhylopicSilhouette(
       'CC0 / CC-BY (PhyloPic v2)',
       signal ? { signal } : undefined,
     );
-    const img = data._embedded?.primaryImage;
+    const img =
+      data._embedded?.items?.[0]?._embedded?.primaryImage ??
+      data._embedded?.primaryImage;
     const href = img?._links?.vectorFile?.href ?? img?._links?.rasterFiles?.[0]?.href;
     if (!href) {
       silhouetteCache.set(clean, null);

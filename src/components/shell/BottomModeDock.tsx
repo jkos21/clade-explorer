@@ -19,6 +19,13 @@ const MODE_LABELS: Readonly<Record<AppMode, string>> = {
   'field-guide': 'Field Guide',
 };
 
+const MOBILE_SHORT_LABELS: Readonly<Record<AppMode, string>> = {
+  explore: 'Explore',
+  journeys: 'Journeys',
+  game: 'Closer?',
+  'field-guide': 'Guide',
+};
+
 function renderModeIcon(mode: AppMode): ReactElement {
   switch (mode) {
     case 'explore':
@@ -92,6 +99,7 @@ export function BottomModeDock(props: BottomModeDockProps): ReactElement {
         {MODE_ORDER.map((mode) => {
           const isActive = activeMode === mode;
           const label = MODE_LABELS[mode];
+          const shortLabel = MOBILE_SHORT_LABELS[mode];
           const badgeText = getModeBadgeText(mode, journeyCount, streakCount, discoveredCount);
 
           return (
@@ -101,6 +109,7 @@ export function BottomModeDock(props: BottomModeDockProps): ReactElement {
                 className={`dock-mode-btn${isActive ? ' is-active' : ''}`}
                 data-mode={mode}
                 data-testid={`dock_mode_${mode}`}
+                aria-label={label}
                 aria-current={isActive ? 'page' : undefined}
                 onClick={() => onModeSelected(mode)}
               >
@@ -110,7 +119,10 @@ export function BottomModeDock(props: BottomModeDockProps): ReactElement {
                     <span className="dock-mode-badge">{badgeText}</span>
                   ) : null}
                 </span>
-                <span className="dock-mode-label">{label}</span>
+                <span className="dock-mode-label dock-mode-label--full">{label}</span>
+                <span className="dock-mode-label dock-mode-label--compact" aria-hidden="true">
+                  {shortLabel}
+                </span>
               </button>
             </li>
           );

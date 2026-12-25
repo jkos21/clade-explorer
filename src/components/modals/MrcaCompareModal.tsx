@@ -419,6 +419,18 @@ export function MrcaCompareModal({
                   }}
                 >
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+                    <span
+                      style={{
+                        width: '40px',
+                        height: '40px',
+                        borderRadius: '8px',
+                        overflow: 'hidden',
+                        flexShrink: 0,
+                        border: '1px solid var(--bio-outline-subtle, rgba(19, 29, 24, 0.12))',
+                      }}
+                    >
+                      <SpeciesImage taxon={candidate} variant="thumb" />
+                    </span>
                     <DomainBadge domain={candidate.domain} showLabel={false} />
                     <div style={{ minWidth: 0 }}>
                       <div

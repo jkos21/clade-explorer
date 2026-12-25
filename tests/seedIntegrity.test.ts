@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { CANONICAL_CLADES, CANONICAL_SPLITS, SEED_PALEO_LOCALITIES } from '../src/data/canonicalSplits.ts';
@@ -14,7 +14,7 @@ import {
   WEB_FOSSIL_ADDITIONS,
   resolveLegacyTaxonId,
 } from '../src/data/seedTaxa/index.ts';
-import { getOfflineFallbackThumbnail } from '../src/data/taxonSilhouettes.ts';
+import { getOfflineFallbackThumbnail, inferArchetypeForClade } from '../src/data/taxonSilhouettes.ts';
 import type { TaxonNode } from '../src/domain/contracts.ts';
 import { isPlaceholderImageUrl } from '../src/domain/extinctionInference.ts';
 import {
@@ -27,12 +27,13 @@ import {
   cleanTaxonQueryName,
   getImmediateTaxonMedia,
   getImmediateTaxonThumbnail,
+  isBundledLocalTaxonImageUrl,
 } from '../src/services/thumbnailService.ts';
 
 /**
  * Integrity checks for BOTH the primary mobile-ported `SEED_TAXA` graph
  * (`src/data/seedTaxa/`) and the retained deep-time `CANONICAL_CLADES` graph
- * (`src/data/canonicalSplits.ts`), plus 13-host allowlist & CSP parity.
+ * (`src/data/canonicalSplits.ts`), plus 14-host allowlist & CSP parity.
  */
 
 const clades = Object.values(CANONICAL_CLADES);
@@ -91,13 +92,26 @@ describe('SEED_TAXA backbone integrity', () => {
         false,
         `${node.id} must not use images.unsplash.com`,
       );
+      assert.equal(
+        node.imageUrl?.includes('/800px-') ?? false,
+        false,
+        `${node.id} must not use deprecated /800px- Wikimedia thumb width`,
+      );
       if (node.imageUrl) {
         assert.equal(isPlaceholderImageUrl(node.imageUrl), false, `${node.id} placeholder imageUrl`);
+        if (isBundledLocalTaxonImageUrl(node.imageUrl)) {
+          const diskPath = new URL(`../public${node.imageUrl}`, import.meta.url);
+          assert.ok(existsSync(diskPath), `${node.id} bundled asset missing: ${node.imageUrl}`);
+          assert.ok(statSync(diskPath).size > 0, `${node.id} bundled asset is empty: ${node.imageUrl}`);
+        }
       }
 
       const media = getImmediateTaxonMedia(node);
       assert.ok(
-        media.imageUrl.startsWith('data:image/svg+xml;') || media.imageUrl.startsWith('https://upload.wikimedia.org/'),
+        media.imageUrl.startsWith('data:image/svg+xml;') ||
+          media.imageUrl.startsWith('https://upload.wikimedia.org/') ||
+          media.imageUrl.startsWith('https://thumb.wikimedia.org/') ||
+          isBundledLocalTaxonImageUrl(media.imageUrl),
         `${node.id} immediate media: ${media.imageUrl.slice(0, 60)}`,
       );
       assert.ok(media.license.length > 0, `${node.id} media.license must be non-empty`);
@@ -105,9 +119,45 @@ describe('SEED_TAXA backbone integrity', () => {
 
       const thumb = getImmediateTaxonThumbnail(node);
       assert.ok(
-        thumb.imageUrl.startsWith('data:image/svg+xml;') || thumb.imageUrl.startsWith('https://'),
+        thumb.imageUrl.startsWith('data:image/svg+xml;') ||
+          thumb.imageUrl.startsWith('https://') ||
+          isBundledLocalTaxonImageUrl(thumb.imageUrl),
         `${node.id} immediate thumb: ${thumb.imageUrl.slice(0, 60)}`,
       );
+    }
+
+    for (const id of FEATURED_TAXON_IDS) {
+      const node = SEED_TAXA_BY_ID[id]!;
+      assert.equal(
+        node.imageUrl,
+        `/images/taxa/${id}.webp`,
+        `Featured taxon ${id} must reference bundled /images/taxa/${id}.webp`,
+      );
+      assert.ok(node.media?.license && node.media.license.length > 0, `${id} missing media.license`);
+      assert.ok(node.media?.attribution && node.media.attribution.length > 0, `${id} missing media.attribution`);
+    }
+
+    const expectedArchetypes: Array<[string, string]> = [
+      ['ginkgo-biloba', 'plant'],
+      ['sequoiadendron-giganteum', 'conifer'],
+      ['amanita-muscaria', 'fungus'],
+      ['apis-mellifera', 'insect'],
+      ['balaenoptera-musculus', 'cetacean'],
+      ['bradypus-variegatus', 'xenarthran'],
+    ];
+    for (const [taxonId, expected] of expectedArchetypes) {
+      const node = SEED_TAXA_BY_ID[taxonId]!;
+      const actual = inferArchetypeForClade(
+        {
+          id: node.id,
+          scientificName: node.scientificName,
+          commonName: node.commonName ?? '',
+          rank: 'species',
+          parentId: node.parentId,
+        },
+        [...node.ancestorPathIds],
+      );
+      assert.equal(actual, expected, `Archetype mismatch for ${taxonId}`);
     }
   });
 
@@ -266,10 +316,10 @@ describe('offline thumbnails & search aliases', () => {
 });
 
 describe('security allowlist & index.html CSP', () => {
-  test('ALLOWED_SCIENTIFIC_HOSTS matches the exact 13-host allowlist (9 API + 4 media CDN)', () => {
+  test('ALLOWED_SCIENTIFIC_HOSTS matches the exact 14-host allowlist (9 API + 5 media CDN)', () => {
     assert.equal(ALLOWED_SCIENTIFIC_API_HOSTS.size, 9);
-    assert.equal(ALLOWED_SCIENTIFIC_MEDIA_HOSTS.size, 4);
-    assert.equal(ALLOWED_SCIENTIFIC_HOSTS.size, 13);
+    assert.equal(ALLOWED_SCIENTIFIC_MEDIA_HOSTS.size, 5);
+    assert.equal(ALLOWED_SCIENTIFIC_HOSTS.size, 14);
 
     assert.deepEqual([...ALLOWED_SCIENTIFIC_HOSTS].sort(), [
       'api.gbif.org',
@@ -284,11 +334,12 @@ describe('security allowlist & index.html CSP', () => {
       'macrostrat.org',
       'paleobiodb.org',
       'static.inaturalist.org',
+      'thumb.wikimedia.org',
       'upload.wikimedia.org',
     ]);
   });
 
-  test('index.html CSP meta enforces all 13 hosts and zero * wildcards', () => {
+  test('index.html CSP meta enforces all 14 hosts and zero * wildcards', () => {
     const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
     const cspMatch = html.match(/http-equiv="Content-Security-Policy"\s+content="([^"]+)"/);
     assert.ok(cspMatch, 'index.html must define a Content-Security-Policy meta tag');

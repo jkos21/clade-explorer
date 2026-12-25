@@ -63,7 +63,7 @@ export function ExploreStage(props: ExploreStageProps): ReactElement {
     <div className="explore-stage" data-testid="explore_stage_list">
       <SpeciesSpotlightCard
         taxon={selectedTaxon}
-        stepCountToLuca={ancestrySteps.length}
+        stepCountToLuca={Math.max(0, ancestrySteps.length - 1)}
         isBookmarked={isBookmarked}
         isLoadingDetails={isLoadingDetails}
         canNavigateBack={canNavigateBack}

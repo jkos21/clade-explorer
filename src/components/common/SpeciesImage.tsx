@@ -126,6 +126,12 @@ export function SpeciesImage(props: SpeciesImageProps): ReactElement {
     .filter(Boolean)
     .join(' ');
 
+  const focalPos =
+    variant === 'hero'
+      ? (activeMedia.heroObjectPosition ?? activeMedia.objectPosition)
+      : activeMedia.objectPosition;
+  const imgStyle = !isSilhouette && focalPos ? { objectPosition: focalPos } : undefined;
+
   const imageElement =
     variant === 'hero' ? (
       <img
@@ -136,6 +142,7 @@ export function SpeciesImage(props: SpeciesImageProps): ReactElement {
         loading="eager"
         fetchPriority="high"
         className={imgClasses}
+        style={imgStyle}
         onError={() => {
           if (!isSilhouette) {
             setFailedUrl(activeMedia.imageUrl);
@@ -151,6 +158,7 @@ export function SpeciesImage(props: SpeciesImageProps): ReactElement {
         loading="lazy"
         decoding="async"
         className={imgClasses}
+        style={imgStyle}
         onError={() => {
           if (!isSilhouette) {
             setFailedUrl(activeMedia.imageUrl);
