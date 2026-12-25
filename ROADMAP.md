@@ -56,12 +56,12 @@ Execute via parallel workstreams against the locked Phase 0 contracts (exact fil
 
 ## Phase 2: Installable PWA & Touch Ergonomics
 
-- [ ] **2.1 Web App Manifest & Icons**
+- [x] **2.1 Web App Manifest & Icons**
   - Add `public/manifest.webmanifest` (`display: "standalone"`, maskable icons, theme colors, start URL).
   - Add `<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />` and safe-area inset handling across notched devices.
-- [ ] **2.2 Offline Service Worker**
+- [x] **2.2 Offline Service Worker**
   - Implement a lightweight Service Worker (Workbox / `vite-plugin-pwa` or minimal hand-rolled `sw.js`) providing offline app-shell caching and bounded stale-while-revalidate caching for scientific API responses and CC-licensed thumbnails.
-- [ ] **2.3 Automated PWA & Accessibility Checks**
+- [x] **2.3 Automated PWA & Accessibility Checks**
   - Run headless browser Lighthouse PWA and accessibility audits: installable, offline reload works, zero console/CSP errors, `>= 48px` tap targets, and contrast checks in both light and dark modes.
 
 ---

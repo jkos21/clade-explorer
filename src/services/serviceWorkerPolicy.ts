@@ -1,0 +1,154 @@
+import type {
+  ScientificApiHost,
+  ScientificMediaHost,
+} from './contracts.ts';
+import {
+  ALLOWED_SCIENTIFIC_API_HOSTS,
+  ALLOWED_SCIENTIFIC_MEDIA_HOSTS,
+} from './scientificApiClient.ts';
+
+/**
+ * Pure, testable Service Worker routing, caching, and eviction policy.
+ * Mirrors `public/sw.js` exactly and stays free of DOM/SW globals so it runs
+ * directly under Node `--experimental-strip-types`.
+ */
+
+export const SW_CACHE_VERSION = 'v1';
+export const SW_SHELL_CACHE_NAME = `clade-explorer-shell-${SW_CACHE_VERSION}`;
+export const SW_API_CACHE_NAME = `clade-explorer-sci-api-${SW_CACHE_VERSION}`;
+export const SW_MEDIA_CACHE_NAME = `clade-explorer-sci-media-${SW_CACHE_VERSION}`;
+
+export const SW_CURRENT_CACHES = [
+  SW_SHELL_CACHE_NAME,
+  SW_API_CACHE_NAME,
+  SW_MEDIA_CACHE_NAME,
+] as const;
+
+export const SW_PRECACHE_SHELL_URLS = [
+  '/',
+  '/index.html',
+  '/manifest.webmanifest',
+  '/favicon.svg',
+  '/apple-touch-icon.png',
+  '/icons/icon-192.png',
+  '/icons/icon-512.png',
+  '/icons/icon-maskable-512.png',
+  '/icons/icon.svg',
+] as const;
+
+export const SW_MAX_API_CACHE_ENTRIES = 120;
+export const SW_MAX_MEDIA_CACHE_ENTRIES = 120;
+
+export type SwRequestRoute =
+  | 'ignore'
+  | 'navigation-shell'
+  | 'same-origin-immutable-asset'
+  | 'same-origin-static'
+  | 'scientific-api'
+  | 'scientific-media';
+
+export interface SwRequestDescriptor {
+  readonly url: string;
+  readonly method: string;
+  readonly mode?: string;
+  readonly destination?: string;
+}
+
+export interface SwResponseDescriptor {
+  readonly status: number;
+  readonly type: string;
+}
+
+export function classifyServiceWorkerRequest(
+  input: SwRequestDescriptor,
+  selfOrigin: string,
+): SwRequestRoute {
+  if (input.method.toUpperCase() !== 'GET') {
+    return 'ignore';
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(input.url);
+  } catch {
+    return 'ignore';
+  }
+
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return 'ignore';
+  }
+
+  if (parsed.username !== '' || parsed.password !== '') {
+    return 'ignore';
+  }
+
+  if (parsed.origin === selfOrigin) {
+    if (parsed.pathname === '/sw.js') {
+      return 'ignore';
+    }
+    if (input.mode === 'navigate' || input.destination === 'document') {
+      return 'navigation-shell';
+    }
+    if (parsed.pathname.startsWith('/assets/')) {
+      return 'same-origin-immutable-asset';
+    }
+    return 'same-origin-static';
+  }
+
+  if (parsed.protocol !== 'https:' || parsed.port !== '') {
+    return 'ignore';
+  }
+
+  if (ALLOWED_SCIENTIFIC_API_HOSTS.has(parsed.hostname as ScientificApiHost)) {
+    return 'scientific-api';
+  }
+
+  if (ALLOWED_SCIENTIFIC_MEDIA_HOSTS.has(parsed.hostname as ScientificMediaHost)) {
+    return 'scientific-media';
+  }
+
+  return 'ignore';
+}
+
+export function isCacheableResponse(response: SwResponseDescriptor): boolean {
+  return (
+    response.status === 200 &&
+    (response.type === 'basic' ||
+      response.type === 'cors' ||
+      response.type === 'default')
+  );
+}
+
+const HTML_ASSET_ATTR_REGEX = /(?:src|href)=["'](\/assets\/[^"'?#]+(?:\?[^"'#]*)?)["']/gi;
+
+export function extractAssetUrlsFromHtml(html: string): string[] {
+  const seen = new Set<string>();
+  HTML_ASSET_ATTR_REGEX.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = HTML_ASSET_ATTR_REGEX.exec(html)) !== null) {
+    const assetPath = match[1];
+    if (assetPath && assetPath.startsWith('/assets/')) {
+      seen.add(assetPath);
+    }
+  }
+  return Array.from(seen);
+}
+
+export function selectStaleCacheNames(
+  existingCacheNames: readonly string[],
+): string[] {
+  const active = new Set<string>(SW_CURRENT_CACHES);
+  return existingCacheNames.filter(
+    (name) => name.startsWith('clade-explorer-') && !active.has(name),
+  );
+}
+
+export function computeCacheEvictionCount(
+  currentCount: number,
+  maxEntries: number,
+): number {
+  if (maxEntries <= 0) {
+    return Math.max(0, currentCount);
+  }
+  return Math.max(0, currentCount - maxEntries);
+}

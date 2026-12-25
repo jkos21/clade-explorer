@@ -74,6 +74,7 @@ export function AboutProvenanceSheet({
   return (
     <dialog
       ref={dialogRef}
+      className="pwa-dialog-sheet"
       aria-labelledby={headingId}
       data-testid="about_provenance_sheet"
       onCancel={(e) => {
@@ -360,9 +361,9 @@ export function AboutProvenanceSheet({
                   minHeight: '48px',
                   padding: '0 14px',
                   borderRadius: '12px',
-                  border: '1px solid var(--bio-extinct-crimson, #F43F5E)',
-                  backgroundColor: 'rgba(244, 63, 94, 0.12)',
-                  color: 'var(--bio-extinct-crimson, #BE123C)',
+                  border: '1px solid var(--extinct-text, #be123c)',
+                  backgroundColor: 'var(--extinct-bg, rgba(244, 63, 94, 0.12))',
+                  color: 'var(--extinct-text, #be123c)',
                   fontWeight: 800,
                   fontSize: '0.8rem',
                   cursor: 'pointer',

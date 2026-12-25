@@ -587,6 +587,7 @@ export function PaleoMapSheet({
   return (
     <dialog
       ref={dialogRef}
+      className="pwa-dialog-sheet"
       aria-labelledby={headingId}
       data-testid="paleomap_sheet"
       onCancel={(e) => {

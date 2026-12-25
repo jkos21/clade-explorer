@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactElement } from 'react';
+import type { ReactElement } from 'react';
 import type { DomainId } from '../../domain/contracts.ts';
 import { getDomainMeta } from '../../domain/taxonomyDatabase.ts';
 
@@ -73,12 +73,6 @@ export function DomainBadge(props: DomainBadgeProps): ReactElement {
   const { domain, showLabel = true, className } = props;
   const meta = getDomainMeta(domain);
 
-  const badgeStyle: CSSProperties = {
-    ['--domain-badge-fg' as string]: meta.themeColor,
-    ['--domain-badge-bg' as string]: `${meta.themeColor}24`,
-    ['--domain-badge-border' as string]: `${meta.themeColor}59`,
-  };
-
   const classes = [
     'domain-badge',
     showLabel ? '' : 'domain-badge--icon-only',
@@ -90,7 +84,6 @@ export function DomainBadge(props: DomainBadgeProps): ReactElement {
   return (
     <span
       className={classes}
-      style={badgeStyle}
       data-domain={domain}
       aria-label={showLabel ? undefined : meta.displayName}
       title={meta.displayName}

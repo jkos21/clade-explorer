@@ -194,8 +194,8 @@ export function FieldGuideScreen({
               padding: '0 16px',
               borderRadius: '12px',
               border: 'none',
-              backgroundColor: 'var(--bio-primary, #10B981)',
-              color: '#ffffff',
+              backgroundColor: 'var(--bio-primary, #047857)',
+              color: 'var(--bio-on-primary, #ffffff)',
               fontWeight: 800,
               fontSize: '0.85rem',
               cursor: 'pointer',
@@ -406,10 +406,10 @@ export function FieldGuideScreen({
                   borderRadius: '12px',
                   border: '1px solid var(--bio-outline, #c4d5cc)',
                   backgroundColor: active
-                    ? 'var(--bio-primary, #10B981)'
+                    ? 'var(--bio-primary, #047857)'
                     : 'var(--bio-surface, #ffffff)',
                   color: active
-                    ? '#ffffff'
+                    ? 'var(--bio-on-primary, #ffffff)'
                     : 'var(--bio-on-surface, #131d18)',
                   fontWeight: 700,
                   fontSize: '0.8rem',
@@ -717,8 +717,8 @@ export function FieldGuideScreen({
                     <span
                       style={{
                         backgroundColor: isDiscovered
-                          ? 'rgba(16, 185, 129, 0.92)'
-                          : 'rgba(0, 0, 0, 0.72)',
+                          ? 'rgba(4, 120, 87, 0.94)'
+                          : 'rgba(0, 0, 0, 0.78)',
                         color: '#ffffff',
                         borderRadius: '6px',
                         padding: '2px 6px',

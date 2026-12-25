@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Clade Explorer icon">
+  <defs>
+    <radialGradient id="ce-bg-glow" cx="50%" cy="44%" r="62%">
+      <stop offset="0%" stop-color="#163829"/>
+      <stop offset="100%" stop-color="#0B1410"/>
+    </radialGradient>
+    <linearGradient id="ce-stem" x1="256" y1="388" x2="256" y2="286" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F59E0B"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+    <linearGradient id="ce-right" x1="256" y1="286" x2="340" y2="207" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#10B981"/>
+      <stop offset="100%" stop-color="#06B6D4"/>
+    </linearGradient>
+    <linearGradient id="ce-tip-amber" x1="340" y1="207" x2="388" y2="141" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#06B6D4"/>
+      <stop offset="100%" stop-color="#F59E0B"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#ce-bg-glow)"/>
+  <rect x="24" y="24" width="464" height="464" rx="88" fill="none" stroke="#245440" stroke-width="6" stroke-opacity="0.72"/>
+  <circle cx="256" cy="256" r="158" fill="none" stroke="#1F4D3B" stroke-width="5" stroke-opacity="0.48"/>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <line x1="256" y1="388" x2="256" y2="286" stroke="url(#ce-stem)" stroke-width="28"/>
+    <line x1="256" y1="286" x2="172" y2="207" stroke="#10B981" stroke-width="24"/>
+    <line x1="256" y1="286" x2="340" y2="207" stroke="url(#ce-right)" stroke-width="24"/>
+    <line x1="172" y1="207" x2="124" y2="137" stroke="#34D399" stroke-width="20"/>
+    <line x1="172" y1="207" x2="221" y2="128" stroke="#10B981" stroke-width="20"/>
+    <line x1="340" y1="207" x2="291" y2="128" stroke="#22D3EE" stroke-width="20"/>
+    <line x1="340" y1="207" x2="388" y2="141" stroke="url(#ce-tip-amber)" stroke-width="20"/>
+  </g>
+  <g>
+    <circle cx="256" cy="388" r="30" fill="#F59E0B"/>
+    <circle cx="256" cy="388" r="14" fill="#FDE68A"/>
+    <circle cx="256" cy="286" r="21" fill="#10B981"/>
+    <circle cx="256" cy="286" r="9" fill="#0B1410"/>
+    <circle cx="172" cy="207" r="18" fill="#10B981"/>
+    <circle cx="172" cy="207" r="7.5" fill="#0B1410"/>
+    <circle cx="340" cy="207" r="18" fill="#06B6D4"/>
+    <circle cx="340" cy="207" r="7.5" fill="#0B1410"/>
+    <circle cx="124" cy="137" r="21" fill="#34D399"/>
+    <circle cx="124" cy="137" r="9" fill="#D1FAE5"/>
+    <circle cx="221" cy="128" r="20" fill="#10B981"/>
+    <circle cx="221" cy="128" r="8.5" fill="#D1FAE5"/>
+    <circle cx="291" cy="128" r="20" fill="#22D3EE"/>
+    <circle cx="291" cy="128" r="8.5" fill="#CFFAFE"/>
+    <circle cx="388" cy="141" r="21" fill="#F59E0B"/>
+    <circle cx="388" cy="141" r="9" fill="#FEF3C7"/>
+  </g>
+</svg>

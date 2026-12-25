@@ -127,11 +127,11 @@ export function JourneysScreen({
               border: '1px solid var(--bio-outline, #c4d5cc)',
               backgroundColor:
                 selectedSection === 'tours'
-                  ? 'var(--bio-primary, #10B981)'
+                  ? 'var(--bio-primary, #047857)'
                   : 'var(--bio-surface-variant, #e8f1ec)',
               color:
                 selectedSection === 'tours'
-                  ? '#ffffff'
+                  ? 'var(--bio-on-primary, #ffffff)'
                   : 'var(--bio-on-surface, #131d18)',
               fontWeight: 700,
               fontSize: '0.82rem',
@@ -155,11 +155,11 @@ export function JourneysScreen({
               border: '1px solid var(--bio-outline, #c4d5cc)',
               backgroundColor:
                 selectedSection === 'leaps'
-                  ? 'var(--bio-primary, #10B981)'
+                  ? 'var(--bio-primary, #047857)'
                   : 'var(--bio-surface-variant, #e8f1ec)',
               color:
                 selectedSection === 'leaps'
-                  ? '#ffffff'
+                  ? 'var(--bio-on-primary, #ffffff)'
                   : 'var(--bio-on-surface, #131d18)',
               fontWeight: 700,
               fontSize: '0.82rem',
@@ -183,11 +183,11 @@ export function JourneysScreen({
               border: '1px solid var(--bio-outline, #c4d5cc)',
               backgroundColor:
                 selectedSection === 'forks'
-                  ? 'var(--bio-primary, #10B981)'
+                  ? 'var(--bio-primary, #047857)'
                   : 'var(--bio-surface-variant, #e8f1ec)',
               color:
                 selectedSection === 'forks'
-                  ? '#ffffff'
+                  ? 'var(--bio-on-primary, #ffffff)'
                   : 'var(--bio-on-surface, #131d18)',
               fontWeight: 700,
               fontSize: '0.82rem',
@@ -325,7 +325,7 @@ export function JourneysScreen({
                       style={{
                         fontSize: '0.68rem',
                         fontWeight: 800,
-                        color: domainMeta.themeColor,
+                        color: 'var(--bio-primary, #047857)',
                         letterSpacing: '0.04em',
                       }}
                     >
@@ -351,8 +351,8 @@ export function JourneysScreen({
                       minHeight: '48px',
                       borderRadius: '12px',
                       border: 'none',
-                      backgroundColor: domainMeta.themeColor,
-                      color: '#ffffff',
+                      backgroundColor: 'var(--bio-primary, #047857)',
+                      color: 'var(--bio-on-primary, #ffffff)',
                       fontWeight: 800,
                       fontSize: '0.86rem',
                       cursor: 'pointer',
@@ -407,8 +407,8 @@ export function JourneysScreen({
                       width: '28px',
                       height: '28px',
                       borderRadius: '50%',
-                      backgroundColor: domainMeta.themeColor,
-                      color: '#ffffff',
+                      backgroundColor: 'var(--bio-primary, #047857)',
+                      color: 'var(--bio-on-primary, #ffffff)',
                       fontWeight: 800,
                       fontSize: '0.75rem',
                       display: 'flex',
@@ -702,8 +702,8 @@ export function JourneysScreen({
                         minHeight: '48px',
                         borderRadius: '12px',
                         border: 'none',
-                        backgroundColor: 'var(--bio-primary, #10B981)',
-                        color: '#ffffff',
+                        backgroundColor: 'var(--bio-primary, #047857)',
+                        color: 'var(--bio-on-primary, #ffffff)',
                         fontWeight: 800,
                         fontSize: '0.84rem',
                         cursor: 'pointer',
