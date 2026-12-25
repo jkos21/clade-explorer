@@ -344,11 +344,11 @@ function AllSearchResultsDialog({
                   border: '1px solid var(--bio-outline, #c4d5cc)',
                   backgroundColor:
                     selectedFilter === tab.id
-                      ? 'var(--bio-primary, #10B981)'
+                      ? 'var(--bio-primary, #047857)'
                       : 'var(--bio-surface, #ffffff)',
                   color:
                     selectedFilter === tab.id
-                      ? '#ffffff'
+                      ? 'var(--bio-on-primary, #ffffff)'
                       : 'var(--bio-on-surface, #131d18)',
                   fontWeight: 700,
                   fontSize: '0.76rem',
@@ -520,6 +520,7 @@ export function SearchOverlaySheet({
   return (
     <dialog
       ref={dialogRef}
+      className="pwa-dialog-sheet"
       aria-labelledby={headingId}
       data-testid="search_overlay_sheet"
       onCancel={(e) => {
@@ -752,10 +753,10 @@ export function SearchOverlaySheet({
               borderRadius: '10px',
               border: '1px solid var(--bio-outline, #c4d5cc)',
               backgroundColor: !hasActiveFilters
-                ? 'var(--bio-primary, #10B981)'
+                ? 'var(--bio-primary, #047857)'
                 : 'var(--bio-surface, #ffffff)',
               color: !hasActiveFilters
-                ? '#ffffff'
+                ? 'var(--bio-on-primary, #ffffff)'
                 : 'var(--bio-on-surface, #131d18)',
               fontWeight: 700,
               fontSize: '0.76rem',
@@ -777,10 +778,10 @@ export function SearchOverlaySheet({
               borderRadius: '10px',
               border: '1px solid var(--bio-outline, #c4d5cc)',
               backgroundColor: filterBookmarkedOnly
-                ? 'var(--bio-primary, #10B981)'
+                ? 'var(--bio-primary, #047857)'
                 : 'var(--bio-surface, #ffffff)',
               color: filterBookmarkedOnly
-                ? '#ffffff'
+                ? 'var(--bio-on-primary, #ffffff)'
                 : 'var(--bio-on-surface, #131d18)',
               fontWeight: 700,
               fontSize: '0.76rem',
@@ -806,13 +807,15 @@ export function SearchOverlaySheet({
                   padding: '0 12px',
                   borderRadius: '10px',
                   border: `1px solid ${
-                    selected ? meta.themeColor : 'var(--bio-outline, #c4d5cc)'
+                    selected
+                      ? 'var(--bio-primary, #047857)'
+                      : 'var(--bio-outline, #c4d5cc)'
                   }`,
                   backgroundColor: selected
-                    ? `${meta.themeColor}22`
+                    ? 'var(--bio-primary-container, #d1fae5)'
                     : 'var(--bio-surface, #ffffff)',
                   color: selected
-                    ? meta.themeColor
+                    ? 'var(--bio-on-primary-container, #064e3b)'
                     : 'var(--bio-on-surface, #131d18)',
                   fontWeight: 700,
                   fontSize: '0.76rem',
@@ -839,11 +842,11 @@ export function SearchOverlaySheet({
               border: '1px solid var(--bio-outline, #c4d5cc)',
               backgroundColor:
                 filterExtinctOnly === true
-                  ? 'var(--bio-extinct-crimson, #F43F5E)'
+                  ? 'var(--extinct-bg, #ffe4e6)'
                   : 'var(--bio-surface, #ffffff)',
               color:
                 filterExtinctOnly === true
-                  ? '#ffffff'
+                  ? 'var(--extinct-text, #be123c)'
                   : 'var(--bio-on-surface, #131d18)',
               fontWeight: 700,
               fontSize: '0.76rem',
@@ -868,11 +871,11 @@ export function SearchOverlaySheet({
               border: '1px solid var(--bio-outline, #c4d5cc)',
               backgroundColor:
                 filterExtinctOnly === false
-                  ? 'var(--bio-extant, #10B981)'
+                  ? 'var(--extant-bg, #d1fae5)'
                   : 'var(--bio-surface, #ffffff)',
               color:
                 filterExtinctOnly === false
-                  ? '#ffffff'
+                  ? 'var(--extant-text, #047857)'
                   : 'var(--bio-on-surface, #131d18)',
               fontWeight: 700,
               fontSize: '0.76rem',

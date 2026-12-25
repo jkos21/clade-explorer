@@ -60,17 +60,17 @@
   --bio-outline: #c4d5cc;
   --bio-outline-subtle: rgba(19, 29, 24, 0.12);
 
-  --bio-primary: #059669;
+  --bio-primary: #047857;
   --bio-on-primary: #ffffff;
   --bio-primary-container: var(--bio-emerald-container-light);
   --bio-on-primary-container: var(--bio-emerald-on-container-light);
 
-  --bio-secondary: #0891b2;
+  --bio-secondary: #0e7490;
   --bio-on-secondary: #ffffff;
   --bio-secondary-container: var(--bio-cyan-container-light);
   --bio-on-secondary-container: var(--bio-cyan-on-container-light);
 
-  --bio-tertiary: #d97706;
+  --bio-tertiary: #92400e;
   --bio-on-tertiary: #ffffff;
   --bio-tertiary-container: var(--bio-amber-container-light);
   --bio-on-tertiary-container: var(--bio-amber-on-container-light);
@@ -249,6 +249,8 @@ button {
   position: relative;
   background-color: var(--bio-bg);
   padding-top: env(safe-area-inset-top, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
 }
 
 .app-main-viewport {
@@ -260,6 +262,7 @@ button {
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
   padding-bottom: calc(var(--dock-height) + env(safe-area-inset-bottom, 0px) + 28px);
+  scroll-padding-bottom: calc(var(--dock-height) + env(safe-area-inset-bottom, 0px) + 28px);
 }
 
 .app-stage-container {
@@ -294,6 +297,7 @@ button {
     grid-column: 2;
     grid-row: 1;
     padding-bottom: 32px;
+    scroll-padding-bottom: 32px;
   }
 
   .app-paleomap-aside {
@@ -315,8 +319,8 @@ button {
 
 .bottom-mode-dock {
   position: fixed;
-  left: 12px;
-  right: 12px;
+  left: max(12px, env(safe-area-inset-left, 0px));
+  right: max(12px, env(safe-area-inset-right, 0px));
   bottom: calc(10px + env(safe-area-inset-bottom, 0px));
   z-index: 40;
   margin: 0 auto;
@@ -433,6 +437,9 @@ button {
 @media (min-width: 1100px) {
   .bottom-mode-dock {
     position: static;
+    left: auto;
+    right: auto;
+    bottom: auto;
     grid-column: 1;
     grid-row: 1;
     width: var(--rail-width);
@@ -490,10 +497,139 @@ button {
   font-size: 0.75rem;
   font-weight: 700;
   line-height: 1.2;
-  background-color: var(--domain-badge-bg, rgba(16, 185, 129, 0.14));
+  background-color: var(--domain-badge-bg, rgba(4, 120, 87, 0.12));
   color: var(--domain-badge-fg, var(--bio-primary));
-  border: 1px solid var(--domain-badge-border, rgba(16, 185, 129, 0.35));
+  border: 1px solid var(--domain-badge-border, rgba(4, 120, 87, 0.34));
   white-space: nowrap;
+}
+
+.domain-badge[data-domain="ANIMAL"] {
+  --domain-badge-fg: #1d4ed8;
+  --domain-badge-bg: rgba(37, 99, 235, 0.12);
+  --domain-badge-border: rgba(29, 78, 216, 0.34);
+}
+.domain-badge[data-domain="PLANT"] {
+  --domain-badge-fg: #047857;
+  --domain-badge-bg: rgba(4, 120, 87, 0.12);
+  --domain-badge-border: rgba(4, 120, 87, 0.34);
+}
+.domain-badge[data-domain="FUNGI"] {
+  --domain-badge-fg: #7e22ce;
+  --domain-badge-bg: rgba(126, 34, 206, 0.12);
+  --domain-badge-border: rgba(126, 34, 206, 0.34);
+}
+.domain-badge[data-domain="BACTERIA"] {
+  --domain-badge-fg: #be185d;
+  --domain-badge-bg: rgba(190, 24, 93, 0.12);
+  --domain-badge-border: rgba(190, 24, 93, 0.34);
+}
+.domain-badge[data-domain="ARCHAEA"] {
+  --domain-badge-fg: #92400e;
+  --domain-badge-bg: rgba(180, 83, 9, 0.14);
+  --domain-badge-border: rgba(146, 64, 14, 0.36);
+}
+.domain-badge[data-domain="PROTIST"] {
+  --domain-badge-fg: #0f766e;
+  --domain-badge-bg: rgba(15, 118, 110, 0.12);
+  --domain-badge-border: rgba(15, 118, 110, 0.34);
+}
+.domain-badge[data-domain="ROOT"] {
+  --domain-badge-fg: #4338ca;
+  --domain-badge-bg: rgba(67, 56, 202, 0.12);
+  --domain-badge-border: rgba(67, 56, 202, 0.34);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .domain-badge[data-domain="ANIMAL"] {
+    --domain-badge-fg: #93c5fd;
+    --domain-badge-bg: rgba(59, 130, 246, 0.22);
+    --domain-badge-border: rgba(147, 197, 253, 0.42);
+  }
+  :root:not([data-theme="light"]) .domain-badge[data-domain="PLANT"] {
+    --domain-badge-fg: #6ee7b7;
+    --domain-badge-bg: rgba(16, 185, 129, 0.22);
+    --domain-badge-border: rgba(110, 231, 183, 0.42);
+  }
+  :root:not([data-theme="light"]) .domain-badge[data-domain="FUNGI"] {
+    --domain-badge-fg: #d8b4fe;
+    --domain-badge-bg: rgba(168, 85, 247, 0.22);
+    --domain-badge-border: rgba(216, 180, 254, 0.42);
+  }
+  :root:not([data-theme="light"]) .domain-badge[data-domain="BACTERIA"] {
+    --domain-badge-fg: #f9a8d4;
+    --domain-badge-bg: rgba(236, 72, 153, 0.22);
+    --domain-badge-border: rgba(249, 168, 212, 0.42);
+  }
+  :root:not([data-theme="light"]) .domain-badge[data-domain="ARCHAEA"] {
+    --domain-badge-fg: #fcd34d;
+    --domain-badge-bg: rgba(245, 158, 11, 0.22);
+    --domain-badge-border: rgba(252, 211, 77, 0.42);
+  }
+  :root:not([data-theme="light"]) .domain-badge[data-domain="PROTIST"] {
+    --domain-badge-fg: #5eead4;
+    --domain-badge-bg: rgba(20, 184, 166, 0.22);
+    --domain-badge-border: rgba(94, 234, 212, 0.42);
+  }
+  :root:not([data-theme="light"]) .domain-badge[data-domain="ROOT"] {
+    --domain-badge-fg: #c7d2fe;
+    --domain-badge-bg: rgba(99, 102, 241, 0.24);
+    --domain-badge-border: rgba(199, 210, 254, 0.44);
+  }
+}
+
+[data-theme="dark"] .domain-badge[data-domain="ANIMAL"],
+.spotlight-hero-stage .domain-badge[data-domain="ANIMAL"] {
+  --domain-badge-fg: #93c5fd;
+  --domain-badge-bg: rgba(30, 58, 138, 0.72);
+  --domain-badge-border: rgba(147, 197, 253, 0.45);
+}
+[data-theme="dark"] .domain-badge[data-domain="PLANT"],
+.spotlight-hero-stage .domain-badge[data-domain="PLANT"] {
+  --domain-badge-fg: #6ee7b7;
+  --domain-badge-bg: rgba(6, 78, 59, 0.78);
+  --domain-badge-border: rgba(110, 231, 183, 0.45);
+}
+[data-theme="dark"] .domain-badge[data-domain="FUNGI"],
+.spotlight-hero-stage .domain-badge[data-domain="FUNGI"] {
+  --domain-badge-fg: #d8b4fe;
+  --domain-badge-bg: rgba(88, 28, 135, 0.74);
+  --domain-badge-border: rgba(216, 180, 254, 0.45);
+}
+[data-theme="dark"] .domain-badge[data-domain="BACTERIA"],
+.spotlight-hero-stage .domain-badge[data-domain="BACTERIA"] {
+  --domain-badge-fg: #f9a8d4;
+  --domain-badge-bg: rgba(131, 24, 67, 0.74);
+  --domain-badge-border: rgba(249, 168, 212, 0.45);
+}
+[data-theme="dark"] .domain-badge[data-domain="ARCHAEA"],
+.spotlight-hero-stage .domain-badge[data-domain="ARCHAEA"] {
+  --domain-badge-fg: #fcd34d;
+  --domain-badge-bg: rgba(120, 53, 15, 0.78);
+  --domain-badge-border: rgba(252, 211, 77, 0.45);
+}
+[data-theme="dark"] .domain-badge[data-domain="PROTIST"],
+.spotlight-hero-stage .domain-badge[data-domain="PROTIST"] {
+  --domain-badge-fg: #5eead4;
+  --domain-badge-bg: rgba(17, 94, 89, 0.78);
+  --domain-badge-border: rgba(94, 234, 212, 0.45);
+}
+[data-theme="dark"] .domain-badge[data-domain="ROOT"],
+.spotlight-hero-stage .domain-badge[data-domain="ROOT"] {
+  --domain-badge-fg: #c7d2fe;
+  --domain-badge-bg: rgba(49, 46, 129, 0.78);
+  --domain-badge-border: rgba(199, 210, 254, 0.45);
+}
+
+.spotlight-hero-stage .extinction-badge--extant {
+  background-color: rgba(6, 78, 59, 0.86);
+  color: #6ee7b7;
+  border-color: rgba(110, 231, 183, 0.46);
+}
+
+.spotlight-hero-stage .extinction-badge--extinct {
+  background-color: rgba(136, 19, 55, 0.86);
+  color: #fda4af;
+  border-color: rgba(253, 164, 175, 0.48);
 }
 
 .domain-badge--icon-only {
@@ -1550,7 +1686,7 @@ button {
 .modal-sheet {
   width: 100%;
   max-width: 760px;
-  max-height: 92dvh;
+  max-height: min(92dvh, calc(100dvh - env(safe-area-inset-top, 0px) - 16px));
   display: flex;
   flex-direction: column;
   background-color: var(--bio-surface);
@@ -1560,7 +1696,28 @@ button {
   border-top-right-radius: var(--radius-xl);
   box-shadow: var(--shadow-lg);
   overflow: hidden;
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
   padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.pwa-dialog-sheet {
+  max-height: min(
+    92dvh,
+    calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 16px)
+  ) !important;
+  max-width: calc(
+    100vw - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px) - 16px
+  );
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.pwa-dialog-sheet::backdrop {
+  background-color: var(--backdrop-scrim);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
 }
 
 @media (min-width: 768px) {

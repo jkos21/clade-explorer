@@ -239,6 +239,7 @@ export function MrcaCompareModal({
   return (
     <dialog
       ref={dialogRef}
+      className="pwa-dialog-sheet"
       aria-labelledby={headingId}
       data-testid="mrca_compare_modal"
       onCancel={(e) => {
@@ -470,14 +471,14 @@ export function MrcaCompareModal({
                       borderRadius: '10px',
                       border: `1px solid ${
                         isCurrentB
-                          ? 'var(--bio-primary, #10B981)'
+                          ? 'var(--bio-primary, #047857)'
                           : 'var(--bio-outline, #c4d5cc)'
                       }`,
                       backgroundColor: isCurrentB
-                        ? 'var(--bio-primary, #10B981)'
+                        ? 'var(--bio-primary, #047857)'
                         : 'var(--bio-surface-variant, #e8f1ec)',
                       color: isCurrentB
-                        ? '#ffffff'
+                        ? 'var(--bio-on-primary, #ffffff)'
                         : 'var(--bio-on-surface, #131d18)',
                       fontWeight: 700,
                       fontSize: '0.76rem',
@@ -960,14 +961,14 @@ export function MrcaCompareModal({
                           borderRadius: '10px',
                           border: `1px solid ${
                             isMrca
-                              ? 'var(--bio-primary, #10B981)'
+                              ? 'var(--bio-primary, #047857)'
                               : 'var(--bio-outline, #c4d5cc)'
                           }`,
                           backgroundColor: isMrca
-                            ? 'var(--bio-primary, #10B981)'
+                            ? 'var(--bio-primary, #047857)'
                             : 'var(--bio-surface-variant, #e8f1ec)',
                           color: isMrca
-                            ? '#ffffff'
+                            ? 'var(--bio-on-primary, #ffffff)'
                             : 'var(--bio-on-surface, #131d18)',
                           textAlign: 'left',
                           whiteSpace: 'nowrap',
