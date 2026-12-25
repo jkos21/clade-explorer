@@ -30,11 +30,11 @@ const PLACENTALIA_PATH: readonly string[] = [
 const SLOTH_IMAGE_URL =
   '/images/taxa/bradypus-variegatus.webp';
 const ARMADILLO_IMAGE_URL =
-  'https://thumb.wikimedia.org/wikipedia/commons/thumb/b/b4/Nine-banded_Armadillo.jpg/500px-Nine-banded_Armadillo.jpg';
+  'https://upload.wikimedia.org/wikipedia/commons/thumb/b/b4/Nine-banded_Armadillo.jpg/500px-Nine-banded_Armadillo.jpg';
 const ANTEATER_IMAGE_URL =
-  'https://thumb.wikimedia.org/wikipedia/commons/thumb/3/3b/Myresluger2.jpg/500px-Myresluger2.jpg';
+  'https://upload.wikimedia.org/wikipedia/commons/thumb/3/3b/Myresluger2.jpg/250px-Myresluger2.jpg';
 const GROUND_SLOTH_IMAGE_URL =
-  'https://thumb.wikimedia.org/wikipedia/commons/thumb/c/ce/Megatherium_americanum_Skeleton_NHM.JPG/500px-Megatherium_americanum_Skeleton_NHM.JPG';
+  'https://upload.wikimedia.org/wikipedia/commons/thumb/c/ce/Megatherium_americanum_Skeleton_NHM.JPG/250px-Megatherium_americanum_Skeleton_NHM.JPG';
 
 export const SLOTH_XENARTHRA_TAXA: readonly TaxonNode[] = [
   {

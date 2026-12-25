@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import type { TaxonMediaAttribution, TaxonNode } from '../../domain/contracts.ts';
 import { getTaxonDisplayName } from '../../domain/taxonomyDatabase.ts';
@@ -38,18 +38,37 @@ export function SpeciesImage(props: SpeciesImageProps): ReactElement {
     alt,
   } = props;
 
+  const taxonRef = useRef(taxon);
+  taxonRef.current = taxon;
+
   const immediateMedia = useMemo(
-    () => getImmediateTaxonMedia(taxon, taxon.ancestorPathIds),
-    [taxon],
+    () => getImmediateTaxonMedia(taxonRef.current, taxonRef.current.ancestorPathIds),
+    // Depend on stable media-relevant primitives so unrelated topologyRevision object clones
+    // do not restart hydration or flash silhouettes.
+    [
+      taxon.id,
+      taxon.scientificName,
+      taxon.domain,
+      taxon.isExtinct,
+      taxon.imageUrl,
+      taxon.media?.imageUrl,
+      taxon.media?.isSilhouette,
+      taxon.media?.license,
+      taxon.media?.attribution,
+      taxon.media?.objectPosition,
+      taxon.media?.heroObjectPosition,
+    ],
   );
 
   const [hydratedMedia, setHydratedMedia] = useState<TaxonMediaAttribution | null>(null);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
 
   useEffect(() => {
-    setHydratedMedia(null);
+    setHydratedMedia((prev) =>
+      prev && prev.imageUrl === immediateMedia.imageUrl ? prev : null,
+    );
     setFailedUrl(null);
-  }, [taxon.id, taxon.imageUrl, taxon.media?.imageUrl]);
+  }, [taxon.id, immediateMedia.imageUrl]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -66,7 +85,7 @@ export function SpeciesImage(props: SpeciesImageProps): ReactElement {
     const controller = new AbortController();
     let active = true;
 
-    void fetchTaxonMedia(taxon, controller.signal)
+    void fetchTaxonMedia(taxonRef.current, controller.signal)
       .then((resolved) => {
         if (!active || controller.signal.aborted) return;
         if (!resolved.imageUrl || resolved.imageUrl === failedUrl) return;
@@ -84,7 +103,7 @@ export function SpeciesImage(props: SpeciesImageProps): ReactElement {
         };
         preloader.onerror = () => {
           if (active && !controller.signal.aborted) {
-            setHydratedMedia(buildSilhouetteFallback(taxon));
+            setHydratedMedia(buildSilhouetteFallback(taxonRef.current));
           }
         };
         preloader.src = resolved.imageUrl;
@@ -97,7 +116,7 @@ export function SpeciesImage(props: SpeciesImageProps): ReactElement {
       active = false;
       controller.abort();
     };
-  }, [taxon, immediateMedia.imageUrl, immediateMedia.isSilhouette, failedUrl]);
+  }, [taxon.id, immediateMedia.imageUrl, immediateMedia.isSilhouette, failedUrl]);
 
   const candidateMedia = hydratedMedia ?? immediateMedia;
   const activeMedia =

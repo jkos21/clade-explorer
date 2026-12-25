@@ -17,6 +17,7 @@ import {
 import { getOfflineFallbackThumbnail, inferArchetypeForClade } from '../src/data/taxonSilhouettes.ts';
 import type { TaxonNode } from '../src/domain/contracts.ts';
 import { isPlaceholderImageUrl } from '../src/domain/extinctionInference.ts';
+import { createTaxonomyDatabase } from '../src/domain/taxonomyDatabase.ts';
 import {
   ALLOWED_SCIENTIFIC_API_HOSTS,
   ALLOWED_SCIENTIFIC_HOSTS,
@@ -366,5 +367,79 @@ describe('security allowlist & index.html CSP', () => {
         `CSP connect-src missing https://${host}`,
       );
     }
+  });
+
+  test('SEED_TAXA uses zero thumb.wikimedia.org URLs and hydrateAbsorbedCache preserves bundled assets & canonicalizes Wikimedia hosts', () => {
+    for (const node of SEED_TAXA) {
+      if (node.imageUrl) {
+        assert.equal(
+          node.imageUrl.startsWith('https://thumb.wikimedia.org/'),
+          false,
+          `${node.id} must not pre-seed thumb.wikimedia.org imageUrl`,
+        );
+      }
+      if (node.media?.imageUrl) {
+        assert.equal(
+          node.media.imageUrl.startsWith('https://thumb.wikimedia.org/'),
+          false,
+          `${node.id} must not pre-seed thumb.wikimedia.org media.imageUrl`,
+        );
+      }
+    }
+
+    const db = createTaxonomyDatabase(SEED_TAXA);
+    const homoSeed = db.getTaxonById('homo-sapiens');
+    const neanderthalSeed = db.getTaxonById('homo-neanderthalensis');
+    assert.ok(homoSeed && neanderthalSeed);
+
+    const staleHomo: TaxonNode = {
+      ...homoSeed,
+      imageUrl: 'https://thumb.wikimedia.org/wikipedia/commons/thumb/a/aa/Old.jpg/800px-Old.jpg?utm_source=en.wikipedia.org',
+      media: {
+        imageUrl: 'https://thumb.wikimedia.org/wikipedia/commons/thumb/a/aa/Old.jpg/800px-Old.jpg?utm_source=en.wikipedia.org',
+        source: 'WikimediaCommons',
+        license: 'CC BY-SA 4.0',
+        attribution: 'Stale Cache',
+      },
+    };
+    const staleNeanderthal: TaxonNode = {
+      ...neanderthalSeed,
+      imageUrl: 'https://thumb.wikimedia.org/wikipedia/commons/thumb/e/e6/Brno.jpg/800px-Brno.jpg?utm_source=en.wikipedia.org',
+      media: {
+        imageUrl: 'https://thumb.wikimedia.org/wikipedia/commons/thumb/e/e6/Brno.jpg/800px-Brno.jpg?utm_source=en.wikipedia.org',
+        source: 'WikimediaCommons',
+        license: 'CC0 1.0 Public Domain',
+        attribution: 'Stale Neanderthal',
+      },
+    };
+    const nullSeedEntry: TaxonNode = {
+      ...homoSeed,
+      id: 'bradypus-variegatus',
+      imageUrl: null,
+      media: undefined,
+    };
+
+    db.hydrateAbsorbedCache({
+      version: 1,
+      taxa: [staleHomo, staleNeanderthal, nullSeedEntry],
+      queries: {},
+      dynamicChildren: {},
+    });
+
+    const hydratedHomo = db.getTaxonById('homo-sapiens');
+    const hydratedSloth = db.getTaxonById('bradypus-variegatus');
+    const hydratedNeanderthal = db.getTaxonById('homo-neanderthalensis');
+
+    assert.equal(hydratedHomo?.imageUrl, homoSeed.imageUrl);
+    assert.equal(hydratedHomo?.media?.imageUrl, homoSeed.media?.imageUrl);
+    assert.equal(hydratedSloth?.imageUrl, '/images/taxa/bradypus-variegatus.webp');
+    assert.equal(
+      hydratedNeanderthal?.imageUrl,
+      'https://upload.wikimedia.org/wikipedia/commons/thumb/e/e6/Brno.jpg/500px-Brno.jpg',
+    );
+    assert.equal(
+      hydratedNeanderthal?.media?.imageUrl,
+      'https://upload.wikimedia.org/wikipedia/commons/thumb/e/e6/Brno.jpg/500px-Brno.jpg',
+    );
   });
 });

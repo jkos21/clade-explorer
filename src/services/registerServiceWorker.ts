@@ -1,13 +1,48 @@
 import {
-  isStampedBuildId,
+  shouldAutoReloadForBuildChange,
   SW_API_CACHE_NAME,
   SW_MEDIA_CACHE_NAME,
 } from './serviceWorkerPolicy.ts';
 
 const MIN_UPDATE_CHECK_INTERVAL_MS = 15_000;
+const SESSION_KEY_RELOADED_BUILD_ID = 'clade_sw_reloaded_build_id';
+const SESSION_KEY_RELOAD_AT_MS = 'clade_sw_reload_at_ms';
 let isReloadingForUpdate = false;
+let hasObservedWorkerUpdate = false;
 let swListenersAttached = false;
 let lastUpdateCheckAtMs = 0;
+
+function readLastReloadGuard(): {
+  lastReloadedBuildId: string | null;
+  lastReloadAtMs: number | null;
+} {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) {
+      return { lastReloadedBuildId: null, lastReloadAtMs: null };
+    }
+    const lastReloadedBuildId = window.sessionStorage.getItem(SESSION_KEY_RELOADED_BUILD_ID);
+    const rawAt = window.sessionStorage.getItem(SESSION_KEY_RELOAD_AT_MS);
+    const parsedAt = rawAt !== null ? Number(rawAt) : Number.NaN;
+    return {
+      lastReloadedBuildId,
+      lastReloadAtMs: Number.isFinite(parsedAt) ? parsedAt : null,
+    };
+  } catch {
+    return { lastReloadedBuildId: null, lastReloadAtMs: null };
+  }
+}
+
+function writeLastReloadGuard(incomingBuildId: string, nowMs: number): void {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) {
+      return;
+    }
+    window.sessionStorage.setItem(SESSION_KEY_RELOADED_BUILD_ID, incomingBuildId);
+    window.sessionStorage.setItem(SESSION_KEY_RELOAD_AT_MS, String(nowMs));
+  } catch {
+    // Non-fatal: in-memory flag still protects this document instance
+  }
+}
 
 /**
  * Reads the build ID injected into `<meta name="clade-build-id" ...>` by Vite.
@@ -22,15 +57,23 @@ export function getCurrentAppBuildId(): string | null {
 }
 
 function reloadIfBuildChanged(incomingBuildId: string | null | undefined): void {
-  if (typeof window === 'undefined' || isReloadingForUpdate) {
+  if (typeof window === 'undefined') {
     return;
   }
+  const nowMs = Date.now();
+  const { lastReloadedBuildId, lastReloadAtMs } = readLastReloadGuard();
   const currentBuildId = getCurrentAppBuildId();
   if (
-    isStampedBuildId(currentBuildId) &&
-    isStampedBuildId(incomingBuildId) &&
-    incomingBuildId !== currentBuildId
+    shouldAutoReloadForBuildChange({
+      currentBuildId,
+      incomingBuildId,
+      isReloadingForUpdate,
+      lastReloadedBuildId,
+      lastReloadAtMs,
+      nowMs,
+    })
   ) {
+    writeLastReloadGuard(incomingBuildId!.trim(), nowMs);
     isReloadingForUpdate = true;
     window.location.reload();
   }
@@ -91,7 +134,7 @@ export function registerServiceWorker(): void {
     });
 
     navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (navigator.serviceWorker.controller) {
+      if (hasObservedWorkerUpdate && navigator.serviceWorker.controller) {
         queryControllerBuildId(navigator.serviceWorker.controller);
       }
     });
@@ -102,6 +145,7 @@ export function registerServiceWorker(): void {
       .register('/sw.js', { scope: '/', updateViaCache: 'none' })
       .then((registration) => {
         if (registration.waiting) {
+          hasObservedWorkerUpdate = Boolean(navigator.serviceWorker.controller);
           promptWaitingWorkerToActivate(registration);
         }
 
@@ -110,6 +154,7 @@ export function registerServiceWorker(): void {
           if (!installing) return;
           installing.addEventListener('statechange', () => {
             if (installing.state === 'installed' && navigator.serviceWorker.controller) {
+              hasObservedWorkerUpdate = true;
               promptWaitingWorkerToActivate(registration);
             }
           });
@@ -137,10 +182,6 @@ export function registerServiceWorker(): void {
           }
         });
         window.addEventListener('online', checkForSwUpdate);
-
-        if (navigator.serviceWorker.controller) {
-          queryControllerBuildId(navigator.serviceWorker.controller);
-        }
       })
       .catch(() => {
         // Non-fatal: app remains functional from network and curated offline seeds

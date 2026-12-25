@@ -84,10 +84,10 @@ export const CORE_ANIMAL_TAXA: readonly TaxonNode[] = [
     habitat: 'Global terrestrial, marine, and freshwater ecosystems',
     dietOrMetabolism: 'Aerobic respiration via mitochondria, varied nutrition',
     imageUrl:
-      'https://thumb.wikimedia.org/wikipedia/commons/thumb/3/31/Diatoms_through_the_microscope.jpg/500px-Diatoms_through_the_microscope.jpg',
+      'https://upload.wikimedia.org/wikipedia/commons/thumb/3/31/Diatoms_through_the_microscope.jpg/500px-Diatoms_through_the_microscope.jpg',
     media: {
       imageUrl:
-        'https://thumb.wikimedia.org/wikipedia/commons/thumb/3/31/Diatoms_through_the_microscope.jpg/500px-Diatoms_through_the_microscope.jpg',
+        'https://upload.wikimedia.org/wikipedia/commons/thumb/3/31/Diatoms_through_the_microscope.jpg/500px-Diatoms_through_the_microscope.jpg',
       source: 'WikimediaCommons',
       license: 'Public Domain',
       attribution: 'Prof. Gordon T. Taylor (Stony Brook University / NOAA) — Wikimedia Commons',
@@ -1802,10 +1802,10 @@ export const CORE_ANIMAL_TAXA: readonly TaxonNode[] = [
     habitat: 'Eurasian tundra, boreal steppe, and temperate woodlands',
     dietOrMetabolism: 'Hyper-carnivorous hunter of megafauna (mammoths, woolly rhinos, red deer)',
     imageUrl:
-      'https://thumb.wikimedia.org/wikipedia/commons/thumb/e/e6/Brno%2C_Neanderthal_Mother_%28detail_of_diorama%29.jpg/500px-Brno%2C_Neanderthal_Mother_%28detail_of_diorama%29.jpg',
+      'https://upload.wikimedia.org/wikipedia/commons/thumb/e/e6/Brno%2C_Neanderthal_Mother_%28detail_of_diorama%29.jpg/500px-Brno%2C_Neanderthal_Mother_%28detail_of_diorama%29.jpg',
     media: {
       imageUrl:
-        'https://thumb.wikimedia.org/wikipedia/commons/thumb/e/e6/Brno%2C_Neanderthal_Mother_%28detail_of_diorama%29.jpg/500px-Brno%2C_Neanderthal_Mother_%28detail_of_diorama%29.jpg',
+        'https://upload.wikimedia.org/wikipedia/commons/thumb/e/e6/Brno%2C_Neanderthal_Mother_%28detail_of_diorama%29.jpg/500px-Brno%2C_Neanderthal_Mother_%28detail_of_diorama%29.jpg',
       source: 'WikimediaCommons',
       license: 'CC0 1.0 Public Domain',
       attribution: 'Wikimedia Commons (Homo neanderthalensis)',
@@ -1878,10 +1878,10 @@ export const CORE_ANIMAL_TAXA: readonly TaxonNode[] = [
     habitat: 'East African open savannah woodlands and gallery forests',
     dietOrMetabolism: 'Omnivorous (grass seeds, fruits, tubers, insects)',
     imageUrl:
-      'https://thumb.wikimedia.org/wikipedia/commons/thumb/e/e0/Reconstruction_of_the_fossil_skeleton_of_%22Lucy%22_the_Australopithecus_afarensis.jpg/500px-Reconstruction_of_the_fossil_skeleton_of_%22Lucy%22_the_Australopithecus_afarensis.jpg',
+      'https://upload.wikimedia.org/wikipedia/commons/thumb/e/e0/Reconstruction_of_the_fossil_skeleton_of_%22Lucy%22_the_Australopithecus_afarensis.jpg/500px-Reconstruction_of_the_fossil_skeleton_of_%22Lucy%22_the_Australopithecus_afarensis.jpg',
     media: {
       imageUrl:
-        'https://thumb.wikimedia.org/wikipedia/commons/thumb/e/e0/Reconstruction_of_the_fossil_skeleton_of_%22Lucy%22_the_Australopithecus_afarensis.jpg/500px-Reconstruction_of_the_fossil_skeleton_of_%22Lucy%22_the_Australopithecus_afarensis.jpg',
+        'https://upload.wikimedia.org/wikipedia/commons/thumb/e/e0/Reconstruction_of_the_fossil_skeleton_of_%22Lucy%22_the_Australopithecus_afarensis.jpg/500px-Reconstruction_of_the_fossil_skeleton_of_%22Lucy%22_the_Australopithecus_afarensis.jpg',
       source: 'WikimediaCommons',
       license: 'CC BY-SA / Public Domain (Wikimedia Commons)',
       attribution: 'Wikimedia Commons (Australopithecus afarensis)',
@@ -3718,10 +3718,10 @@ export const CORE_ANIMAL_TAXA: readonly TaxonNode[] = [
     habitat: 'Global Mesozoic skies, coastlines, and inland floodplains',
     dietOrMetabolism: 'Piscivorous, insectivorous, and carnivorous',
     imageUrl:
-      'https://thumb.wikimedia.org/wikipedia/commons/thumb/7/77/Pteranodon_amnh_martyniuk.jpg/500px-Pteranodon_amnh_martyniuk.jpg',
+      'https://upload.wikimedia.org/wikipedia/commons/thumb/7/77/Pteranodon_amnh_martyniuk.jpg/500px-Pteranodon_amnh_martyniuk.jpg',
     media: {
       imageUrl:
-        'https://thumb.wikimedia.org/wikipedia/commons/thumb/7/77/Pteranodon_amnh_martyniuk.jpg/500px-Pteranodon_amnh_martyniuk.jpg',
+        'https://upload.wikimedia.org/wikipedia/commons/thumb/7/77/Pteranodon_amnh_martyniuk.jpg/500px-Pteranodon_amnh_martyniuk.jpg',
       source: 'WikimediaCommons',
       license: 'CC BY-SA / Public Domain (Wikimedia Commons)',
       attribution: 'Wikimedia Commons (Pterosauria)',
@@ -3778,10 +3778,10 @@ export const CORE_ANIMAL_TAXA: readonly TaxonNode[] = [
     habitat: 'Savannas, Sahel, and open semiarid plains of Africa',
     dietOrMetabolism: 'Omnivorous (seeds, shrubs, grasses, insects, and small vertebrates)',
     imageUrl:
-      'https://thumb.wikimedia.org/wikipedia/commons/thumb/9/9d/Struthio_camelus_-_Etosha_2014_%283%29.jpg/500px-Struthio_camelus_-_Etosha_2014_%283%29.jpg',
+      'https://upload.wikimedia.org/wikipedia/commons/thumb/9/9d/Struthio_camelus_-_Etosha_2014_%283%29.jpg/500px-Struthio_camelus_-_Etosha_2014_%283%29.jpg',
     media: {
       imageUrl:
-        'https://thumb.wikimedia.org/wikipedia/commons/thumb/9/9d/Struthio_camelus_-_Etosha_2014_%283%29.jpg/500px-Struthio_camelus_-_Etosha_2014_%283%29.jpg',
+        'https://upload.wikimedia.org/wikipedia/commons/thumb/9/9d/Struthio_camelus_-_Etosha_2014_%283%29.jpg/500px-Struthio_camelus_-_Etosha_2014_%283%29.jpg',
       source: 'WikimediaCommons',
       license: 'CC BY-SA / Public Domain (Wikimedia Commons)',
       attribution: 'Wikimedia Commons (Struthio camelus)',

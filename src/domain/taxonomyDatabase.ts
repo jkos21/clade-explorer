@@ -16,6 +16,7 @@ import {
   isInvalidOrNonCladisticTaxonName,
   isPlaceholderImageUrl,
   normalizeTaxonExtinctionWithIndex,
+  normalizeWikimediaImageUrl,
   SCIENTIFIC_SYNONYMS,
 } from './extinctionInference.ts';
 
@@ -1058,19 +1059,40 @@ export function createTaxonomyDatabase(
           bestSynapomorphy = incoming.synapomorphy;
         }
 
-        const bestImageUrl =
-          existingEntry.imageUrl && !isPlaceholderImageUrl(existingEntry.imageUrl)
-            ? existingEntry.imageUrl
-            : incoming.imageUrl && !isPlaceholderImageUrl(incoming.imageUrl)
-              ? incoming.imageUrl
-              : null;
+        const isBundledSeedAssetUrl = (url: string | null | undefined): boolean =>
+          Boolean(url && url.trim().startsWith('/images/taxa/'));
 
-        const bestMedia =
-          existingEntry.media && !isPlaceholderImageUrl(existingEntry.media.imageUrl)
+        const normalizeOptionalUrl = (url: string | null | undefined): string | null => {
+          if (!url || isPlaceholderImageUrl(url)) return null;
+          const normalized = normalizeWikimediaImageUrl(url);
+          return normalized.length > 0 ? normalized : null;
+        };
+
+        const normalizeOptionalMedia = (
+          media: TaxonMediaAttribution | undefined,
+        ): TaxonMediaAttribution | undefined => {
+          if (!media || isPlaceholderImageUrl(media.imageUrl)) return undefined;
+          const normalizedUrl = normalizeWikimediaImageUrl(media.imageUrl);
+          if (!normalizedUrl) return undefined;
+          return normalizedUrl === media.imageUrl
+            ? media
+            : { ...media, imageUrl: normalizedUrl };
+        };
+
+        const existingUrl = normalizeOptionalUrl(existingEntry.imageUrl);
+        const incomingUrl = normalizeOptionalUrl(incoming.imageUrl);
+        const existingMediaNorm = normalizeOptionalMedia(existingEntry.media);
+        const incomingMediaNorm = normalizeOptionalMedia(incoming.media);
+
+        const bestImageUrl = isBundledSeedAssetUrl(existingUrl)
+          ? existingUrl
+          : existingUrl ?? incomingUrl;
+
+        const bestMedia = isBundledSeedAssetUrl(existingMediaNorm?.imageUrl)
+          ? existingMediaNorm
+          : isBundledSeedAssetUrl(existingUrl)
             ? existingEntry.media
-            : incoming.media && !isPlaceholderImageUrl(incoming.media.imageUrl)
-              ? incoming.media
-              : existingEntry.media;
+            : existingMediaNorm ?? incomingMediaNorm ?? existingEntry.media;
 
         const bestStratigraphy = existingEntry.stratigraphy ?? incoming.stratigraphy;
         const bestPbdbTaxonNo = existingEntry.pbdbTaxonNo ?? incoming.pbdbTaxonNo;
@@ -1700,14 +1722,44 @@ export function createTaxonomyDatabase(
             )
           : [];
 
+      const seedNode = seedTaxa.get(rawNode.id);
+      const isBundledSeedImage = Boolean(
+        seedNode?.imageUrl && seedNode.imageUrl.trim().startsWith('/images/taxa/'),
+      );
+      const normalizedRawImageUrl =
+        rawNode.imageUrl && !isPlaceholderImageUrl(rawNode.imageUrl)
+          ? normalizeWikimediaImageUrl(rawNode.imageUrl) || null
+          : null;
+      const normalizedRawMedia =
+        rawNode.media && !isPlaceholderImageUrl(rawNode.media.imageUrl)
+          ? (() => {
+              const normUrl = normalizeWikimediaImageUrl(rawNode.media.imageUrl);
+              if (!normUrl) return undefined;
+              return normUrl === rawNode.media.imageUrl
+                ? rawNode.media
+                : { ...rawNode.media, imageUrl: normUrl };
+            })()
+          : undefined;
+
+      const resolvedImageUrl = isBundledSeedImage
+        ? seedNode!.imageUrl
+        : normalizedRawImageUrl ?? seedNode?.imageUrl ?? null;
+      const resolvedMedia = isBundledSeedImage
+        ? seedNode!.media
+        : normalizedRawMedia ?? (normalizedRawImageUrl === null ? seedNode?.media : undefined);
+
       const cleanedNode: TaxonNode = {
         ...rawNode,
-        imageUrl: isPlaceholderImageUrl(rawNode.imageUrl) ? null : rawNode.imageUrl,
+        imageUrl: resolvedImageUrl,
+        ...(resolvedMedia ? { media: resolvedMedia } : { media: undefined }),
         childrenIds: cleanedChildrenIds,
         ancestorPathIds: Array.isArray(rawNode.ancestorPathIds)
           ? rawNode.ancestorPathIds.filter((a: unknown): a is string => typeof a === 'string' && a.length > 0)
           : [],
       };
+      if (!resolvedMedia) {
+        delete (cleanedNode as { media?: TaxonMediaAttribution }).media;
+      }
 
       setAbsorbedEntry(cleanedNode.id, cleanedNode);
       loadedCount++;

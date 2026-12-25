@@ -10,6 +10,7 @@ import {
 } from '../src/services/scientificApiClient.ts';
 import {
   SW_API_CACHE_NAME,
+  SW_AUTO_RELOAD_COOLDOWN_MS,
   SW_CURRENT_CACHES,
   SW_MAX_API_CACHE_ENTRIES,
   SW_MEDIA_CACHE_NAME,
@@ -22,6 +23,7 @@ import {
   isStampedBuildId,
   resolveShellCacheName,
   selectStaleCacheNames,
+  shouldAutoReloadForBuildChange,
 } from '../src/services/serviceWorkerPolicy.ts';
 
 const ROOT_DIR = resolve(import.meta.dirname, '..');
@@ -668,5 +670,127 @@ describe('public/sw.js Runtime Integration (VM)', () => {
     assert.equal(navResult.intercepted, true);
     assert.equal(navResult.response?.bodyText, '<!doctype html><html><body>new</body></html>');
     assert.equal(navInits[0]?.cache, 'no-cache');
+  });
+
+  test('shouldAutoReloadForBuildChange enforces one-shot build guard and cooldown', () => {
+    const baseNow = 1_700_000_000_000;
+
+    // Matching build ID never reloads
+    assert.equal(
+      shouldAutoReloadForBuildChange({
+        currentBuildId: 'aaa111bbb222',
+        incomingBuildId: 'aaa111bbb222',
+        isReloadingForUpdate: false,
+        nowMs: baseNow,
+      }),
+      false,
+    );
+
+    // Different stamped build ID reloads once
+    assert.equal(
+      shouldAutoReloadForBuildChange({
+        currentBuildId: 'aaa111bbb222',
+        incomingBuildId: 'ccc333ddd444',
+        isReloadingForUpdate: false,
+        nowMs: baseNow,
+      }),
+      true,
+    );
+
+    // Already reloading in current document blocks reload
+    assert.equal(
+      shouldAutoReloadForBuildChange({
+        currentBuildId: 'aaa111bbb222',
+        incomingBuildId: 'ccc333ddd444',
+        isReloadingForUpdate: true,
+        nowMs: baseNow,
+      }),
+      false,
+    );
+
+    // Same incomingBuildId already reloaded blocks loop even after cooldown
+    assert.equal(
+      shouldAutoReloadForBuildChange({
+        currentBuildId: 'aaa111bbb222',
+        incomingBuildId: 'ccc333ddd444',
+        isReloadingForUpdate: false,
+        lastReloadedBuildId: 'ccc333ddd444',
+        lastReloadAtMs: baseNow - SW_AUTO_RELOAD_COOLDOWN_MS - 10_000,
+        nowMs: baseNow,
+      }),
+      false,
+    );
+
+    // Different build ID within cooldown window is suppressed
+    assert.equal(
+      shouldAutoReloadForBuildChange({
+        currentBuildId: 'aaa111bbb222',
+        incomingBuildId: 'eee555fff666',
+        isReloadingForUpdate: false,
+        lastReloadedBuildId: 'ccc333ddd444',
+        lastReloadAtMs: baseNow - SW_AUTO_RELOAD_COOLDOWN_MS + 1,
+        nowMs: baseNow,
+      }),
+      false,
+    );
+
+    // Different build ID after cooldown expires is allowed
+    assert.equal(
+      shouldAutoReloadForBuildChange({
+        currentBuildId: 'aaa111bbb222',
+        incomingBuildId: 'eee555fff666',
+        isReloadingForUpdate: false,
+        lastReloadedBuildId: 'ccc333ddd444',
+        lastReloadAtMs: baseNow - SW_AUTO_RELOAD_COOLDOWN_MS,
+        nowMs: baseNow,
+      }),
+      true,
+    );
+
+    // Unstamped placeholder build ID never triggers reload
+    assert.equal(
+      shouldAutoReloadForBuildChange({
+        currentBuildId: SW_UNSTAMPED_BUILD_ID,
+        incomingBuildId: 'ccc333ddd444',
+        isReloadingForUpdate: false,
+        nowMs: baseNow,
+      }),
+      false,
+    );
+    assert.equal(
+      shouldAutoReloadForBuildChange({
+        currentBuildId: 'aaa111bbb222',
+        incomingBuildId: SW_UNSTAMPED_BUILD_ID,
+        isReloadingForUpdate: false,
+        nowMs: baseNow,
+      }),
+      false,
+    );
+  });
+
+  test('registerServiceWorker does not eagerly query old controller build ID on registration', () => {
+    const src = readFileSync(
+      resolve(ROOT_DIR, 'src/services/registerServiceWorker.ts'),
+      'utf8',
+    );
+    assert.ok(
+      src.includes('shouldAutoReloadForBuildChange'),
+      'registerServiceWorker must delegate auto-reload gating to shouldAutoReloadForBuildChange',
+    );
+    assert.ok(
+      src.includes('hasObservedWorkerUpdate'),
+      'registerServiceWorker must track whether a worker update was actually observed',
+    );
+    // Ensure queryControllerBuildId is only called inside the gated controllerchange handler
+    const calls = src.replace('function queryControllerBuildId(', '').match(/queryControllerBuildId\(/g) ?? [];
+    assert.equal(
+      calls.length,
+      1,
+      'queryControllerBuildId should only be invoked from the gated controllerchange handler',
+    );
+    assert.ok(
+      src.includes('if (hasObservedWorkerUpdate && navigator.serviceWorker.controller)'),
+      'controllerchange must gate queryControllerBuildId on hasObservedWorkerUpdate',
+    );
   });
 });

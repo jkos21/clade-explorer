@@ -5,7 +5,10 @@ import type {
   TaxonNode,
   TaxonRankId,
 } from '../domain/contracts.ts';
-import { isPlaceholderImageUrl } from '../domain/extinctionInference.ts';
+import {
+  isPlaceholderImageUrl,
+  normalizeWikimediaImageUrl,
+} from '../domain/extinctionInference.ts';
 import type {
   CladeNode,
   StratigraphicInterval,
@@ -22,7 +25,8 @@ import {
 // OPEN-LICENSE THUMBNAIL RESOLVER (Wikipedia / Wikimedia + PhyloPic + CC0 SVG)
 // ============================================================================
 
-const STORAGE_KEY_THUMBNAILS = 'clade_explorer_thumbnails_v2';
+const STORAGE_KEY_THUMBNAILS = 'clade_explorer_thumbnails_v3';
+const LEGACY_STORAGE_KEY_THUMBNAILS_V2 = 'clade_explorer_thumbnails_v2';
 const LEGACY_STORAGE_KEY_THUMBNAILS_V1 = 'clade_explorer_thumbnails_v1';
 const THUMB_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7-day TTL for resolved thumbnails
 const MAX_LOCAL_STORAGE_THUMBS = 160;
@@ -291,6 +295,7 @@ function loadPersistedThumbnails(): void {
   try {
     if (typeof localStorage === 'undefined') return;
     localStorage.removeItem(LEGACY_STORAGE_KEY_THUMBNAILS_V1);
+    localStorage.removeItem(LEGACY_STORAGE_KEY_THUMBNAILS_V2);
     const raw = localStorage.getItem(STORAGE_KEY_THUMBNAILS);
     if (!raw) return;
     const parsed = JSON.parse(raw) as StoredThumbnailEnvelope | Record<string, TaxonMediaThumbnail>;
@@ -301,12 +306,14 @@ function loadPersistedThumbnails(): void {
           : {}
         : (parsed as Record<string, TaxonMediaThumbnail>);
     for (const [cladeId, thumb] of Object.entries(items)) {
-      if (
-        thumb &&
-        typeof thumb.imageUrl === 'string' &&
-        isAllowedRemoteOrDataUrl(thumb.imageUrl)
-      ) {
-        setBoundedThumbnailMemory(cladeId, thumb);
+      if (thumb && typeof thumb.imageUrl === 'string') {
+        const normalizedUrl = normalizeWikimediaThumbStepUrl(thumb.imageUrl);
+        if (isAllowedRemoteOrDataUrl(normalizedUrl)) {
+          setBoundedThumbnailMemory(cladeId, {
+            ...thumb,
+            imageUrl: normalizedUrl,
+          });
+        }
       }
     }
   } catch {
@@ -344,6 +351,7 @@ export function clearThumbnailCache(): void {
   try {
     if (typeof localStorage !== 'undefined') {
       localStorage.removeItem(LEGACY_STORAGE_KEY_THUMBNAILS_V1);
+      localStorage.removeItem(LEGACY_STORAGE_KEY_THUMBNAILS_V2);
       localStorage.removeItem(STORAGE_KEY_THUMBNAILS);
     }
   } catch {
@@ -380,12 +388,11 @@ function isWikimediaMediaHostUrl(url: string): boolean {
 }
 
 /**
- * Rewrites deprecated `/thumb/.../800px-` Wikimedia thumbnail steps to the supported `/500px-` step.
+ * Canonicalizes Wikimedia thumbnail URLs via `normalizeWikimediaImageUrl`
+ * (`thumb.wikimedia.org` -> `upload.wikimedia.org`, `/800px-` -> `/500px-`, strip query).
  */
 export function normalizeWikimediaThumbStepUrl(url: string): string {
-  const trimmed = url.trim();
-  if (!isWikimediaMediaHostUrl(trimmed)) return trimmed;
-  return trimmed.replace(/(\/thumb\/.+?)\/800px-/, '$1/500px-');
+  return normalizeWikimediaImageUrl(url);
 }
 
 function inferMediaSourceFromUrl(imageUrl: string): TaxonMediaSource {
@@ -441,8 +448,9 @@ export function getImmediateTaxonThumbnail(
       !isPlaceholderImageUrl(node.media.imageUrl) &&
       isAllowedRemoteOrDataUrl(node.media.imageUrl)
     ) {
+      const normalizedUrl = normalizeWikimediaThumbStepUrl(node.media.imageUrl);
       const thumb: TaxonMediaThumbnail = {
-        imageUrl: node.media.imageUrl,
+        imageUrl: normalizedUrl,
         source: toLegacyThumbSource(node.media.source),
         license: node.media.license,
         attribution: node.media.attribution,
@@ -457,9 +465,10 @@ export function getImmediateTaxonThumbnail(
       !isPlaceholderImageUrl(node.imageUrl) &&
       isAllowedRemoteOrDataUrl(node.imageUrl)
     ) {
-      const source = inferMediaSourceFromUrl(node.imageUrl);
+      const normalizedUrl = normalizeWikimediaThumbStepUrl(node.imageUrl);
+      const source = inferMediaSourceFromUrl(normalizedUrl);
       const thumb: TaxonMediaThumbnail = {
-        imageUrl: node.imageUrl,
+        imageUrl: normalizedUrl,
         source: toLegacyThumbSource(source),
         license:
           source === 'iNaturalist'
@@ -476,8 +485,12 @@ export function getImmediateTaxonThumbnail(
     !isPlaceholderImageUrl(node.thumbnail.imageUrl) &&
     isAllowedRemoteOrDataUrl(node.thumbnail.imageUrl)
   ) {
-    setBoundedThumbnailMemory(node.id, node.thumbnail);
-    return node.thumbnail;
+    const normalizedThumb: TaxonMediaThumbnail = {
+      ...node.thumbnail,
+      imageUrl: normalizeWikimediaThumbStepUrl(node.thumbnail.imageUrl),
+    };
+    setBoundedThumbnailMemory(node.id, normalizedThumb);
+    return normalizedThumb;
   }
 
   const effectiveAncestors =
@@ -501,7 +514,10 @@ export function getImmediateTaxonMedia(
     !isPlaceholderImageUrl(node.media.imageUrl) &&
     isAllowedRemoteOrDataUrl(node.media.imageUrl)
   ) {
-    return node.media;
+    const normalizedUrl = normalizeWikimediaThumbStepUrl(node.media.imageUrl);
+    return normalizedUrl === node.media.imageUrl
+      ? node.media
+      : { ...node.media, imageUrl: normalizedUrl };
   }
 
   const thumb = getImmediateTaxonThumbnail(node, ancestorIds);
@@ -850,7 +866,10 @@ export async function fetchTaxonMedia(
     isAllowedRemoteOrDataUrl(taxon.media.imageUrl) &&
     !taxon.media.isSilhouette
   ) {
-    return taxon.media;
+    const normalizedUrl = normalizeWikimediaThumbStepUrl(taxon.media.imageUrl);
+    return normalizedUrl === taxon.media.imageUrl
+      ? taxon.media
+      : { ...taxon.media, imageUrl: normalizedUrl };
   }
 
   if (

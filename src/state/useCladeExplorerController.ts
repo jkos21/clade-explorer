@@ -65,7 +65,8 @@ const STORAGE_KEY_DISCOVERED = 'clade_explorer_discovered_v1';
 const STORAGE_KEY_BOOKMARKED = 'clade_explorer_bookmarked_v1';
 const STORAGE_KEY_ABSORBED = 'clade_explorer_absorbed_taxa_v2';
 const LEGACY_STORAGE_KEY_ABSORBED_V1 = 'clade_explorer_absorbed_taxa_v1';
-const STORAGE_KEY_THUMBNAILS = 'clade_explorer_thumbnails_v2';
+const STORAGE_KEY_THUMBNAILS = 'clade_explorer_thumbnails_v3';
+const LEGACY_STORAGE_KEY_THUMBNAILS_V2 = 'clade_explorer_thumbnails_v2';
 const LEGACY_STORAGE_KEY_THUMBNAILS_V1 = 'clade_explorer_thumbnails_v1';
 
 const DEFAULT_DISCOVERED_IDS: readonly string[] = [
@@ -454,6 +455,7 @@ export function useCladeExplorerController(): CladeExplorerController {
 
   // Cancellation & URL sync refs
   const detailAbortRef = useRef<AbortController | null>(null);
+  const detailLoadingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const searchAbortRef = useRef<AbortController | null>(null);
   const compareSearchAbortRef = useRef<AbortController | null>(null);
   const compareResolveAbortRef = useRef<AbortController | null>(null);
@@ -482,9 +484,18 @@ export function useCladeExplorerController(): CladeExplorerController {
       return;
     }
     detailAbortRef.current?.abort();
+    if (detailLoadingTimerRef.current !== null) {
+      clearTimeout(detailLoadingTimerRef.current);
+      detailLoadingTimerRef.current = null;
+    }
     const controller = new AbortController();
     detailAbortRef.current = controller;
-    setIsLoadingDetails(true);
+    detailLoadingTimerRef.current = setTimeout(() => {
+      detailLoadingTimerRef.current = null;
+      if (detailAbortRef.current === controller && !controller.signal.aborted) {
+        setIsLoadingDetails(true);
+      }
+    }, 180);
 
     void onlineTaxonomyService
       .resolveTaxonDetails(taxon, controller.signal)
@@ -505,6 +516,10 @@ export function useCladeExplorerController(): CladeExplorerController {
       })
       .finally(() => {
         if (detailAbortRef.current === controller) {
+          if (detailLoadingTimerRef.current !== null) {
+            clearTimeout(detailLoadingTimerRef.current);
+            detailLoadingTimerRef.current = null;
+          }
           setIsLoadingDetails(false);
         }
       });
@@ -517,6 +532,10 @@ export function useCladeExplorerController(): CladeExplorerController {
       triggerTaxonResolution(initialTaxon);
     }
     return () => {
+      if (detailLoadingTimerRef.current !== null) {
+        clearTimeout(detailLoadingTimerRef.current);
+        detailLoadingTimerRef.current = null;
+      }
       detailAbortRef.current?.abort();
       searchAbortRef.current?.abort();
       compareSearchAbortRef.current?.abort();
@@ -1434,6 +1453,7 @@ export function useCladeExplorerController(): CladeExplorerController {
         window.localStorage.removeItem(STORAGE_KEY_ABSORBED);
         window.localStorage.removeItem(LEGACY_STORAGE_KEY_ABSORBED_V1);
         window.localStorage.removeItem(LEGACY_STORAGE_KEY_THUMBNAILS_V1);
+        window.localStorage.removeItem(LEGACY_STORAGE_KEY_THUMBNAILS_V2);
         window.localStorage.removeItem(STORAGE_KEY_THUMBNAILS);
       } catch {
         // Ignore storage errors

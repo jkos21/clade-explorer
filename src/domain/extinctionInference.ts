@@ -871,3 +871,22 @@ export function isPlaceholderImageUrl(url: string | null | undefined): boolean {
   if (!url || url.trim().length === 0) return true;
   return url.toLowerCase().includes('images.unsplash.com');
 }
+
+/**
+ * Canonicalizes Wikimedia thumbnail URLs to `https://upload.wikimedia.org/`,
+ * rewrites deprecated `/800px-` steps to `/500px-`, and strips query parameters
+ * such as `?utm_source=en.wikipedia.org...` so URLs satisfy strict CSP headers.
+ */
+export function normalizeWikimediaImageUrl(url: string): string {
+  const trimmed = url.trim();
+  if (!trimmed) return '';
+  let normalized = trimmed;
+  if (normalized.startsWith('https://thumb.wikimedia.org/')) {
+    normalized = `https://upload.wikimedia.org/${normalized.slice('https://thumb.wikimedia.org/'.length)}`;
+  }
+  if (normalized.startsWith('https://upload.wikimedia.org/')) {
+    normalized = normalized.replace(/(\/thumb\/.+?)\/800px-/, '$1/500px-');
+    normalized = normalized.split('?')[0] ?? normalized;
+  }
+  return normalized;
+}

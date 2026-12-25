@@ -15,6 +15,16 @@ import {
 
 export const SW_CACHE_VERSION = 'v2';
 export const SW_UNSTAMPED_BUILD_ID = '__CLADE_SW_BUILD_ID__';
+export const SW_AUTO_RELOAD_COOLDOWN_MS = 15_000;
+
+export interface SwAutoReloadDecisionInput {
+  readonly currentBuildId: string | null | undefined;
+  readonly incomingBuildId: string | null | undefined;
+  readonly isReloadingForUpdate: boolean;
+  readonly lastReloadedBuildId?: string | null;
+  readonly lastReloadAtMs?: number | null;
+  readonly nowMs: number;
+}
 
 export function isStampedBuildId(buildId: string | null | undefined): buildId is string {
   return (
@@ -22,6 +32,38 @@ export function isStampedBuildId(buildId: string | null | undefined): buildId is
     buildId.trim().length > 0 &&
     !buildId.trim().startsWith('__')
   );
+}
+
+/**
+ * Pure loop-breaking guard for automatic Service Worker update reloads.
+ * Never reloads when already reloading, when either build ID is unstamped or matching,
+ * when we already reloaded for the same `incomingBuildId`, or within the cooldown window.
+ */
+export function shouldAutoReloadForBuildChange(
+  input: SwAutoReloadDecisionInput,
+): boolean {
+  if (input.isReloadingForUpdate) {
+    return false;
+  }
+  if (!isStampedBuildId(input.currentBuildId) || !isStampedBuildId(input.incomingBuildId)) {
+    return false;
+  }
+  const currentTrimmed = input.currentBuildId.trim();
+  const incomingTrimmed = input.incomingBuildId.trim();
+  if (incomingTrimmed === currentTrimmed) {
+    return false;
+  }
+  if ((input.lastReloadedBuildId?.trim() ?? '') === incomingTrimmed) {
+    return false;
+  }
+  if (
+    typeof input.lastReloadAtMs === 'number' &&
+    Number.isFinite(input.lastReloadAtMs) &&
+    input.nowMs - input.lastReloadAtMs < SW_AUTO_RELOAD_COOLDOWN_MS
+  ) {
+    return false;
+  }
+  return true;
 }
 
 export function resolveShellCacheName(buildId?: string | null): string {
