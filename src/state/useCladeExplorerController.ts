@@ -46,6 +46,7 @@ import type {
   ScientificProvenanceEntry,
 } from '../services/contracts.ts';
 import { onlineTaxonomyService } from '../services/onlineTaxonomyService.ts';
+import { clearServiceWorkerRuntimeCaches } from '../services/registerServiceWorker.ts';
 import {
   ALLOWED_SCIENTIFIC_HOSTS,
   clearScientificCache,
@@ -1436,6 +1437,7 @@ export function useCladeExplorerController(): CladeExplorerController {
     clearScientificCache();
     onlineTaxonomyService.clearSessionCaches();
     clearThumbnailCache();
+    void clearServiceWorkerRuntimeCaches();
     taxonomyDatabase.clearDynamicCacheForTesting();
     setGplatesSvgPaths([]);
     setGplatesAgeMa(null);
