@@ -91,9 +91,9 @@ Execute via parallel workstreams against the locked Phase 0 contracts (exact fil
 
 ## Phase 5: Device Sign-Off, Public Release & Native App Archival
 
-- [ ] **5.1 Physical Device Verification**
+- [x] **5.1 Physical Device Verification**
   - Verify install, offline mode, back-gesture navigation, and deep-link sharing on Android Chrome and iOS Safari.
-- [ ] **5.2 Flip Repository Public & Harden Settings**
+- [x] **5.2 Flip Repository Public & Harden Settings**
   - Flip repository visibility to `PUBLIC` with description, homepage `https://clade.kosterman.com`, and topics; enable Secret Scanning, Push Protection, and branch protection (`test-and-syntax`, strict, linear history, squash merges).
 - [ ] **5.3 Retire Native Android Companion**
   - Add a banner in `clade-explorer-mobile` pointing users to `https://clade.kosterman.com`, complete private-repo archival and credential cleanup, and update portfolio status notes.
