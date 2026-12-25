@@ -402,6 +402,14 @@ export const KNOWN_EXTINCT_SPECIES_NAMES: ReadonlySet<string> = new Set<string>(
   'homo antecessor',
   'homo longi',
   'homo bodoensis',
+  'homo cepranensis',
+  'homo gautengensis',
+  'homo tsaichangensis',
+  'homo denisova',
+  'homo rhodesiensis',
+  'homo georgicus',
+  'homo helmei',
+  'homo njarasensis',
   'panthera spelaea',
   'panthera atrox',
   'panthera fossilis',
@@ -414,6 +422,86 @@ export const KNOWN_EXTINCT_SPECIES_NAMES: ReadonlySet<string> = new Set<string>(
   'elephas falconeri',
   'elephas antiquus',
 ]);
+
+/**
+ * Obsolete pre-Darwinian typological categories and hoax/non-valid names that
+ * remain indexed as "ACCEPTED" in legacy nomenclatural registries ingested by GBIF.
+ */
+export const SUPPRESSED_INVALID_TAXON_NAMES: ReadonlySet<string> = new Set<string>([
+  'homo afer',
+  'homo americanus',
+  'homo asiaticus',
+  'homo europaeus',
+  'homo ferus',
+  'homo monstrosus',
+  'homo troglodytes',
+  'homo stultae',
+  'homo sapiens afer',
+  'homo sapiens americanus',
+  'homo sapiens asiaticus',
+  'homo sapiens europaeus',
+  'homo sapiens ferus',
+  'homo sapiens monstrosus',
+  'homo sapiens cognatus',
+]);
+
+const OPEN_NOMENCLATURE_TOKENS: ReadonlySet<string> = new Set<string>([
+  'sp',
+  'sp.',
+  'spp',
+  'spp.',
+  'spec',
+  'spec.',
+  'cf',
+  'cf.',
+  'aff',
+  'aff.',
+  'indet',
+  'indet.',
+  'incertae',
+  'sedis',
+  'unidentified',
+  'environmental',
+  'bold',
+]);
+
+const HYBRID_X_TOKEN_REGEX = /^[a-z-]+\s+(?:[a-z-]+\s+)?x\s+[a-z-]+$/i;
+const PARENTHETICAL_SUBGENUS_REGEX = /\([A-Za-z]+\)/;
+
+/**
+ * Rejects suppressed invalid/hoax names, reticulate interspecific hybrids,
+ * open-nomenclature placeholders, numeric barcode/cluster IDs, and parenthetical subgenera.
+ */
+export function isInvalidOrNonCladisticTaxonName(scientificName: string): boolean {
+  const trimmed = scientificName.trim();
+  if (!trimmed) return true;
+
+  const norm = trimmed.replace(/\s+/g, ' ').toLowerCase();
+  if (norm === 'luca' || norm.startsWith('luca ')) {
+    return false;
+  }
+
+  if (SUPPRESSED_INVALID_TAXON_NAMES.has(norm)) {
+    return true;
+  }
+
+  if (trimmed.includes('\u00d7') || HYBRID_X_TOKEN_REGEX.test(trimmed)) {
+    return true;
+  }
+
+  if (/\d/.test(trimmed) || PARENTHETICAL_SUBGENUS_REGEX.test(trimmed)) {
+    return true;
+  }
+
+  const tokens = norm.split(' ');
+  for (const token of tokens) {
+    if (OPEN_NOMENCLATURE_TOKENS.has(token)) {
+      return true;
+    }
+  }
+
+  return false;
+}
 
 /**
  * Synonym mappings bridging online registries (iNaturalist / GBIF) onto seed nodes.

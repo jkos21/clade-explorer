@@ -4,7 +4,10 @@ import type {
   TaxonNode,
   TaxonRankId,
 } from '../domain/contracts.ts';
-import { isPlaceholderImageUrl } from '../domain/extinctionInference.ts';
+import {
+  isInvalidOrNonCladisticTaxonName,
+  isPlaceholderImageUrl,
+} from '../domain/extinctionInference.ts';
 import {
   getRankLabel,
   type TaxonomyDatabaseInstance,
@@ -25,6 +28,14 @@ import { isNonRepresentativeDiagramUrl } from './thumbnailService.ts';
 export { isNonRepresentativeDiagramUrl };
 
 const GBIF_BACKBONE_DATASET = 'd7dddbf4-2cf0-4f39-9b2a-bb099caae36c';
+const GBIF_NOMENCLATURAL_ONLY_CONSTITUENTS: ReadonlySet<string> = new Set<string>([
+  'c8227bb4-4143-443f-8cb2-51f9576aff14', // ZooBank DarwinCore Checklist Data
+  '4cec8fef-f129-4966-89b7-4f8439aba058', // International Barcode of Life (iBOL) BINs
+]);
+const GBIF_NON_EXTANT_AUTHORITY_CONSTITUENTS: ReadonlySet<string> = new Set<string>([
+  ...GBIF_NOMENCLATURAL_ONLY_CONSTITUENTS,
+  'c33ce2f2-c3cc-43a5-a380-fe4526d63650', // GBIF stale PBDB snapshot (authoritative for extinct: true, not uncorroborated extant)
+]);
 const MAX_DYNAMIC_CACHE_ENTRIES = 300;
 const MAX_IMAGE_CACHE_ENTRIES = 300;
 
@@ -85,6 +96,11 @@ interface GbifSpeciesPayload {
   scientificName?: string;
   taxonomicStatus?: string;
   rank?: string;
+  origin?: string;
+  constituentKey?: string;
+  nameType?: string;
+  issues?: string[];
+  numDescendants?: number;
   extinct?: boolean;
   threatStatuses?: string[];
   habitats?: string[];
@@ -108,6 +124,35 @@ interface GbifSpeciesPayload {
 
 interface GbifSearchResponse {
   results?: GbifSpeciesPayload[];
+}
+
+interface PbdbTaxonSummaryRecord {
+  taxon_no?: number | string;
+  orig_no?: number | string;
+  taxon_name?: string;
+  taxon_rank?: string;
+  accepted_name?: string;
+  difference?: string;
+  is_extant?: string;
+  firstapp_max_ma?: number;
+  lastapp_min_ma?: number;
+}
+
+interface PbdbTaxaListResponse {
+  records?: PbdbTaxonSummaryRecord[];
+}
+
+interface PbdbChildTaxonInfo {
+  readonly taxonNo: string;
+  readonly scientificName: string;
+  readonly rank: TaxonRankId;
+  readonly rawRank: string;
+  readonly isExtinct: boolean;
+  readonly isExtant: boolean;
+  readonly isHardInvalid: boolean;
+  readonly isSynonym: boolean;
+  readonly earlyAgeMa: number | null;
+  readonly lateAgeMa: number | null;
 }
 
 interface WikiSummaryPayload {
@@ -414,6 +459,72 @@ function extractGbifExtinctStatus(item: GbifSpeciesPayload): boolean {
     }
   }
   return false;
+}
+
+function isAcceptableGbifRecord(item: GbifSpeciesPayload): boolean {
+  const taxStatus = (item.taxonomicStatus ?? 'ACCEPTED').toUpperCase();
+  if (taxStatus.includes('SYNONYM') || taxStatus === 'DOUBTFUL') return false;
+  if (item.origin === 'AUTONYM' || item.origin === 'DENORMED_CLASSIFICATION') return false;
+  if (item.nameType && item.nameType !== 'SCIENTIFIC') return false;
+  if (Array.isArray(item.issues) && item.issues.includes('NAME_PARENT_MISMATCH')) return false;
+
+  const cName = (item.canonicalName || item.scientificName || '').trim();
+  if (!cName || isInvalidOrNonCladisticTaxonName(cName)) return false;
+  return true;
+}
+
+function passesGenusBinomialConsistency(
+  parentSciName: string,
+  parentRank: TaxonRankId,
+  childName: string,
+  childRank: TaxonRankId,
+  isSeed: boolean,
+): boolean {
+  if (isSeed) return true;
+  if (parentRank === 'genus' && (childRank === 'species' || childRank === 'subspecies')) {
+    const parentGenus = parentSciName.trim().toLowerCase();
+    const childGenus = (childName.trim().toLowerCase().split(/\s+/)[0] ?? '').trim();
+    return Boolean(parentGenus) && childGenus === parentGenus;
+  }
+  return true;
+}
+
+function formatAgeMaNumber(ageMa: number): string {
+  if (ageMa >= 10) return ageMa.toFixed(1).replace(/\.0$/, '');
+  if (ageMa >= 1) return ageMa.toFixed(2).replace(/\.?0+$/, '');
+  return ageMa.toFixed(3).replace(/\.?0+$/, '');
+}
+
+function formatPbdbTemporalFields(
+  pbdb: PbdbChildTaxonInfo | undefined,
+): { extinctionTime: string; temporalRange: string } | null {
+  if (!pbdb || !pbdb.isExtinct) return null;
+  const { earlyAgeMa, lateAgeMa } = pbdb;
+  if (earlyAgeMa !== null && lateAgeMa !== null && lateAgeMa > 0) {
+    const earlyStr = formatAgeMaNumber(earlyAgeMa);
+    const lateStr = formatAgeMaNumber(lateAgeMa);
+    return {
+      extinctionTime: `~${lateStr} Ma (Fossil record)`,
+      temporalRange:
+        earlyStr === lateStr ? `~${earlyStr} Ma` : `~${earlyStr} – ${lateStr} Ma`,
+    };
+  }
+  if (earlyAgeMa !== null) {
+    return {
+      extinctionTime: 'Fossil record (Prehistoric)',
+      temporalRange: `~${formatAgeMaNumber(earlyAgeMa)} Ma`,
+    };
+  }
+  if (lateAgeMa !== null && lateAgeMa > 0) {
+    return {
+      extinctionTime: `~${formatAgeMaNumber(lateAgeMa)} Ma (Fossil record)`,
+      temporalRange: `≤ ~${formatAgeMaNumber(lateAgeMa)} Ma (Fossil record)`,
+    };
+  }
+  return {
+    extinctionTime: 'Fossil record (Prehistoric)',
+    temporalRange: 'Fossil record',
+  };
 }
 
 function extractBestVernacularName(item: GbifSpeciesPayload, lowerQuery: string): string | null {
@@ -1023,7 +1134,7 @@ export class OnlineTaxonomyService implements OnlineTaxonomyRepositoryContract {
     for (const item of results) {
       const idNum = item.id ?? 0;
       const sciName = item.name?.trim() ?? '';
-      if (!sciName || idNum <= 0) continue;
+      if (!sciName || idNum <= 0 || isInvalidOrNonCladisticTaxonName(sciName)) continue;
 
       const preferredCommon = item.preferred_common_name?.trim() ?? '';
       const matchedTerm = item.matched_term?.trim() ?? '';
@@ -1141,7 +1252,7 @@ export class OnlineTaxonomyService implements OnlineTaxonomyRepositoryContract {
     for (const item of items) {
       const key = item.key ?? 0;
       const canonicalName = (item.canonicalName || item.scientificName || '').trim();
-      if (!canonicalName || key <= 0) continue;
+      if (!canonicalName || key <= 0 || !isAcceptableGbifRecord(item)) continue;
 
       const kingdom = item.kingdom ?? '';
       const phylum = item.phylum ?? '';
@@ -1286,6 +1397,8 @@ export class OnlineTaxonomyService implements OnlineTaxonomyRepositoryContract {
     const gbifAncestors: RawAncestorInfo[] = [];
     const rawDescendants = new Map<string, TaxonNode>();
     const rawSiblings = new Map<string, TaxonNode>();
+    const inatAcceptedDescNames = new Set<string>();
+    const inatAcceptedSibNames = new Set<string>();
 
     // 1. Resolve primary taxon record on iNaturalist, GBIF, & Wikipedia in parallel
     const [inatRes, gbifRes, wikiRes] = await Promise.allSettled([
@@ -1385,15 +1498,23 @@ export class OnlineTaxonomyService implements OnlineTaxonomyRepositoryContract {
         }
       }
 
-      if (Array.isArray(inatObj.children)) {
+      if (
+        rank !== 'species' &&
+        rank !== 'subspecies' &&
+        Array.isArray(inatObj.children)
+      ) {
         this.parseINatTaxaArray(
           inatObj.children,
           domain,
           taxon.id,
           scientificName,
+          rank,
           isExtinct && taxon.id !== 'luca',
           false,
           rawDescendants,
+          scientificName,
+          null,
+          inatAcceptedDescNames,
         );
       }
     }
@@ -1713,19 +1834,38 @@ export class OnlineTaxonomyService implements OnlineTaxonomyRepositoryContract {
           parentId: resolvedParentId,
         }));
 
-    // 3. Fetch Descendants & Siblings in parallel
-    const [inatDescRes, gbifDescRes, inatSibRes, gbifSibRes] = await Promise.allSettled([
+    const isTerminalSpeciesRank = rank === 'species' || rank === 'subspecies';
+    const resolvedParentNode = resolvedParentId
+      ? (this.db.getTaxonById(resolvedParentId) ??
+        ancestorTaxonNodes.find((a) => a.id === resolvedParentId) ??
+        null)
+      : null;
+    const parentRank: TaxonRankId = resolvedParentNode?.rank ?? 'clade';
+
+    // 3. Fetch Descendants & Siblings in parallel (iNaturalist + GBIF Backbone Search + PBDB)
+    const [
+      inatDescRes,
+      gbifDescRes,
+      pbdbDescRes,
+      inatSibRes,
+      gbifSibRes,
+      pbdbSibRes,
+    ] = await Promise.allSettled([
       (async (): Promise<InatTaxonPayload[] | null> => {
-        if (rawDescendants.size === 0 && inatId !== null && rank !== 'subspecies') {
+        if (isTerminalSpeciesRank) return null;
+        if (rawDescendants.size === 0 && inatId !== null) {
           const direct = await this.fetchINatChildrenList(inatId, signal);
           if (direct && direct.length > 0) return direct;
-          if (rank !== 'species') {
-            return this.fetchINatDescendantSpeciesOrGenera(inatId, signal);
-          }
+          return this.fetchINatDescendantSpeciesOrGenera(inatId, signal);
         }
         return null;
       })(),
-      gbifKey !== null ? this.fetchGbifChildrenList(gbifKey, signal) : Promise.resolve(null),
+      !isTerminalSpeciesRank && gbifKey !== null
+        ? this.fetchGbifChildrenList(gbifKey, signal)
+        : Promise.resolve(null),
+      !isTerminalSpeciesRank
+        ? this.fetchPbdbChildrenSummary(scientificName, signal)
+        : Promise.resolve(null),
       (async (): Promise<InatTaxonPayload[] | null> => {
         if (!resolvedParentId) return null;
         let effectiveParentInatId: number | null = onlineParentMatchesResolvedParent
@@ -1755,32 +1895,59 @@ export class OnlineTaxonomyService implements OnlineTaxonomyRepositoryContract {
         if (effectiveParentGbifKey === null) return null;
         return this.fetchGbifChildrenList(effectiveParentGbifKey, signal);
       })(),
+      resolvedParentId
+        ? this.fetchPbdbChildrenSummary(parentSciName, signal)
+        : Promise.resolve(null),
     ]);
 
-    if (inatDescRes.status === 'fulfilled' && inatDescRes.value) {
-      this.parseINatTaxaArray(
-        inatDescRes.value,
-        domain,
-        taxon.id,
-        scientificName,
-        isExtinct && taxon.id !== 'luca',
-        false,
-        rawDescendants,
-        scientificName,
-      );
-    }
+    const pbdbDescMap = pbdbDescRes.status === 'fulfilled' ? pbdbDescRes.value : null;
+    const pbdbSibMap = pbdbSibRes.status === 'fulfilled' ? pbdbSibRes.value : null;
 
-    if (gbifDescRes.status === 'fulfilled' && gbifDescRes.value) {
-      this.parseGbifTaxaArray(
-        gbifDescRes.value,
-        domain,
-        taxon.id,
-        scientificName,
-        isExtinct && taxon.id !== 'luca',
-        false,
-        rawDescendants,
-        scientificName,
-      );
+    if (!isTerminalSpeciesRank) {
+      if (inatDescRes.status === 'fulfilled' && inatDescRes.value) {
+        this.parseINatTaxaArray(
+          inatDescRes.value,
+          domain,
+          taxon.id,
+          scientificName,
+          rank,
+          isExtinct && taxon.id !== 'luca',
+          false,
+          rawDescendants,
+          scientificName,
+          pbdbDescMap,
+          inatAcceptedDescNames,
+        );
+      }
+
+      if (gbifDescRes.status === 'fulfilled' && gbifDescRes.value) {
+        this.parseGbifTaxaArray(
+          gbifDescRes.value,
+          domain,
+          taxon.id,
+          scientificName,
+          rank,
+          isExtinct && taxon.id !== 'luca',
+          false,
+          rawDescendants,
+          scientificName,
+          pbdbDescMap,
+          inatAcceptedDescNames,
+        );
+      }
+
+      if (pbdbDescMap) {
+        this.mergePbdbAcceptedFossilChildren(
+          pbdbDescMap,
+          domain,
+          taxon.id,
+          scientificName,
+          rank,
+          false,
+          rawDescendants,
+          scientificName,
+        );
+      }
     }
 
     if (resolvedParentId) {
@@ -1790,10 +1957,13 @@ export class OnlineTaxonomyService implements OnlineTaxonomyRepositoryContract {
           domain,
           resolvedParentId,
           parentSciName,
+          parentRank,
           parentIsExtinctClade,
           true,
           rawSiblings,
           scientificName,
+          pbdbSibMap,
+          inatAcceptedSibNames,
         );
       }
       if (gbifSibRes.status === 'fulfilled' && gbifSibRes.value) {
@@ -1802,7 +1972,22 @@ export class OnlineTaxonomyService implements OnlineTaxonomyRepositoryContract {
           domain,
           resolvedParentId,
           parentSciName,
+          parentRank,
           parentIsExtinctClade,
+          true,
+          rawSiblings,
+          scientificName,
+          pbdbSibMap,
+          inatAcceptedSibNames,
+        );
+      }
+      if (pbdbSibMap) {
+        this.mergePbdbAcceptedFossilChildren(
+          pbdbSibMap,
+          domain,
+          resolvedParentId,
+          parentSciName,
+          parentRank,
           true,
           rawSiblings,
           scientificName,
@@ -1812,24 +1997,28 @@ export class OnlineTaxonomyService implements OnlineTaxonomyRepositoryContract {
 
     // 4. Finalize Descendants & Siblings with full ancestorPathIds & extinction inheritance
     const targetIsExtinctClade = isExtinct && taxon.id !== 'luca';
-    const descendantNodes: TaxonNode[] = Array.from(rawDescendants.values()).map((child) =>
-      this.db.normalizeTaxonExtinction(
-        {
-          ...child,
-          isExtinct: child.isExtinct || targetIsExtinctClade,
-          extinctionTime: targetIsExtinctClade
-            ? (child.extinctionTime ?? extinctionTime)
-            : child.extinctionTime,
-          parentId: taxon.id,
-          ancestorPathIds: dedupeStrings([...finalTaxonAncestorPath, child.id]),
-        },
-        [...hierarchyNames, child.scientificName],
-      ),
-    );
-    const descendantIds = dedupeStrings([
-      ...taxon.childrenIds,
-      ...descendantNodes.map((d) => d.id),
-    ]);
+    const descendantNodes: TaxonNode[] = isTerminalSpeciesRank
+      ? []
+      : Array.from(rawDescendants.values()).map((child) =>
+          this.db.normalizeTaxonExtinction(
+            {
+              ...child,
+              isExtinct: child.isExtinct || targetIsExtinctClade,
+              extinctionTime: targetIsExtinctClade
+                ? (child.extinctionTime ?? extinctionTime)
+                : child.extinctionTime,
+              parentId: taxon.id,
+              ancestorPathIds: dedupeStrings([...finalTaxonAncestorPath, child.id]),
+            },
+            [...hierarchyNames, child.scientificName],
+          ),
+        );
+    const seedChildrenForTaxon = isSeedNode
+      ? (this.db.findSeedByScientificName(taxon.scientificName)?.childrenIds ?? [])
+      : [];
+    const descendantIds = isTerminalSpeciesRank
+      ? dedupeStrings(seedChildrenForTaxon)
+      : dedupeStrings([...taxon.childrenIds, ...descendantNodes.map((d) => d.id)]);
 
     const siblingNodes: TaxonNode[] = Array.from(rawSiblings.values()).map((sibling) =>
       this.db.normalizeTaxonExtinction({
@@ -2361,14 +2550,110 @@ export class OnlineTaxonomyService implements OnlineTaxonomyRepositoryContract {
     signal?: AbortSignal,
   ): Promise<GbifSpeciesPayload[] | null> {
     try {
-      const url = `https://api.gbif.org/v1/species/${gbifKey}/children?limit=30`;
+      const searchUrl = `https://api.gbif.org/v1/species/search?datasetKey=${GBIF_BACKBONE_DATASET}&higherTaxonKey=${gbifKey}&status=ACCEPTED&limit=60`;
       const { data } = await auditedScientificFetch<GbifSearchResponse>(
         'GBIF',
-        url,
+        searchUrl,
         'CC0 1.0 (GBIF Backbone Taxonomy)',
         signal ? { signal } : undefined,
       );
-      return data.results ?? null;
+      const rawResults = data.results ?? [];
+      const direct = rawResults.filter(
+        (item) => item.parentKey === gbifKey && isAcceptableGbifRecord(item),
+      );
+      if (direct.length > 0 || rawResults.length < 60) {
+        return direct;
+      }
+
+      const fallbackUrl = `https://api.gbif.org/v1/species/${gbifKey}/children?limit=30`;
+      const { data: fallbackData } = await auditedScientificFetch<GbifSearchResponse>(
+        'GBIF',
+        fallbackUrl,
+        'CC0 1.0 (GBIF Backbone Taxonomy)',
+        signal ? { signal } : undefined,
+      );
+      return (fallbackData.results ?? []).filter(isAcceptableGbifRecord);
+    } catch {
+      return null;
+    }
+  }
+
+  private async fetchPbdbChildrenSummary(
+    parentSciName: string,
+    signal?: AbortSignal,
+  ): Promise<Map<string, PbdbChildTaxonInfo> | null> {
+    const clean = parentSciName.trim();
+    if (
+      !clean ||
+      clean.toLowerCase() === 'parent clade' ||
+      clean.toLowerCase().startsWith('luca')
+    ) {
+      return null;
+    }
+    try {
+      const url = `https://paleobiodb.org/data1.2/taxa/list.json?name=${encodeURIComponent(clean)}&rel=children&show=app,ext&vocab=pbdb`;
+      const { data } = await auditedScientificFetch<PbdbTaxaListResponse>(
+        'PBDB',
+        url,
+        'CC0 1.0 (Paleobiology Database)',
+        signal ? { signal } : undefined,
+      );
+      const map = new Map<string, PbdbChildTaxonInfo>();
+      for (const rec of data.records ?? []) {
+        const sciName = rec.taxon_name?.trim() ?? '';
+        if (!sciName) continue;
+        const normKey = sciName.toLowerCase();
+        const taxonNo = String(rec.taxon_no ?? rec.orig_no ?? '').trim();
+        if (!taxonNo) continue;
+
+        const diff = (rec.difference ?? '').trim().toLowerCase();
+        const isHardInvalid =
+          diff.includes('nomen dubium') ||
+          diff.includes('nomen nudum') ||
+          diff.includes('nomen vanum') ||
+          diff.includes('invalid') ||
+          diff.includes('obsolete') ||
+          diff.includes('recombined as');
+        const isSynonym = diff.includes('synonym') || diff.includes('replaced by');
+        const earlyAgeMa =
+          typeof rec.firstapp_max_ma === 'number' && Number.isFinite(rec.firstapp_max_ma)
+            ? rec.firstapp_max_ma
+            : null;
+        const lateAgeMa =
+          typeof rec.lastapp_min_ma === 'number' && Number.isFinite(rec.lastapp_min_ma)
+            ? rec.lastapp_min_ma
+            : null;
+        const isExtant = rec.is_extant === 'extant';
+        const isExtinct =
+          rec.is_extant === 'extinct' ||
+          (!isExtant && lateAgeMa !== null && lateAgeMa > 0.012);
+        const rawRank = (rec.taxon_rank ?? 'clade').trim();
+
+        const candidate: PbdbChildTaxonInfo = {
+          taxonNo,
+          scientificName: sciName,
+          rank: mapRank(rawRank),
+          rawRank,
+          isExtinct,
+          isExtant,
+          isHardInvalid,
+          isSynonym,
+          earlyAgeMa,
+          lateAgeMa,
+        };
+
+        const existing = map.get(normKey);
+        if (!existing) {
+          map.set(normKey, candidate);
+        } else {
+          const existingAccepted = !existing.isHardInvalid && !existing.isSynonym;
+          const candidateAccepted = !candidate.isHardInvalid && !candidate.isSynonym;
+          if (candidateAccepted && !existingAccepted) {
+            map.set(normKey, candidate);
+          }
+        }
+      }
+      return map;
     } catch {
       return null;
     }
@@ -2411,10 +2696,13 @@ export class OnlineTaxonomyService implements OnlineTaxonomyRepositoryContract {
     domain: DomainId,
     parentId: string,
     parentSciName: string,
+    parentRank: TaxonRankId,
     parentIsExtinct: boolean,
     isSibling: boolean,
     outMap: Map<string, TaxonNode>,
-    excludeSciName?: string,
+    excludeSciName: string | undefined,
+    pbdbChildren: ReadonlyMap<string, PbdbChildTaxonInfo> | null,
+    inatAcceptedNames: Set<string>,
   ): void {
     const maxItems = Math.min(array.length, 25);
     const excludeLower = excludeSciName?.trim().toLowerCase();
@@ -2424,18 +2712,37 @@ export class OnlineTaxonomyService implements OnlineTaxonomyRepositoryContract {
       const cId = cObj.id ?? 0;
       const cName = cObj.name?.trim() ?? '';
       if (!cName || cId <= 0) continue;
+      if (isInvalidOrNonCladisticTaxonName(cName)) continue;
       if (excludeLower && cName.toLowerCase() === excludeLower) continue;
 
       const normKey = cName.toLowerCase();
+      const cRank = mapRank(cObj.rank ?? 'SPECIES');
+      const existingSeed = this.db.findSeedByScientificName(cName);
+      if (
+        !passesGenusBinomialConsistency(
+          parentSciName,
+          parentRank,
+          cName,
+          cRank,
+          Boolean(existingSeed),
+        )
+      ) {
+        continue;
+      }
+
+      inatAcceptedNames.add(normKey);
+
       const cCommon = cObj.preferred_common_name?.trim()
         ? formatTitleCase(cObj.preferred_common_name)
         : null;
-      const cExtinct = cObj.extinct === true || parentIsExtinct;
+      const pbdbInfo = pbdbChildren?.get(normKey);
+      const cExtinct =
+        cObj.extinct === true || parentIsExtinct || pbdbInfo?.isExtinct === true;
+      const pbdbTemporal = cExtinct ? formatPbdbTemporalFields(pbdbInfo) : null;
       const cMedia = toInatMediaAttribution(cObj.default_photo);
       if (cMedia) {
         this.setImageCache(normKey, cMedia);
       }
-      const cRank = mapRank(cObj.rank ?? 'SPECIES');
       const existingDbNode = this.db.findTaxonByScientificName(cName);
       const nodeId = existingDbNode?.id ?? `online-inat-${cId}`;
       const mergedMedia = existingDbNode?.media ?? cMedia;
@@ -2450,9 +2757,13 @@ export class OnlineTaxonomyService implements OnlineTaxonomyRepositoryContract {
           rank: existingDbNode?.rank ?? cRank,
           isExtinct: existingDbNode?.isExtinct === true || cExtinct,
           extinctionTime: cExtinct
-            ? 'Fossil record (Prehistoric)'
+            ? (pbdbTemporal?.extinctionTime ??
+              existingDbNode?.extinctionTime ??
+              'Fossil record (Prehistoric)')
             : (existingDbNode?.extinctionTime ?? null),
-          temporalRange: cExtinct ? 'Fossil record' : 'Extant (Living)',
+          temporalRange: cExtinct
+            ? (pbdbTemporal?.temporalRange ?? 'Fossil record')
+            : 'Extant (Living)',
           geologicalPeriod: cExtinct ? 'Prehistoric' : 'Holocene',
           synapomorphy:
             existingDbNode?.synapomorphy ??
@@ -2500,18 +2811,19 @@ export class OnlineTaxonomyService implements OnlineTaxonomyRepositoryContract {
     domain: DomainId,
     parentId: string,
     parentSciName: string,
+    parentRank: TaxonRankId,
     parentIsExtinct: boolean,
     isSibling: boolean,
     outMap: Map<string, TaxonNode>,
-    excludeSciName?: string,
+    excludeSciName: string | undefined,
+    pbdbChildren: ReadonlyMap<string, PbdbChildTaxonInfo> | null,
+    inatAcceptedNames: ReadonlySet<string>,
   ): void {
     const maxItems = Math.min(array.length, 25);
     const excludeLower = excludeSciName?.trim().toLowerCase();
     for (let j = 0; j < maxItems; j += 1) {
       const cObj = array[j];
-      if (!cObj) continue;
-      const taxStatus = (cObj.taxonomicStatus ?? 'ACCEPTED').toUpperCase();
-      if (taxStatus.includes('SYNONYM') || taxStatus === 'DOUBTFUL') continue;
+      if (!cObj || !isAcceptableGbifRecord(cObj)) continue;
 
       const cKey = cObj.key ?? 0;
       const cName = (cObj.canonicalName || cObj.scientificName || '').trim();
@@ -2519,14 +2831,73 @@ export class OnlineTaxonomyService implements OnlineTaxonomyRepositoryContract {
       if (excludeLower && cName.toLowerCase() === excludeLower) continue;
 
       const normKey = cName.toLowerCase();
+      const cRank = mapRank(cObj.rank ?? 'SPECIES');
+      const existingSeed = this.db.findSeedByScientificName(cName);
+      if (
+        !passesGenusBinomialConsistency(
+          parentSciName,
+          parentRank,
+          cName,
+          cRank,
+          Boolean(existingSeed),
+        )
+      ) {
+        continue;
+      }
+
+      const pbdbInfo = pbdbChildren?.get(normKey);
+      const constituentKey = cObj.constituentKey ?? '';
+      const corroboratedByInat = inatAcceptedNames.has(normKey);
+
+      if (!existingSeed && !corroboratedByInat) {
+        if (pbdbInfo?.isHardInvalid) continue;
+        if (
+          pbdbInfo?.isSynonym &&
+          constituentKey &&
+          GBIF_NOMENCLATURAL_ONLY_CONSTITUENTS.has(constituentKey)
+        ) {
+          continue;
+        }
+      }
+
       const cCommon = cObj.vernacularName?.trim()
         ? formatTitleCase(cObj.vernacularName)
         : null;
-      const cExtinct = extractGbifExtinctStatus(cObj) || parentIsExtinct;
-      const cRank = mapRank(cObj.rank ?? 'SPECIES');
+      const cExtinct =
+        extractGbifExtinctStatus(cObj) ||
+        parentIsExtinct ||
+        pbdbInfo?.isExtinct === true;
 
       const existingDbNode = this.db.findTaxonByScientificName(cName);
       const existingInMap = outMap.get(normKey);
+      const inferredExtinct = Boolean(
+        existingInMap?.isExtinct === true ||
+          existingDbNode?.isExtinct === true ||
+          cExtinct ||
+          this.db.inferIsExtinct({
+            scientificName: cName,
+            commonName: cCommon,
+            explicitExtinct: cExtinct,
+            parentId,
+            hierarchyNames: [parentSciName, cName],
+          }),
+      );
+
+      // Authority gate: uncorroborated extant species/subspecies from nomenclatural-only
+      // or stale GBIF PBDB constituents are dropped to avoid ZooBank/iBOL/Linnaean pollution.
+      if (
+        !parentIsExtinct &&
+        (cRank === 'species' || cRank === 'subspecies') &&
+        !inferredExtinct &&
+        !existingSeed &&
+        constituentKey &&
+        GBIF_NON_EXTANT_AUTHORITY_CONSTITUENTS.has(constituentKey) &&
+        !corroboratedByInat
+      ) {
+        continue;
+      }
+
+      const pbdbTemporal = inferredExtinct ? formatPbdbTemporalFields(pbdbInfo) : null;
       const nodeId = existingInMap?.id ?? existingDbNode?.id ?? `online-${cKey}`;
       const mergedMedia = existingInMap?.media ?? existingDbNode?.media;
       const mergedImageUrl =
@@ -2539,15 +2910,21 @@ export class OnlineTaxonomyService implements OnlineTaxonomyRepositoryContract {
           commonName: existingInMap?.commonName ?? existingDbNode?.commonName ?? cCommon,
           domain: existingDbNode?.domain ?? domain,
           rank: existingInMap?.rank ?? existingDbNode?.rank ?? cRank,
-          isExtinct:
-            existingInMap?.isExtinct === true ||
-            existingDbNode?.isExtinct === true ||
-            cExtinct,
-          extinctionTime: cExtinct
-            ? 'Fossil record (Prehistoric)'
+          isExtinct: inferredExtinct,
+          extinctionTime: inferredExtinct
+            ? (pbdbTemporal?.extinctionTime ??
+              existingInMap?.extinctionTime ??
+              existingDbNode?.extinctionTime ??
+              'Fossil record (Prehistoric)')
             : (existingDbNode?.extinctionTime ?? null),
-          temporalRange: cExtinct ? 'Fossil record' : 'Extant (Living)',
-          geologicalPeriod: cExtinct ? 'Prehistoric' : 'Holocene (Present)',
+          temporalRange: inferredExtinct
+            ? (pbdbTemporal?.temporalRange ??
+              (existingInMap?.temporalRange &&
+              !existingInMap.temporalRange.toLowerCase().includes('extant')
+                ? existingInMap.temporalRange
+                : 'Fossil record'))
+            : 'Extant (Living)',
+          geologicalPeriod: inferredExtinct ? 'Prehistoric' : 'Holocene (Present)',
           synapomorphy:
             existingDbNode?.synapomorphy ??
             (isSibling
@@ -2568,6 +2945,88 @@ export class OnlineTaxonomyService implements OnlineTaxonomyRepositoryContract {
           fossilOrDiscoveryLocation: existingDbNode?.fossilOrDiscoveryLocation ?? null,
         },
         [parentSciName, cName],
+      );
+      outMap.set(normKey, node);
+    }
+  }
+
+  private mergePbdbAcceptedFossilChildren(
+    pbdbChildren: ReadonlyMap<string, PbdbChildTaxonInfo>,
+    domain: DomainId,
+    parentId: string,
+    parentSciName: string,
+    parentRank: TaxonRankId,
+    isSibling: boolean,
+    outMap: Map<string, TaxonNode>,
+    excludeSciName: string | undefined,
+  ): void {
+    const excludeLower = excludeSciName?.trim().toLowerCase();
+    for (const [normKey, info] of pbdbChildren.entries()) {
+      if (outMap.size >= 25) break;
+      if (!info.isExtinct || info.isHardInvalid || info.isSynonym) continue;
+      if (outMap.has(normKey)) continue;
+      if (excludeLower && normKey === excludeLower) continue;
+      if (info.rawRank.toLowerCase() === 'subgenus') continue;
+      if (info.rank === 'subspecies' && parentRank === 'species') continue;
+      if (isInvalidOrNonCladisticTaxonName(info.scientificName)) continue;
+
+      const existingSeed = this.db.findSeedByScientificName(info.scientificName);
+      if (
+        !passesGenusBinomialConsistency(
+          parentSciName,
+          parentRank,
+          info.scientificName,
+          info.rank,
+          Boolean(existingSeed),
+        )
+      ) {
+        continue;
+      }
+
+      const existingDbNode = this.db.findTaxonByScientificName(info.scientificName);
+      const temporal = formatPbdbTemporalFields(info);
+      const nodeId = existingDbNode?.id ?? `online-pbdb-${info.taxonNo}`;
+
+      const node = this.db.normalizeTaxonExtinction(
+        {
+          id: nodeId,
+          scientificName: info.scientificName,
+          commonName: existingDbNode?.commonName ?? null,
+          domain: existingDbNode?.domain ?? domain,
+          rank: existingDbNode?.rank ?? info.rank,
+          isExtinct: true,
+          extinctionTime:
+            temporal?.extinctionTime ??
+            existingDbNode?.extinctionTime ??
+            'Fossil record (Prehistoric)',
+          temporalRange: temporal?.temporalRange ?? 'Fossil record',
+          geologicalPeriod: 'Prehistoric',
+          synapomorphy:
+            existingDbNode?.synapomorphy ??
+            (isSibling
+              ? `Fossil sibling lineage sharing immediate ancestor ${parentSciName}`
+              : `Fossil descendant sub-clade of ${parentSciName}`),
+          description:
+            existingDbNode?.description ??
+            (isSibling
+              ? `Extinct sister taxon of the same parent clade (${parentSciName}), documented in the Paleobiology Database.`
+              : `Extinct daughter lineage of ${parentSciName}, documented in the Paleobiology Database.`),
+          habitat: existingDbNode?.habitat ?? 'Prehistoric environment',
+          dietOrMetabolism: existingDbNode?.dietOrMetabolism ?? 'Heterotrophic / Autotrophic',
+          imageUrl: existingDbNode?.imageUrl ?? null,
+          ...(existingDbNode?.media ? { media: existingDbNode.media } : {}),
+          parentId,
+          childrenIds: existingDbNode?.childrenIds ?? [],
+          ancestorPathIds: existingDbNode?.ancestorPathIds ?? [],
+          fossilOrDiscoveryLocation: existingDbNode?.fossilOrDiscoveryLocation ?? null,
+          ...(() => {
+            const parsedPbdbNo = Number.parseInt(info.taxonNo, 10);
+            return Number.isFinite(parsedPbdbNo) && parsedPbdbNo > 0
+              ? { pbdbTaxonNo: parsedPbdbNo }
+              : {};
+          })(),
+        },
+        [parentSciName, info.scientificName],
       );
       outMap.set(normKey, node);
     }

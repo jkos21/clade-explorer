@@ -13,6 +13,7 @@ import type {
 import {
   buildExtinctionInferenceIndex,
   inferIsExtinctFromIndex,
+  isInvalidOrNonCladisticTaxonName,
   isPlaceholderImageUrl,
   normalizeTaxonExtinctionWithIndex,
   SCIENTIFIC_SYNONYMS,
@@ -1640,6 +1641,18 @@ export function createTaxonomyDatabase(
     }
 
     let loadedCount = 0;
+    const skippedIds = new Set<string>();
+    const rawNodesById = new Map<string, TaxonNode>();
+    for (const rawNode of snapshot.taxa) {
+      if (rawNode && typeof rawNode.id === 'string' && rawNode.id.trim().length > 0) {
+        rawNodesById.set(rawNode.id, rawNode);
+      }
+    }
+
+    const resolveRankForHydration = (id: string | null | undefined): TaxonRankId | null => {
+      if (!id) return null;
+      return seedTaxa.get(id)?.rank ?? rawNodesById.get(id)?.rank ?? null;
+    };
 
     for (const rawNode of snapshot.taxa) {
       if (
@@ -1652,12 +1665,37 @@ export function createTaxonomyDatabase(
         continue;
       }
 
+      const isSeedNode = seedTaxa.has(rawNode.id);
+      if (!isSeedNode && isInvalidOrNonCladisticTaxonName(rawNode.scientificName)) {
+        skippedIds.add(rawNode.id);
+        continue;
+      }
+
+      const parentRank = resolveRankForHydration(rawNode.parentId);
+      if (
+        !isSeedNode &&
+        rawNode.rank === 'subspecies' &&
+        parentRank === 'species'
+      ) {
+        skippedIds.add(rawNode.id);
+        continue;
+      }
+
+      const seedChildren = seedTaxa.get(rawNode.id)?.childrenIds ?? [];
+      const isTerminalRank = rawNode.rank === 'species' || rawNode.rank === 'subspecies';
+      const cleanedChildrenIds = isTerminalRank
+        ? [...seedChildren]
+        : Array.isArray(rawNode.childrenIds)
+          ? rawNode.childrenIds.filter(
+              (c: unknown): c is string =>
+                typeof c === 'string' && c.length > 0 && !skippedIds.has(c),
+            )
+          : [];
+
       const cleanedNode: TaxonNode = {
         ...rawNode,
         imageUrl: isPlaceholderImageUrl(rawNode.imageUrl) ? null : rawNode.imageUrl,
-        childrenIds: Array.isArray(rawNode.childrenIds)
-          ? rawNode.childrenIds.filter((c: unknown): c is string => typeof c === 'string' && c.length > 0)
-          : [],
+        childrenIds: cleanedChildrenIds,
         ancestorPathIds: Array.isArray(rawNode.ancestorPathIds)
           ? rawNode.ancestorPathIds.filter((a: unknown): a is string => typeof a === 'string' && a.length > 0)
           : [],
@@ -1665,22 +1703,36 @@ export function createTaxonomyDatabase(
 
       setAbsorbedEntry(cleanedNode.id, cleanedNode);
       loadedCount++;
+    }
 
-      if (cleanedNode.parentId) {
-        addDynamicChild(cleanedNode.parentId, cleanedNode.id);
+    for (const cleanedNode of absorbedTaxa.values()) {
+      if (cleanedNode.parentId && !skippedIds.has(cleanedNode.parentId)) {
+        const parentRank = resolveRankForHydration(cleanedNode.parentId);
+        const parentIsTerminal = parentRank === 'species' || parentRank === 'subspecies';
+        if (!parentIsTerminal || seedTaxa.get(cleanedNode.parentId)?.childrenIds.includes(cleanedNode.id)) {
+          addDynamicChild(cleanedNode.parentId, cleanedNode.id);
+        }
       }
+      const nodeIsTerminal = cleanedNode.rank === 'species' || cleanedNode.rank === 'subspecies';
       for (const cid of cleanedNode.childrenIds) {
-        addDynamicChild(cleanedNode.id, cid);
+        if (skippedIds.has(cid)) continue;
+        if (!nodeIsTerminal || seedTaxa.get(cleanedNode.id)?.childrenIds.includes(cid)) {
+          addDynamicChild(cleanedNode.id, cid);
+        }
       }
     }
 
     if (snapshot.dynamicChildren && typeof snapshot.dynamicChildren === 'object') {
       for (const [pid, childIds] of Object.entries(snapshot.dynamicChildren)) {
-        if (!Array.isArray(childIds)) continue;
+        if (skippedIds.has(pid) || !Array.isArray(childIds)) continue;
+        const parentRank = resolveRankForHydration(pid);
+        const parentIsTerminal = parentRank === 'species' || parentRank === 'subspecies';
         for (const cid of childIds) {
-          if (typeof cid === 'string' && cid.length > 0) {
-            addDynamicChild(pid, cid);
+          if (typeof cid !== 'string' || cid.length === 0 || skippedIds.has(cid)) continue;
+          if (parentIsTerminal && !seedTaxa.get(pid)?.childrenIds.includes(cid)) {
+            continue;
           }
+          addDynamicChild(pid, cid);
         }
       }
     }
@@ -1689,7 +1741,7 @@ export function createTaxonomyDatabase(
       for (const [q, ids] of Object.entries(snapshot.queries)) {
         if (!Array.isArray(ids)) continue;
         for (const id of ids) {
-          if (typeof id === 'string' && id.length > 0) {
+          if (typeof id === 'string' && id.length > 0 && !skippedIds.has(id)) {
             addQueryIndex(q, id);
           }
         }

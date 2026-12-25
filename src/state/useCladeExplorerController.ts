@@ -63,7 +63,8 @@ import type {
 
 const STORAGE_KEY_DISCOVERED = 'clade_explorer_discovered_v1';
 const STORAGE_KEY_BOOKMARKED = 'clade_explorer_bookmarked_v1';
-const STORAGE_KEY_ABSORBED = 'clade_explorer_absorbed_taxa_v1';
+const STORAGE_KEY_ABSORBED = 'clade_explorer_absorbed_taxa_v2';
+const LEGACY_STORAGE_KEY_ABSORBED_V1 = 'clade_explorer_absorbed_taxa_v1';
 const STORAGE_KEY_THUMBNAILS = 'clade_explorer_thumbnails_v1';
 
 const DEFAULT_DISCOVERED_IDS: readonly string[] = [
@@ -94,6 +95,7 @@ function hydrateAbsorbedStorageOnce(): void {
   absorbedHydratedOnce = true;
   if (typeof window === 'undefined') return;
   try {
+    window.localStorage.removeItem(LEGACY_STORAGE_KEY_ABSORBED_V1);
     const raw = window.localStorage.getItem(STORAGE_KEY_ABSORBED);
     if (!raw) return;
     const parsed = JSON.parse(raw) as SerializedTaxonomyCache | null;
@@ -1429,6 +1431,7 @@ export function useCladeExplorerController(): CladeExplorerController {
     if (typeof window !== 'undefined') {
       try {
         window.localStorage.removeItem(STORAGE_KEY_ABSORBED);
+        window.localStorage.removeItem(LEGACY_STORAGE_KEY_ABSORBED_V1);
         window.localStorage.removeItem(STORAGE_KEY_THUMBNAILS);
       } catch {
         // Ignore storage errors
