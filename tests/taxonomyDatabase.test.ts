@@ -9,6 +9,7 @@ import { FEATURED_TAXON_IDS, SEED_TAXA } from '../src/data/seedTaxa/index.ts';
 import type { TaxonNode } from '../src/domain/contracts.ts';
 import {
   hasUnmistakableExtinctText,
+  isInvalidOrNonCladisticTaxonName,
   isPlaceholderImageUrl,
   KNOWN_EXTINCT_CLADES_AND_GENERA,
   KNOWN_EXTINCT_SPECIES_NAMES,
@@ -627,12 +628,22 @@ describe('WS-2 TaxonomyDatabase & Extinction Inference', () => {
     );
 
     // Insert 225 unseeded absorbed taxa
+    const toEpithet = (n: number): string => {
+      let x = n;
+      let out = '';
+      while (x > 0) {
+        x -= 1;
+        out = String.fromCharCode(97 + (x % 26)) + out;
+        x = Math.floor(x / 26);
+      }
+      return `taxon${out}`;
+    };
     const batch: TaxonNode[] = [];
     for (let i = 1; i <= 225; i++) {
       batch.push(
         makeTaxon({
           id: `online-lru-${i}`,
-          scientificName: `Testus taxon${i}`,
+          scientificName: `Testus ${toEpithet(i)}`,
           commonName: `Test Taxon ${i}`,
           parentId: 'mammalia',
         }),
@@ -698,7 +709,7 @@ describe('WS-2 TaxonomyDatabase & Extinction Inference', () => {
     assert.ok(getTaxonExtinctionSummary(dodo).startsWith('Extinct • '));
 
     assert.ok(KNOWN_EXTINCT_CLADES_AND_GENERA.size >= 220);
-    assert.equal(KNOWN_EXTINCT_SPECIES_NAMES.size, 23);
+    assert.equal(KNOWN_EXTINCT_SPECIES_NAMES.size, 31);
 
     // Living-fossil / extinct-relatives guards must prevent false positives
     assert.equal(
@@ -823,5 +834,108 @@ describe('WS-2 TaxonomyDatabase & Extinction Inference', () => {
     });
     const normalized = db.normalizeTaxonExtinction(latimeria);
     assert.equal(normalized.isExtinct, false);
+  });
+
+  it('isInvalidOrNonCladisticTaxonName rejects invalid/hybrid/placeholder names and accepts all SEED_TAXA', () => {
+    const invalidNames = [
+      '',
+      '   ',
+      'Homo afer',
+      'Homo sapiens afer',
+      'Homo sapiens ferus',
+      'Homo sapiens monstrosus',
+      'Homo sapiens cognatus',
+      'Homo stultae',
+      'Ursus arctos × maritimus',
+      'Felis catus x silvestris',
+      'Tyrannosaurus spec',
+      'Ursus sp.',
+      'Canis cf. lupus',
+      'Equus (Hemionus)',
+      'Homo BOLD:AAA1234',
+    ];
+    for (const name of invalidNames) {
+      assert.equal(
+        isInvalidOrNonCladisticTaxonName(name),
+        true,
+        `Expected "${name}" to be rejected`,
+      );
+    }
+
+    for (const seed of SEED_TAXA) {
+      assert.equal(
+        isInvalidOrNonCladisticTaxonName(seed.scientificName),
+        false,
+        `Expected seed taxon "${seed.scientificName}" (${seed.id}) to be accepted`,
+      );
+    }
+  });
+
+  it('hydrateAbsorbedCache strips non-seed subspecies from species nodes and skips invalid records', () => {
+    const db = createTaxonomyDatabase(SEED_TAXA);
+    const seedHomoSapiens = db.getTaxonById('homo-sapiens');
+    assert.ok(seedHomoSapiens);
+
+    db.hydrateAbsorbedCache({
+      version: 1,
+      taxa: [
+        {
+          ...seedHomoSapiens,
+          childrenIds: ['online-10856082', 'online-8918155'],
+        },
+        makeTaxon({
+          id: 'online-10856082',
+          scientificName: 'Homo sapiens afer',
+          rank: 'subspecies',
+          parentId: 'homo-sapiens',
+        }),
+        makeTaxon({
+          id: 'online-8918155',
+          scientificName: 'Homo sapiens cognatus',
+          rank: 'subspecies',
+          parentId: 'homo-sapiens',
+        }),
+        makeTaxon({
+          id: 'online-inat-9991',
+          scientificName: 'Ursus arctos × maritimus',
+          rank: 'species',
+          parentId: 'ursus',
+        }),
+        makeTaxon({
+          id: 'online-4974719',
+          scientificName: 'Homo sapiens idaltu',
+          rank: 'subspecies',
+          isExtinct: true,
+          parentId: 'homo-sapiens',
+        }),
+        makeTaxon({
+          id: 'online-4827564',
+          scientificName: 'Homo erectus',
+          rank: 'species',
+          isExtinct: true,
+          parentId: 'homo',
+        }),
+      ],
+      queries: {
+        homo: ['homo-sapiens', 'online-10856082', 'online-4827564'],
+      },
+      dynamicChildren: {
+        'homo-sapiens': ['online-10856082', 'online-4974719'],
+        homo: ['online-4827564', 'online-10856082'],
+      },
+    });
+
+    const hs = db.getTaxonById('homo-sapiens');
+    assert.ok(hs);
+    assert.deepEqual(hs.childrenIds, []);
+    assert.deepEqual(db.getChildren('homo-sapiens'), []);
+    assert.equal(db.getTaxonById('online-10856082'), null);
+    assert.equal(db.getTaxonById('online-8918155'), null);
+    assert.equal(db.getTaxonById('online-inat-9991'), null);
+    assert.equal(db.getTaxonById('online-4974719'), null);
+
+    const erectus = db.getTaxonById('online-4827564');
+    assert.ok(erectus);
+    assert.equal(erectus.isExtinct, true);
   });
 });

@@ -547,3 +547,222 @@ describe('MediaWiki CORS (origin=*) & OnlineTaxonomyService integration', () => 
     assert.equal(immediate.isSilhouette, true);
   });
 });
+
+describe('OnlineTaxonomyService 3-source extinction reconciliation & hygiene', () => {
+  test('Homo sapiens stays a terminal leaf and Homo siblings filter junk while marking fossils extinct', async () => {
+    const db = createTaxonomyDatabase();
+    const service = new OnlineTaxonomyService(db);
+    const homoSapiens = db.getTaxonById('homo-sapiens');
+    assert.ok(homoSapiens);
+
+    const COL_CONSTITUENT = '7ddf754f-d193-4cc9-b351-99906754a03b';
+    const PBDB_CONSTITUENT = 'c33ce2f2-c3cc-43a5-a380-fe4526d63650';
+    const ZOOBANK_CONSTITUENT = 'c8227bb4-4143-443f-8cb2-51f9576aff14';
+
+    const calls = installMockFetch((url) => {
+      const json = (body: unknown) =>
+        new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+
+      if (url.startsWith('https://api.inaturalist.org/v1/taxa?q=Homo%20sapiens')) {
+        return json({ results: [{ id: 43584, name: 'Homo sapiens', rank: 'species', parent_id: 43583 }] });
+      }
+      if (url === 'https://api.inaturalist.org/v1/taxa/43584') {
+        return json({ results: [{ id: 43584, name: 'Homo sapiens', rank: 'species', parent_id: 43583, extinct: false }] });
+      }
+      if (url.startsWith('https://api.inaturalist.org/v1/taxa?q=Homo&')) {
+        return json({ results: [{ id: 43583, name: 'Homo', rank: 'genus' }] });
+      }
+      if (url === 'https://api.inaturalist.org/v1/taxa/43583') {
+        return json({
+          results: [
+            {
+              id: 43583,
+              name: 'Homo',
+              rank: 'genus',
+              children: [{ id: 43584, name: 'Homo sapiens', rank: 'species', extinct: false }],
+            },
+          ],
+        });
+      }
+      if (url.startsWith('https://api.gbif.org/v1/species/match?name=Homo%20sapiens')) {
+        return json({ usageKey: 2436436, genusKey: 2436435 });
+      }
+      if (url === 'https://api.gbif.org/v1/species/2436436') {
+        return json({ key: 2436436, canonicalName: 'Homo sapiens', rank: 'SPECIES', parentKey: 2436435, parent: 'Homo' });
+      }
+      if (url.startsWith('https://api.gbif.org/v1/species/match?name=Homo')) {
+        return json({ usageKey: 2436435 });
+      }
+      if (url === 'https://api.gbif.org/v1/species/2436435') {
+        return json({ key: 2436435, canonicalName: 'Homo', rank: 'GENUS' });
+      }
+      if (url.includes('/v1/species/search') && url.includes('higherTaxonKey=2436435')) {
+        return json({
+          results: [
+            { key: 2436436, parentKey: 2436435, canonicalName: 'Homo sapiens', rank: 'SPECIES', taxonomicStatus: 'ACCEPTED', extinct: false, constituentKey: COL_CONSTITUENT },
+            { key: 4827564, parentKey: 2436435, canonicalName: 'Homo erectus', rank: 'SPECIES', taxonomicStatus: 'ACCEPTED', extinct: true, constituentKey: COL_CONSTITUENT },
+            { key: 4827554, parentKey: 2436435, canonicalName: 'Homo habilis', rank: 'SPECIES', taxonomicStatus: 'ACCEPTED', extinct: true, constituentKey: COL_CONSTITUENT },
+            { key: 4827622, parentKey: 2436435, canonicalName: 'Homo georgicus', rank: 'SPECIES', taxonomicStatus: 'ACCEPTED', extinct: true, constituentKey: PBDB_CONSTITUENT },
+            { key: 4827560, parentKey: 2436435, canonicalName: 'Homo cepranensis', rank: 'SPECIES', taxonomicStatus: 'ACCEPTED', extinct: undefined, constituentKey: ZOOBANK_CONSTITUENT },
+            { key: 11217398, parentKey: 2436435, canonicalName: 'Homo afer', rank: 'SPECIES', taxonomicStatus: 'ACCEPTED', extinct: false, constituentKey: PBDB_CONSTITUENT },
+            { key: 11193614, parentKey: 2436435, canonicalName: 'Homo europaeus', rank: 'SPECIES', taxonomicStatus: 'ACCEPTED', extinct: false, constituentKey: PBDB_CONSTITUENT },
+            { key: 9132393, parentKey: 2436435, canonicalName: 'Homo stultae', rank: 'SPECIES', taxonomicStatus: 'ACCEPTED', extinct: undefined, constituentKey: ZOOBANK_CONSTITUENT },
+            { key: 4827695, parentKey: 2436435, canonicalName: 'Kenyanthropus platyops', rank: 'SPECIES', taxonomicStatus: 'ACCEPTED', extinct: true, constituentKey: PBDB_CONSTITUENT },
+          ],
+        });
+      }
+      if (url.includes('paleobiodb.org/data1.2/taxa/list.json') && url.includes('name=Homo&')) {
+        return json({
+          records: [
+            { taxon_no: 83088, taxon_name: 'Homo helmei', taxon_rank: 'species', is_extant: 'extinct' },
+            { taxon_no: 83089, taxon_name: 'Homo georgicus', taxon_rank: 'species', is_extant: 'extinct', firstapp_max_ma: 2.58, lastapp_min_ma: 0.774 },
+            { taxon_no: 83090, taxon_name: 'Homo erectus', taxon_rank: 'species', is_extant: 'extinct', firstapp_max_ma: 5.333, lastapp_min_ma: 0.0117 },
+          ],
+        });
+      }
+      return json({ results: [] });
+    });
+
+    const result = await service.resolveTaxonDetails(homoSapiens);
+    assert.deepEqual(result.resolvedTaxon.childrenIds, []);
+
+    // Terminal species must NOT query online descendants for Homo sapiens
+    assert.equal(
+      calls.some((c) => c.url.includes('higherTaxonKey=2436436') || c.url.includes('/2436436/children')),
+      false,
+    );
+    assert.equal(
+      calls.some((c) => c.url.includes('paleobiodb.org') && c.url.includes('Homo%20sapiens')),
+      false,
+    );
+    // Siblings MUST use GBIF /v1/species/search instead of bare /children
+    assert.equal(
+      calls.some((c) => c.url.includes('/v1/species/search') && c.url.includes('higherTaxonKey=2436435')),
+      true,
+    );
+    assert.equal(
+      calls.some((c) => c.url.includes('/v1/species/2436435/children')),
+      false,
+    );
+
+    const siblings = db.getSisterTaxa('homo-sapiens');
+    const siblingNames = siblings.map((s) => s.scientificName);
+
+    assert.equal(siblingNames.includes('Homo afer'), false);
+    assert.equal(siblingNames.includes('Homo europaeus'), false);
+    assert.equal(siblingNames.includes('Homo stultae'), false);
+    assert.equal(siblingNames.includes('Kenyanthropus platyops'), false);
+
+    assert.equal(siblingNames.includes('Homo erectus'), true);
+    assert.equal(siblingNames.includes('Homo habilis'), true);
+    assert.equal(siblingNames.includes('Homo georgicus'), true);
+    assert.equal(siblingNames.includes('Homo cepranensis'), true);
+    assert.equal(siblingNames.includes('Homo helmei'), true);
+
+    for (const sib of siblings) {
+      assert.equal(sib.isExtinct, true, `Expected ${sib.scientificName} to be extinct`);
+    }
+
+    const georgicus = siblings.find((s) => s.scientificName === 'Homo georgicus');
+    assert.ok(georgicus?.temporalRange.includes('2.58'));
+  });
+
+  test('cross-genus constituent gating filters ZooBank junk, hybrids, and nomen dubium while keeping PBDB fossils extinct', async () => {
+    const db = createTaxonomyDatabase();
+    const service = new OnlineTaxonomyService(db);
+
+    const felisGenus = {
+      ...db.getTaxonById('homo')!,
+      id: 'online-2435022',
+      scientificName: 'Felis',
+      commonName: 'Small Cats',
+      rank: 'genus' as const,
+      isExtinct: false,
+      temporalRange: 'Pliocene – Present',
+      synapomorphy: 'Retractile claws and specialized carnassials',
+      description: 'Genus of small and medium-sized extant cats.',
+      parentId: 'carnivora',
+      childrenIds: [],
+      ancestorPathIds: ['luca', 'carnivora', 'online-2435022'],
+    };
+
+    const COL_CONSTITUENT = '7ddf754f-d193-4cc9-b351-99906754a03b';
+    const ZOOBANK_CONSTITUENT = 'c8227bb4-4143-443f-8cb2-51f9576aff14';
+
+    installMockFetch((url) => {
+      const json = (body: unknown) =>
+        new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+
+      if (url.startsWith('https://api.inaturalist.org/v1/taxa?q=Felis')) {
+        return json({ results: [{ id: 41944, name: 'Felis', rank: 'genus' }] });
+      }
+      if (url === 'https://api.inaturalist.org/v1/taxa/41944') {
+        return json({ results: [{ id: 41944, name: 'Felis', rank: 'genus', extinct: false }] });
+      }
+      if (url.startsWith('https://api.inaturalist.org/v1/taxa?parent_id=41944')) {
+        return json({
+          results: [
+            { id: 118552, name: 'Felis catus', preferred_common_name: 'domestic cat', rank: 'species', extinct: false },
+            { id: 999999, name: 'Felis catus × silvestris', rank: 'species', extinct: false },
+          ],
+        });
+      }
+      if (url === 'https://api.gbif.org/v1/species/2435022') {
+        return json({ key: 2435022, canonicalName: 'Felis', rank: 'GENUS' });
+      }
+      if (url.includes('/v1/species/search') && url.includes('higherTaxonKey=2435022')) {
+        return json({
+          results: [
+            { key: 2435035, parentKey: 2435022, canonicalName: 'Felis catus', rank: 'SPECIES', taxonomicStatus: 'ACCEPTED', extinct: false, constituentKey: COL_CONSTITUENT },
+            { key: 2435029, parentKey: 2435022, canonicalName: 'Felis margarita', rank: 'SPECIES', taxonomicStatus: 'ACCEPTED', extinct: false, constituentKey: COL_CONSTITUENT },
+            { key: 9000001, parentKey: 2435022, canonicalName: 'Felis jaguar', rank: 'SPECIES', taxonomicStatus: 'ACCEPTED', extinct: undefined, constituentKey: ZOOBANK_CONSTITUENT },
+            { key: 9000002, parentKey: 2435022, canonicalName: 'Felis spec', rank: 'SPECIES', taxonomicStatus: 'ACCEPTED', extinct: undefined, constituentKey: ZOOBANK_CONSTITUENT },
+            { key: 4970001, parentKey: 2435022, canonicalName: 'Felis rexroadensis', rank: 'SPECIES', taxonomicStatus: 'ACCEPTED', extinct: undefined, constituentKey: ZOOBANK_CONSTITUENT },
+            { key: 4970002, parentKey: 2435022, canonicalName: 'Felis dubia', rank: 'SPECIES', taxonomicStatus: 'ACCEPTED', extinct: undefined, constituentKey: ZOOBANK_CONSTITUENT },
+          ],
+        });
+      }
+      if (url.includes('paleobiodb.org/data1.2/taxa/list.json') && url.includes('name=Felis&')) {
+        return json({
+          records: [
+            { taxon_no: 46527, taxon_name: 'Felis rexroadensis', taxon_rank: 'species', firstapp_max_ma: 9.4, lastapp_min_ma: 1.4 },
+            { taxon_no: 46528, taxon_name: 'Felis lunensis', taxon_rank: 'species', is_extant: 'extinct', firstapp_max_ma: 3.55, lastapp_min_ma: 0.774 },
+            { taxon_no: 46529, taxon_name: 'Felis dubia', taxon_rank: 'species', difference: 'nomen dubium', firstapp_max_ma: 5, lastapp_min_ma: 2 },
+          ],
+        });
+      }
+      return json({ results: [] });
+    });
+
+    await service.resolveTaxonDetails(felisGenus);
+    const children = db.getChildren('online-2435022');
+    const byName = new Map(children.map((c) => [c.scientificName, c]));
+
+    // Extant COL / iNat species preserved
+    assert.equal(byName.get('Felis catus')?.isExtinct, false);
+    assert.equal(byName.get('Felis margarita')?.isExtinct, false);
+
+    // Hybrids, ZooBank junk, placeholders, and nomen dubium excluded
+    assert.equal(byName.has('Felis catus × silvestris'), false);
+    assert.equal(byName.has('Felis jaguar'), false);
+    assert.equal(byName.has('Felis spec'), false);
+    assert.equal(byName.has('Felis dubia'), false);
+
+    // PBDB fossil species included and marked extinct with formatted Ma range
+    const rex = byName.get('Felis rexroadensis');
+    assert.ok(rex);
+    assert.equal(rex.isExtinct, true);
+    assert.equal(rex.temporalRange, '~9.4 – 1.4 Ma');
+
+    const lunensis = byName.get('Felis lunensis');
+    assert.ok(lunensis);
+    assert.equal(lunensis.isExtinct, true);
+    assert.equal(lunensis.temporalRange, '~3.55 – 0.774 Ma');
+  });
+});
