@@ -939,7 +939,7 @@ export function useCladeExplorerController(): CladeExplorerController {
         if (controller.signal.aborted) return;
         const lowerClean = cleanName.toLowerCase();
         const tagged = records.slice(0, 40).map((loc) =>
-          !isSpecies || loc.taxonName.trim().toLowerCase() === lowerClean
+          !isSpecies || (loc.taxonName ?? '').trim().toLowerCase() === lowerClean
             ? { ...loc, cladeId: selectedTaxon.id }
             : loc,
         );
@@ -1563,7 +1563,7 @@ export function useCladeExplorerController(): CladeExplorerController {
         if (controller.signal.aborted) return;
         const lowerClean = cleanName.toLowerCase();
         const tagged = records.slice(0, 40).map((loc) =>
-          !isSpecies || loc.taxonName.trim().toLowerCase() === lowerClean
+          !isSpecies || (loc.taxonName ?? '').trim().toLowerCase() === lowerClean
             ? { ...loc, cladeId: selectedTaxon.id }
             : loc,
         );
@@ -1621,6 +1621,10 @@ export function useCladeExplorerController(): CladeExplorerController {
           selectTaxon(byCladeId, { switchToExplore: true, closeSheet: true });
           return;
         }
+      }
+
+      if (typeof locality.taxonName !== 'string' || !locality.taxonName.trim()) {
+        return;
       }
 
       const bySciName = taxonomyDatabase.findTaxonByScientificName(locality.taxonName);

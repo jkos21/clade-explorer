@@ -228,8 +228,9 @@ export function filterLocalitiesForHorizon(
   options: HorizonFilterOptions,
 ): FilteredLocalityItem[] {
   const { scrubbedAgeMa, focalTaxon, mode } = options;
-  const genusToken = (focalTaxon.scientificName.split('(')[0]?.trim().split(' ')[0] ?? '').toLowerCase();
-  const sciLower = focalTaxon.scientificName.split('(')[0]?.trim().toLowerCase() ?? '';
+  const rawFocalSci = typeof focalTaxon.scientificName === 'string' ? focalTaxon.scientificName : '';
+  const genusToken = (rawFocalSci.split('(')[0]?.trim().split(' ')[0] ?? '').toLowerCase();
+  const sciLower = rawFocalSci.split('(')[0]?.trim().toLowerCase() ?? '';
   const ancestorSet = new Set(focalTaxon.ancestorPathIds);
   // Age-proportional window: tight in the Cenozoic/Quaternary (~0.5 Ma at 0.05 Ma,
   // ~5.9 Ma at 27.9 Ma) and broader across deep Paleozoic/Precambrian time.
@@ -246,7 +247,7 @@ export function filterLocalitiesForHorizon(
         return false; // Ancestor matches are handled below only in focal mode fallback.
       }
     }
-    const locLower = loc.taxonName.trim().toLowerCase();
+    const locLower = (typeof loc.taxonName === 'string' ? loc.taxonName : '').trim().toLowerCase();
     if (sciLower && locLower === sciLower) return true;
     if (genusToken.length >= 4 && locLower.includes(genusToken)) return true;
     return false;
@@ -272,7 +273,16 @@ export function filterLocalitiesForHorizon(
     };
   };
 
-  const evaluated = localities.map(evaluate);
+  const validLocalities = localities.filter(
+    (loc) =>
+      Boolean(loc) &&
+      typeof loc.taxonName === 'string' &&
+      loc.taxonName.trim().length > 0 &&
+      Number.isFinite(loc.ageMa) &&
+      Number.isFinite(loc.paleoLat) &&
+      Number.isFinite(loc.paleoLng),
+  );
+  const evaluated = validLocalities.map(evaluate);
 
   let selected: FilteredLocalityItem[];
   if (mode === 'all') {
