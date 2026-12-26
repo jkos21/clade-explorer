@@ -932,4 +932,41 @@ describe('GPlates full-feature reconstruction, PBDB horizon & Macrostrat interva
       assert.ok(loc.ageMa <= 0.315, `Expected clamped age <= 0.315 Ma, got ${loc.ageMa} Ma`);
     }
   });
+
+  test('fetchPbdbHorizonLocalities falls back to identified_name and drops nameless PBDB records', async () => {
+    installMockFetch(() =>
+      new Response(
+        JSON.stringify({
+          records: [
+            {
+              occurrence_no: 101,
+              identified_name: 'Mammuthus cf. columbi',
+              lat: 34.1,
+              lng: -118.4,
+              paleolat: 34.1,
+              paleolng: -118.4,
+              max_ma: 0.3,
+              min_ma: 0.2,
+              early_interval: 'Late Pleistocene',
+            },
+            {
+              occurrence_no: 102,
+              lat: 10.0,
+              lng: 20.0,
+              paleolat: 10.0,
+              paleolng: 20.0,
+              max_ma: 0.5,
+              min_ma: 0.1,
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    const results = await fetchPbdbHorizonLocalities(0.25);
+    assert.equal(results.length, 1, 'Nameless PBDB record must be dropped');
+    assert.equal(results[0]!.taxonName, 'Mammuthus cf. columbi');
+    assert.equal(results[0]!.ageMa, 0.25);
+  });
 });

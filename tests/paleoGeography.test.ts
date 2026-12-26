@@ -294,4 +294,27 @@ describe('Dynamic locality projection, filtering, and clustering', () => {
       assert.equal(era.svgContent.includes('NaN'), false, `Unexpected NaN at ${age} Ma`);
     }
   });
+
+  test('filterLocalitiesForHorizon safely skips malformed localities missing taxonName', () => {
+    const human = SEED_TAXA_BY_ID['homo-sapiens']!;
+    const malformed = {
+      occurrenceId: 'bad_pbdb_row',
+      taxonName: undefined as unknown as string,
+      modernLat: 10,
+      modernLng: 20,
+      paleoLat: 10,
+      paleoLng: 20,
+      ageMa: 0.25,
+    };
+
+    const filtered = filterLocalitiesForHorizon([malformed, ...SEED_PALEO_LOCALITIES], {
+      scrubbedAgeMa: 0.25,
+      periodFilter: 'Quaternary-Modern',
+      focalTaxon: human,
+      mode: 'horizon',
+    });
+
+    assert.ok(filtered.length > 0);
+    assert.equal(filtered.some((item) => item.locality.occurrenceId === 'bad_pbdb_row'), false);
+  });
 });

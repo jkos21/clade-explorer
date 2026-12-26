@@ -535,7 +535,7 @@ export async function fetchAndGraftPbdbTaxon(taxonQuery: string): Promise<CladeN
     return gbifNode;
   }
 
-  if (!primary) return null;
+  if (!primary || typeof primary.taxon_name !== 'string' || !primary.taxon_name.trim()) return null;
 
   const validRanks = new Set<TaxonomicRank>([
     'domain', 'kingdom', 'phylum', 'subphylum', 'superclass', 'class', 'clade',
@@ -621,6 +621,7 @@ export async function fetchAndGraftPbdbTaxon(taxonQuery: string): Promise<CladeN
     );
     for (const ch of (childData.records ?? []).slice(0, 10)) {
       if (ch.taxon_no === primary.taxon_no) continue;
+      if (typeof ch.taxon_name !== 'string' || !ch.taxon_name.trim()) continue;
       const chId = `pbdb_${ch.taxon_no}`;
       if (!CANONICAL_CLADES[chId]) {
         const chEarly = Number((ch.firstapp_max_ma ?? earlyMa).toFixed(1));
@@ -671,6 +672,27 @@ export interface PbdbStratigraphyBounds {
   readonly allowGenusFallback?: boolean;
 }
 
+/**
+ * Resolves a non-empty taxonomic name from a PBDB occurrence record.
+ * Open-nomenclature / informal occurrences may omit `accepted_name` and only
+ * carry `identified_name` (or neither on unidentified collections).
+ */
+export function resolvePbdbOccurrenceTaxonName(
+  rec: {
+    accepted_name?: unknown;
+    identified_name?: unknown;
+    taxon_name?: unknown;
+  },
+  fallback?: string,
+): string | null {
+  for (const candidate of [rec.accepted_name, rec.identified_name, rec.taxon_name, fallback]) {
+    if (typeof candidate !== 'string') continue;
+    const cleaned = candidate.trim().replace(/^["']+|["']+$/g, '').trim();
+    if (cleaned.length > 0) return cleaned;
+  }
+  return null;
+}
+
 export async function fetchPbdbPaleoLocalities(
   taxonName: string,
   signal?: AbortSignal,
@@ -691,8 +713,10 @@ export async function fetchPbdbPaleoLocalities(
   const maxAcceptedMa = hasValidBounds ? bounds.earlyAgeMa + tolMa : Infinity;
 
   interface PbdbOccRecord {
-    occurrence_no: number;
-    accepted_name: string;
+    occurrence_no?: number;
+    accepted_name?: string;
+    identified_name?: string;
+    taxon_name?: string;
     lat?: number;
     lng?: number;
     paleolat?: number;
@@ -719,11 +743,20 @@ export async function fetchPbdbPaleoLocalities(
     );
 
     const results: PaleoLocality[] = [];
-    for (const r of data.records ?? []) {
-      if (typeof r.paleolat !== 'number' || typeof r.paleolng !== 'number') continue;
+    const records = data.records ?? [];
+    for (let idx = 0; idx < records.length; idx++) {
+      const r = records[idx];
+      if (!r || !Number.isFinite(r.paleolat) || !Number.isFinite(r.paleolng)) continue;
 
-      const rawMaxMa = typeof r.max_ma === 'number' ? r.max_ma : hasValidBounds ? bounds.earlyAgeMa : 66;
-      const rawMinMa = typeof r.min_ma === 'number' ? r.min_ma : rawMaxMa;
+      const resolvedName = resolvePbdbOccurrenceTaxonName(r, cleanedName);
+      if (!resolvedName) continue;
+
+      const rawMaxMa = Number.isFinite(r.max_ma)
+        ? r.max_ma!
+        : hasValidBounds
+          ? bounds.earlyAgeMa
+          : 66;
+      const rawMinMa = Number.isFinite(r.min_ma) ? r.min_ma! : rawMaxMa;
       const intervalMin = Math.min(rawMinMa, rawMaxMa);
       const intervalMax = Math.max(rawMinMa, rawMaxMa);
 
@@ -746,13 +779,14 @@ export async function fetchPbdbPaleoLocalities(
         ageMa = mid < 1 ? Number(mid.toFixed(2)) : Number(mid.toFixed(1));
       }
 
-      const paleoLat = r.paleolat;
-      const paleoLng = r.paleolng;
+      const paleoLat = r.paleolat!;
+      const paleoLng = r.paleolng!;
       results.push({
-        occurrenceId: String(r.occurrence_no),
-        taxonName: r.accepted_name,
-        modernLat: typeof r.lat === 'number' ? r.lat : paleoLat,
-        modernLng: typeof r.lng === 'number' ? r.lng : paleoLng,
+        occurrenceId:
+          r.occurrence_no != null ? String(r.occurrence_no) : `pbdb_p_${baseName}_${idx}`,
+        taxonName: resolvedName,
+        modernLat: Number.isFinite(r.lat) ? r.lat! : paleoLat,
+        modernLng: Number.isFinite(r.lng) ? r.lng! : paleoLng,
         paleoLat,
         paleoLng,
         ageMa,
@@ -813,8 +847,10 @@ export async function fetchPbdbHorizonLocalities(
   const url = `https://paleobiodb.org/data1.2/occs/list.json?${params.toString()}`;
 
   interface PbdbOccRecord {
-    occurrence_no: number;
-    accepted_name: string;
+    occurrence_no?: number;
+    accepted_name?: string;
+    identified_name?: string;
+    taxon_name?: string;
     lat?: number;
     lng?: number;
     paleolat?: number;
@@ -832,22 +868,33 @@ export async function fetchPbdbHorizonLocalities(
     signal ? { signal } : undefined,
   );
 
-  return (data.records ?? [])
-    .filter((r) => typeof r.paleolat === 'number' && typeof r.paleolng === 'number')
-    .map((r) => {
-      const paleoLat = r.paleolat!;
-      const paleoLng = r.paleolng!;
-      return {
-        occurrenceId: String(r.occurrence_no),
-        taxonName: r.accepted_name,
-        modernLat: typeof r.lat === 'number' ? r.lat : paleoLat,
-        modernLng: typeof r.lng === 'number' ? r.lng : paleoLng,
-        paleoLat,
-        paleoLng,
-        ageMa: Number((((r.max_ma ?? ageMa) + (r.min_ma ?? ageMa)) / 2).toFixed(1)),
-        formation: r.formation ?? r.early_interval,
-      };
+  const results: PaleoLocality[] = [];
+  const records = data.records ?? [];
+  for (let idx = 0; idx < records.length; idx++) {
+    const r = records[idx];
+    if (!r || !Number.isFinite(r.paleolat) || !Number.isFinite(r.paleolng)) continue;
+
+    const resolvedName = resolvePbdbOccurrenceTaxonName(r);
+    if (!resolvedName) continue;
+
+    const paleoLat = r.paleolat!;
+    const paleoLng = r.paleolng!;
+    const maxMa = Number.isFinite(r.max_ma) ? r.max_ma! : ageMa;
+    const minMa = Number.isFinite(r.min_ma) ? r.min_ma! : maxMa;
+    const mid = (maxMa + minMa) / 2;
+
+    results.push({
+      occurrenceId: r.occurrence_no != null ? String(r.occurrence_no) : `pbdb_h_${ageMa}_${idx}`,
+      taxonName: resolvedName,
+      modernLat: Number.isFinite(r.lat) ? r.lat! : paleoLat,
+      modernLng: Number.isFinite(r.lng) ? r.lng! : paleoLng,
+      paleoLat,
+      paleoLng,
+      ageMa: mid < 1 ? Number(mid.toFixed(2)) : Number(mid.toFixed(1)),
+      formation: r.formation ?? r.early_interval,
     });
+  }
+  return results;
 }
 
 export interface GplatesPaleogeographyResult {

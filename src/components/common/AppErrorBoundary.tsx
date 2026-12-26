@@ -4,6 +4,7 @@ import {
   copyTextToClipboard,
   type CapturedCrashReport,
 } from '../../services/crashDiagnostics.ts';
+import { clearServiceWorkerRuntimeCaches } from '../../services/registerServiceWorker.ts';
 
 export interface AppErrorBoundaryProps {
   children: ReactNode;
@@ -86,7 +87,12 @@ export class AppErrorBoundary extends Component<
     }
     if (typeof window === 'undefined') return;
     const cleanUrl = stripSheetParam(window.location.href);
-    window.location.replace(cleanUrl);
+    void Promise.race([
+      clearServiceWorkerRuntimeCaches(),
+      new Promise<void>((resolve) => window.setTimeout(resolve, 800)),
+    ]).finally(() => {
+      window.location.replace(cleanUrl);
+    });
   };
 
   public override render(): ReactNode {
