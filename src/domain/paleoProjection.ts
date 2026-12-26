@@ -29,12 +29,26 @@ const DEG_TO_RAD = Math.PI / 180;
 const RAD_TO_DEG = 180 / Math.PI;
 
 // Natural Earth projection polynomial coefficients (Patterson, 2011)
-// Normalized so horizontal width factor = 1.0 at the equator (φ = 0)
+// Horizontal width factor normalized so = 1.0 at the equator (φ = 0)
 const NE_A0 = 0.8707;
 const NE_A1 = -0.131979;
 const NE_A2 = -0.013791;
 const NE_A3 = 0.003971;
 const NE_A4 = -0.001529;
+
+// Vertical latitude polynomial coefficients (odd powers 1, 3, 5, 7, 9)
+const NE_B0 = 1.007226;
+const NE_B1 = 0.015085;
+const NE_B2 = -0.044475;
+const NE_B3 = 0.028874;
+const NE_B4 = -0.005916;
+
+function neRawY(phi: number): number {
+  const phi2 = phi * phi;
+  return phi * (NE_B0 + phi2 * (NE_B1 + phi2 * (NE_B2 + phi2 * (NE_B3 + phi2 * NE_B4))));
+}
+
+const NE_MAX_Y = neRawY(Math.PI / 2);
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
@@ -66,10 +80,96 @@ export function naturalEarthWidthFactor(lat: number): number {
   return clamp(raw / NE_A0, 0.45, 1.0);
 }
 
-/** Maps latitude (+90°N -> 0, 0° -> 180, -90°S -> 360). */
+/** Maps latitude (+90°N -> 0, 0° -> 180, -90°S -> 360) using the Natural Earth B0..B4 polynomial. */
 export function toSvgY(lat: number): number {
   const clampedLat = clamp(lat, -90, 90);
-  return Number((((90 - clampedLat) / 180) * MAP_HEIGHT).toFixed(1));
+  if (clampedLat >= 90) return 0;
+  if (clampedLat <= -90) return MAP_HEIGHT;
+  if (clampedLat === 0) return MAP_HEIGHT / 2;
+  const norm = clamp(neRawY(clampedLat * DEG_TO_RAD) / NE_MAX_Y, -1, 1);
+  return Number(((0.5 - 0.5 * norm) * MAP_HEIGHT).toFixed(1));
+}
+
+/** Inverse of `toSvgY`: maps SVG y in [0..360] back to latitude in [-90..90] degrees. */
+export function svgYToLat(y: number): number {
+  const targetY = clamp(y, 0, MAP_HEIGHT);
+  let lo = -90;
+  let hi = 90;
+  // toSvgY decreases monotonically as latitude increases from -90° to +90°
+  for (let i = 0; i < 10; i++) {
+    const mid = (lo + hi) / 2;
+    if (toSvgY(mid) > targetY) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  return Number(((lo + hi) / 2).toFixed(2));
+}
+
+export interface AtlasViewBox {
+  readonly viewX: number;
+  readonly viewY: number;
+  readonly viewW: number;
+  readonly viewH: number;
+  readonly cx: number;
+  readonly cy: number;
+}
+
+export function clampAtlasCenter(
+  centerX: number,
+  centerY: number,
+  viewW: number,
+  viewH: number,
+): { cx: number; cy: number } {
+  const safeW = Number.isFinite(viewW) && viewW > 0 ? Math.min(MAP_WIDTH, viewW) : MAP_WIDTH;
+  const safeH = Number.isFinite(viewH) && viewH > 0 ? Math.min(MAP_HEIGHT, viewH) : MAP_HEIGHT;
+  const safeCx = Number.isFinite(centerX) ? centerX : MAP_WIDTH / 2;
+  const safeCy = Number.isFinite(centerY) ? centerY : MAP_HEIGHT / 2;
+  const halfW = safeW / 2;
+  const halfH = safeH / 2;
+  return {
+    cx: Math.max(halfW, Math.min(MAP_WIDTH - halfW, safeCx)),
+    cy: Math.max(halfH, Math.min(MAP_HEIGHT - halfH, safeCy)),
+  };
+}
+
+/**
+ * Computes a distortion-free SVG viewBox fitted to `containerAspect`.
+ * On portrait mobile fullscreen viewports (aspect < 2), zooming expands the visible
+ * vertical span up to full map height instead of letterboxing into a narrow 2:1 strip.
+ */
+export function computeAtlasViewBox(
+  zoom: number,
+  center: { readonly cx: number; readonly cy: number },
+  containerAspect = MAP_WIDTH / MAP_HEIGHT,
+): AtlasViewBox {
+  const safeZoom = Number.isFinite(zoom) && zoom >= 1 ? zoom : 1;
+  const worldAspect = MAP_WIDTH / MAP_HEIGHT;
+  const aspect =
+    Number.isFinite(containerAspect) && containerAspect > 0.1
+      ? clamp(containerAspect, 0.25, 5)
+      : worldAspect;
+
+  let viewW: number;
+  let viewH: number;
+  if (aspect < worldAspect) {
+    viewW = MAP_WIDTH / safeZoom;
+    viewH = Math.min(MAP_HEIGHT, viewW / aspect);
+  } else {
+    viewH = MAP_HEIGHT / safeZoom;
+    viewW = Math.min(MAP_WIDTH, viewH * aspect);
+  }
+
+  const clamped = clampAtlasCenter(center.cx, center.cy, viewW, viewH);
+  return {
+    viewX: clamped.cx - viewW / 2,
+    viewY: clamped.cy - viewH / 2,
+    viewW,
+    viewH,
+    cx: clamped.cx,
+    cy: clamped.cy,
+  };
 }
 
 /** Maps longitude and latitude onto the Natural Earth globe horizontal axis [0..720]. */

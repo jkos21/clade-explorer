@@ -457,8 +457,11 @@ export function useCladeExplorerController(): CladeExplorerController {
   const [gplatesAgeMa, setGplatesAgeMa] = useState<number | null>(null);
   const [macrostratInterval, setMacrostratInterval] =
     useState<MacrostratIntervalSummary | null>(null);
-  const [isLoadingPbdb, setIsLoadingPbdb] = useState(false);
+  const [isLoadingFocalPbdb, setIsLoadingFocalPbdb] = useState(false);
+  const [isLoadingHorizonPbdb, setIsLoadingHorizonPbdb] = useState(false);
   const [isLoadingGplates, setIsLoadingGplates] = useState(false);
+  const gplatesAgeMaRef = useRef<number | null>(null);
+  gplatesAgeMaRef.current = gplatesAgeMa;
 
   // Cancellation & URL sync refs
   const detailAbortRef = useRef<AbortController | null>(null);
@@ -923,7 +926,7 @@ export function useCladeExplorerController(): CladeExplorerController {
     pbdbAbortRef.current?.abort();
     const controller = new AbortController();
     pbdbAbortRef.current = controller;
-    setIsLoadingPbdb(true);
+    setIsLoadingFocalPbdb(true);
 
     const cleanName =
       selectedTaxon.scientificName.split('(')[0]?.trim() ?? selectedTaxon.scientificName;
@@ -951,7 +954,7 @@ export function useCladeExplorerController(): CladeExplorerController {
       })
       .finally(() => {
         if (pbdbAbortRef.current === controller) {
-          setIsLoadingPbdb(false);
+          setIsLoadingFocalPbdb(false);
         }
       });
 
@@ -969,7 +972,10 @@ export function useCladeExplorerController(): CladeExplorerController {
 
   // Auto-sync GPlates coastlines, PBDB horizon occurrences & Macrostrat ICS metadata on scrub
   useEffect(() => {
-    if (!isAtlasOpen) return;
+    if (!isAtlasOpen) {
+      setIsLoadingHorizonPbdb(false);
+      return;
+    }
 
     const targetGplatesAge =
       effectiveScrubbedAgeMa <= 750
@@ -982,15 +988,23 @@ export function useCladeExplorerController(): CladeExplorerController {
       setGplatesSvgPaths([]);
       setGplatesAgeMa(null);
       setIsLoadingGplates(false);
+    } else if (gplatesAgeMaRef.current !== targetGplatesAge) {
+      setIsLoadingGplates(true);
     }
 
-    if (effectiveScrubbedAgeMa > 580) {
+    const shouldFetchHorizon =
+      effectiveScrubbedAgeMa >= 0.02 && effectiveScrubbedAgeMa <= 580;
+
+    if (!shouldFetchHorizon) {
       pbdbHorizonAbortRef.current?.abort();
       setHorizonPbdbLocalities([]);
+      setIsLoadingHorizonPbdb(false);
+    } else {
+      setIsLoadingHorizonPbdb(true);
     }
 
     const timer = setTimeout(() => {
-      if (targetGplatesAge !== null && gplatesAgeMa !== targetGplatesAge) {
+      if (targetGplatesAge !== null && gplatesAgeMaRef.current !== targetGplatesAge) {
         gplatesAbortRef.current?.abort();
         const gpController = new AbortController();
         gplatesAbortRef.current = gpController;
@@ -1014,10 +1028,11 @@ export function useCladeExplorerController(): CladeExplorerController {
           });
       }
 
-      if (effectiveScrubbedAgeMa >= 0.02 && effectiveScrubbedAgeMa <= 580) {
+      if (shouldFetchHorizon) {
         pbdbHorizonAbortRef.current?.abort();
         const hController = new AbortController();
         pbdbHorizonAbortRef.current = hController;
+        setIsLoadingHorizonPbdb(true);
 
         void fetchPbdbHorizonLocalities(effectiveScrubbedAgeMa, hController.signal)
           .then((records) => {
@@ -1027,6 +1042,11 @@ export function useCladeExplorerController(): CladeExplorerController {
           })
           .catch((error: unknown) => {
             if (isAbortError(error)) return;
+          })
+          .finally(() => {
+            if (pbdbHorizonAbortRef.current === hController) {
+              setIsLoadingHorizonPbdb(false);
+            }
           });
       }
 
@@ -1046,7 +1066,7 @@ export function useCladeExplorerController(): CladeExplorerController {
     return () => {
       clearTimeout(timer);
     };
-  }, [isAtlasOpen, effectiveScrubbedAgeMa, gplatesAgeMa]);
+  }, [isAtlasOpen, effectiveScrubbedAgeMa]);
 
   // Actions
   const selectTaxon = useCallback(
@@ -1207,6 +1227,7 @@ export function useCladeExplorerController(): CladeExplorerController {
     if (typeof window === 'undefined') return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
+      if (event.defaultPrevented) return;
       if (showAllResultsModal) {
         event.preventDefault();
         setShowAllResultsModal(false);
@@ -1547,7 +1568,7 @@ export function useCladeExplorerController(): CladeExplorerController {
     pbdbAbortRef.current?.abort();
     const controller = new AbortController();
     pbdbAbortRef.current = controller;
-    setIsLoadingPbdb(true);
+    setIsLoadingFocalPbdb(true);
 
     const cleanName =
       selectedTaxon.scientificName.split('(')[0]?.trim() ?? selectedTaxon.scientificName;
@@ -1575,7 +1596,7 @@ export function useCladeExplorerController(): CladeExplorerController {
       })
       .finally(() => {
         if (pbdbAbortRef.current === controller) {
-          setIsLoadingPbdb(false);
+          setIsLoadingFocalPbdb(false);
         }
       });
   }, [
@@ -1794,7 +1815,7 @@ export function useCladeExplorerController(): CladeExplorerController {
     gplatesSvgPaths,
     gplatesAgeMa,
     macrostratInterval,
-    isLoadingPbdb,
+    isLoadingPbdb: isLoadingFocalPbdb || isLoadingHorizonPbdb,
     isLoadingGplates,
 
     provenanceLedger,

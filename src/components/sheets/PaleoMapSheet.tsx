@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useId,
   useMemo,
@@ -15,6 +16,11 @@ import {
   getTaxonTemporalStatus,
   sliderToAgeMa,
 } from '../../domain/geochronology.ts';
+import {
+  clampAtlasCenter,
+  computeAtlasViewBox,
+  type AtlasViewBox,
+} from '../../domain/paleoProjection.ts';
 import { getTaxonDisplayName } from '../../domain/taxonomyDatabase.ts';
 import {
   getTaxonRepresentativeAgeMa,
@@ -90,6 +96,10 @@ interface PaleoMapInnerProps {
   isLoadingPbdb: boolean;
   isLoadingGplates: boolean;
   isInlinePanel: boolean;
+  isMapFullscreen: boolean;
+  onEnterFullscreen: () => void;
+  onExitFullscreen: () => void;
+  onToggleFullscreen: () => void;
   onScrubAgeChange: (ageMa: number) => void;
   onPeriodFilterChange: (period: GeologicalPeriodFilter) => void;
   onFetchPbdbLocalities: () => void;
@@ -104,19 +114,19 @@ function formatCoord(lat: number, lng: number): string {
   return `${Math.abs(lat).toFixed(1)}°${ns}, ${Math.abs(lng).toFixed(1)}°${ew}`;
 }
 
-function clampPan(
-  centerX: number,
-  centerY: number,
-  zoom: number,
-): { cx: number; cy: number } {
-  const safeZoom = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
-  const safeCx = Number.isFinite(centerX) ? centerX : MAP_WIDTH / 2;
-  const safeCy = Number.isFinite(centerY) ? centerY : MAP_HEIGHT / 2;
-  const halfW = MAP_WIDTH / (2 * safeZoom);
-  const halfH = MAP_HEIGHT / (2 * safeZoom);
+function clientToSvg(
+  clientX: number,
+  clientY: number,
+  rect: DOMRect,
+  box: AtlasViewBox,
+): { svgX: number; svgY: number; scalePx: number } {
+  const scalePx = Math.min(rect.width / box.viewW, rect.height / box.viewH);
+  const offsetX = (rect.width - box.viewW * scalePx) / 2;
+  const offsetY = (rect.height - box.viewH * scalePx) / 2;
   return {
-    cx: Math.max(halfW, Math.min(MAP_WIDTH - halfW, safeCx)),
-    cy: Math.max(halfH, Math.min(MAP_HEIGHT - halfH, safeCy)),
+    svgX: box.viewX + (clientX - rect.left - offsetX) / scalePx,
+    svgY: box.viewY + (clientY - rect.top - offsetY) / scalePx,
+    scalePx,
   };
 }
 
@@ -133,6 +143,10 @@ function PaleoMapInnerContent({
   isLoadingPbdb,
   isLoadingGplates,
   isInlinePanel,
+  isMapFullscreen,
+  onEnterFullscreen,
+  onExitFullscreen,
+  onToggleFullscreen,
   onScrubAgeChange,
   onPeriodFilterChange,
   onFetchPbdbLocalities,
@@ -142,19 +156,40 @@ function PaleoMapInnerContent({
 }: PaleoMapInnerProps): ReactElement {
   const sliderId = useId();
   const periodSelectId = useId();
+  const canvasWrapRef = useRef<HTMLDivElement | null>(null);
+  const svgRef = useRef<SVGSVGElement | null>(null);
 
   const [localityMode, setLocalityMode] = useState<LocalityFilterMode>('horizon');
   const [showDriftVectors, setShowDriftVectors] = useState(true);
   const [useGplatesLayer, setUseGplatesLayer] = useState(true);
   const [isAnimating, setIsAnimating] = useState(false);
   const [selectedOccurrenceId, setSelectedOccurrenceId] = useState<string | null>(null);
+  const [fullscreenInspectorOpen, setFullscreenInspectorOpen] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [viewCenter, setViewCenter] = useState<{ cx: number; cy: number }>({
     cx: MAP_WIDTH / 2,
     cy: MAP_HEIGHT / 2,
   });
+  const [containerAspect, setContainerAspect] = useState(MAP_WIDTH / MAP_HEIGHT);
 
-  const dragRef = useRef<{
+  const maxZoom = isMapFullscreen ? 6 : 4;
+  const activeAspect = isMapFullscreen ? containerAspect : MAP_WIDTH / MAP_HEIGHT;
+
+  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const tapCandidateRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    hadMultiTouch: boolean;
+  } | null>(null);
+  const lastFullscreenTapRef = useRef<{ ts: number; x: number; y: number } | null>(null);
+  const pinchRef = useRef<{
+    startDist: number;
+    startZoom: number;
+    anchorSvgX: number;
+    anchorSvgY: number;
+  } | null>(null);
+  const panRef = useRef<{
     pointerId: number;
     startX: number;
     startY: number;
@@ -163,6 +198,31 @@ function PaleoMapInnerContent({
   } | null>(null);
   const ageRef = useRef(scrubbedAgeMa);
   ageRef.current = scrubbedAgeMa;
+
+  // Track live container aspect ratio while in fullscreen so portrait phones fill vertically when zoomed
+  useEffect(() => {
+    if (!isMapFullscreen) {
+      setContainerAspect(MAP_WIDTH / MAP_HEIGHT);
+      setZoom((prev) => (prev > 4 ? 4 : prev));
+      return;
+    }
+    setFullscreenInspectorOpen(selectedOccurrenceId !== null);
+    const wrap = canvasWrapRef.current;
+    if (!wrap) return;
+
+    const updateAspect = (): void => {
+      const rect = wrap.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setContainerAspect(rect.width / rect.height);
+      }
+    };
+    updateAspect();
+
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(updateAspect);
+    ro.observe(wrap);
+    return () => ro.disconnect();
+  }, [isMapFullscreen]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Time-lapse drift animation toward 0 Ma
   useEffect(() => {
@@ -195,21 +255,34 @@ function PaleoMapInnerContent({
     };
   }, [isAnimating, onScrubAgeChange]);
 
-  const gplatesIsFresh =
+  const hasGplatesGeometry = gplatesLandPaths.length > 0 || gplatesSvgPaths.length > 0;
+  const gplatesIsExact =
     useGplatesLayer &&
+    !isAnimating &&
     gplatesAgeMa !== null &&
     scrubbedAgeMa <= 750 &&
     Math.abs(gplatesAgeMa - scrubbedAgeMa) <= 3 &&
-    (gplatesLandPaths.length > 0 || gplatesSvgPaths.length > 0);
+    hasGplatesGeometry;
+  const gplatesHoldWhileSyncing =
+    useGplatesLayer &&
+    !isAnimating &&
+    isLoadingGplates &&
+    gplatesAgeMa !== null &&
+    scrubbedAgeMa <= 750 &&
+    Math.abs(gplatesAgeMa - scrubbedAgeMa) <= 18 &&
+    hasGplatesGeometry;
+  const gplatesVisible = gplatesIsExact || gplatesHoldWhileSyncing;
+  const showGplatesSyncPill =
+    useGplatesLayer && isLoadingGplates && !isAnimating && scrubbedAgeMa <= 750;
 
   const eraData = useMemo(
     () =>
       getPaleogeographyEraData(scrubbedAgeMa, {
-        hideOfflineLandmasses: gplatesIsFresh && gplatesLandPaths.length > 0,
+        hideOfflineLandmasses: gplatesVisible && gplatesLandPaths.length > 0,
         showBiomes: true,
         showGraticule: true,
       }),
-    [scrubbedAgeMa, gplatesIsFresh, gplatesLandPaths.length],
+    [scrubbedAgeMa, gplatesVisible, gplatesLandPaths.length],
   );
   const eraSvgMarkup = useMemo(
     () => ({ __html: eraData.svgContent }),
@@ -320,82 +393,267 @@ function PaleoMapInnerContent({
     (Math.abs(focalEndSlider - focalStartSlider) / 1000) * 100,
   );
 
-  const viewW = MAP_WIDTH / zoom;
-  const viewH = MAP_HEIGHT / zoom;
-  const clampedCenter = clampPan(viewCenter.cx, viewCenter.cy, zoom);
-  const viewX = clampedCenter.cx - viewW / 2;
-  const viewY = clampedCenter.cy - viewH / 2;
+  const viewBox = computeAtlasViewBox(zoom, viewCenter, activeAspect);
+  const { viewX, viewY, viewW, viewH } = viewBox;
   const viewBoxStr = `${viewX.toFixed(1)} ${viewY.toFixed(1)} ${viewW.toFixed(1)} ${viewH.toFixed(1)}`;
   const markerScale = 1 / Math.sqrt(zoom);
+
+  const viewBoxRef = useRef<AtlasViewBox>(viewBox);
+  viewBoxRef.current = viewBox;
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+  const maxZoomRef = useRef(maxZoom);
+  maxZoomRef.current = maxZoom;
+  const activeAspectRef = useRef(activeAspect);
+  activeAspectRef.current = activeAspect;
 
   const activeIcsColor = macrostratInterval?.color ?? eraData.icsColorHex;
   const activeStageText = macrostratInterval?.name ?? eraData.icsStageLabel;
   const taxonShortName = focalTaxon.scientificName.split('(')[0]?.trim().split(' ')[0] ?? focalTaxon.scientificName;
 
+  const applyZoomAtClientPoint = useCallback(
+    (nextZoomRaw: number, clientX?: number, clientY?: number): void => {
+      const safeRaw = Number.isFinite(nextZoomRaw) ? nextZoomRaw : 1;
+      const limit = maxZoomRef.current;
+      const nextZoom = Math.max(1, Math.min(limit, Number(safeRaw.toFixed(2))));
+      if (nextZoom === 1) {
+        setZoom(1);
+        setViewCenter({ cx: MAP_WIDTH / 2, cy: MAP_HEIGHT / 2 });
+        return;
+      }
+
+      const svgEl = svgRef.current;
+      if (
+        svgEl &&
+        clientX !== undefined &&
+        clientY !== undefined &&
+        Number.isFinite(clientX) &&
+        Number.isFinite(clientY)
+      ) {
+        const rect = svgEl.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          const curBox = viewBoxRef.current;
+          const anchor = clientToSvg(clientX, clientY, rect, curBox);
+          const nextBox = computeAtlasViewBox(
+            nextZoom,
+            { cx: curBox.cx, cy: curBox.cy },
+            activeAspectRef.current,
+          );
+          const nextScalePx = Math.min(rect.width / nextBox.viewW, rect.height / nextBox.viewH);
+          const nextOffsetX = (rect.width - nextBox.viewW * nextScalePx) / 2;
+          const nextOffsetY = (rect.height - nextBox.viewH * nextScalePx) / 2;
+          const fracX = (clientX - rect.left - nextOffsetX) / (nextBox.viewW * nextScalePx);
+          const fracY = (clientY - rect.top - nextOffsetY) / (nextBox.viewH * nextScalePx);
+          const desiredCx = anchor.svgX + (0.5 - fracX) * nextBox.viewW;
+          const desiredCy = anchor.svgY + (0.5 - fracY) * nextBox.viewH;
+          setZoom(nextZoom);
+          setViewCenter(clampAtlasCenter(desiredCx, desiredCy, nextBox.viewW, nextBox.viewH));
+          return;
+        }
+      }
+
+      const nextBox = computeAtlasViewBox(nextZoom, viewBoxRef.current, activeAspectRef.current);
+      setZoom(nextZoom);
+      setViewCenter({ cx: nextBox.cx, cy: nextBox.cy });
+    },
+    [],
+  );
+
+  // Desktop wheel zoom (always active in fullscreen, or with Ctrl/Meta pinch-wheel outside fullscreen)
+  useEffect(() => {
+    const svgEl = svgRef.current;
+    if (!svgEl) return;
+    const handleWheel = (e: WheelEvent): void => {
+      if (!isMapFullscreen && !e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const factor = Math.exp(-e.deltaY * 0.0025);
+      applyZoomAtClientPoint(zoomRef.current * factor, e.clientX, e.clientY);
+    };
+    svgEl.addEventListener('wheel', handleWheel, { passive: false });
+    return () => {
+      svgEl.removeEventListener('wheel', handleWheel);
+    };
+  }, [isMapFullscreen, applyZoomAtClientPoint]);
+
   const handleZoomChange = (nextZoomRaw: number): void => {
     const safeRaw = Number.isFinite(nextZoomRaw) ? nextZoomRaw : 1;
-    const nextZoom = Math.max(1, Math.min(4, Number(safeRaw.toFixed(2))));
+    const nextZoom = Math.max(1, Math.min(maxZoom, Number(safeRaw.toFixed(2))));
     recordDiagnosticBreadcrumb('paleomap_zoom', {
       from: zoom,
       to: nextZoom,
       ageMa: scrubbedAgeMa,
-      gplatesFresh: gplatesIsFresh,
+      gplatesFresh: gplatesVisible,
+      fullscreen: isMapFullscreen,
       clusters: clusters.length,
     });
-    setZoom(nextZoom);
-    setViewCenter((prev) =>
-      nextZoom === 1
-        ? { cx: MAP_WIDTH / 2, cy: MAP_HEIGHT / 2 }
-        : clampPan(prev.cx, prev.cy, nextZoom),
-    );
+    applyZoomAtClientPoint(nextZoom);
   };
 
   const handlePointerDown = (e: ReactPointerEvent<SVGSVGElement>): void => {
-    if (zoom <= 1) return;
     if ((e.target as Element | null)?.closest?.('[data-pin-interactive="true"]')) {
       return;
     }
-    dragRef.current = {
-      pointerId: e.pointerId,
-      startX: e.clientX,
-      startY: e.clientY,
-      startCx: clampedCenter.cx,
-      startCy: clampedCenter.cy,
-    };
+    activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     try {
       e.currentTarget.setPointerCapture?.(e.pointerId);
     } catch {
       // Ignore Android Chrome multi-touch pointer capture races
     }
+
+    const pointerCount = activePointersRef.current.size;
+    if (pointerCount === 1) {
+      tapCandidateRef.current = {
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        hadMultiTouch: false,
+      };
+      if (zoomRef.current > 1) {
+        panRef.current = {
+          pointerId: e.pointerId,
+          startX: e.clientX,
+          startY: e.clientY,
+          startCx: viewBoxRef.current.cx,
+          startCy: viewBoxRef.current.cy,
+        };
+      }
+    } else if (pointerCount === 2) {
+      if (tapCandidateRef.current) {
+        tapCandidateRef.current.hadMultiTouch = true;
+      }
+      panRef.current = null;
+      const pts = Array.from(activePointersRef.current.values());
+      const p0 = pts[0]!;
+      const p1 = pts[1]!;
+      const startDist = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+      const rect = e.currentTarget.getBoundingClientRect();
+      if (startDist > 6 && rect.width > 0 && rect.height > 0) {
+        const midX = (p0.x + p1.x) / 2;
+        const midY = (p0.y + p1.y) / 2;
+        const anchor = clientToSvg(midX, midY, rect, viewBoxRef.current);
+        pinchRef.current = {
+          startDist,
+          startZoom: zoomRef.current,
+          anchorSvgX: anchor.svgX,
+          anchorSvgY: anchor.svgY,
+        };
+      }
+    }
   };
 
   const handlePointerMove = (e: ReactPointerEvent<SVGSVGElement>): void => {
-    const drag = dragRef.current;
-    if (!drag || drag.pointerId !== e.pointerId) return;
+    if (!activePointersRef.current.has(e.pointerId)) return;
+    if (!Number.isFinite(e.clientX) || !Number.isFinite(e.clientY)) return;
+    activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
     const rect = e.currentTarget.getBoundingClientRect();
     if (!Number.isFinite(rect.width) || !Number.isFinite(rect.height) || rect.width <= 0 || rect.height <= 0) {
       return;
     }
-    if (!Number.isFinite(e.clientX) || !Number.isFinite(e.clientY)) return;
-    const dxUnits = ((e.clientX - drag.startX) / rect.width) * viewW;
-    const dyUnits = ((e.clientY - drag.startY) / rect.height) * viewH;
-    setViewCenter(clampPan(drag.startCx - dxUnits, drag.startCy - dyUnits, zoom));
+
+    if (activePointersRef.current.size >= 2 && pinchRef.current) {
+      const pts = Array.from(activePointersRef.current.values());
+      const p0 = pts[0]!;
+      const p1 = pts[1]!;
+      const dist = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+      if (dist > 4 && pinchRef.current.startDist > 4) {
+        const midX = (p0.x + p1.x) / 2;
+        const midY = (p0.y + p1.y) / 2;
+        const rawZoom = pinchRef.current.startZoom * (dist / pinchRef.current.startDist);
+        const nextZoom = Math.max(1, Math.min(maxZoomRef.current, Number(rawZoom.toFixed(2))));
+        const nextBox = computeAtlasViewBox(
+          nextZoom,
+          { cx: viewBoxRef.current.cx, cy: viewBoxRef.current.cy },
+          activeAspectRef.current,
+        );
+        const nextScalePx = Math.min(rect.width / nextBox.viewW, rect.height / nextBox.viewH);
+        const nextOffsetX = (rect.width - nextBox.viewW * nextScalePx) / 2;
+        const nextOffsetY = (rect.height - nextBox.viewH * nextScalePx) / 2;
+        const fracX = (midX - rect.left - nextOffsetX) / (nextBox.viewW * nextScalePx);
+        const fracY = (midY - rect.top - nextOffsetY) / (nextBox.viewH * nextScalePx);
+        const desiredCx = pinchRef.current.anchorSvgX + (0.5 - fracX) * nextBox.viewW;
+        const desiredCy = pinchRef.current.anchorSvgY + (0.5 - fracY) * nextBox.viewH;
+        setZoom(nextZoom);
+        setViewCenter(clampAtlasCenter(desiredCx, desiredCy, nextBox.viewW, nextBox.viewH));
+      }
+      return;
+    }
+
+    const pan = panRef.current;
+    if (activePointersRef.current.size === 1 && pan && pan.pointerId === e.pointerId && zoomRef.current > 1) {
+      const box = viewBoxRef.current;
+      const scalePx = Math.min(rect.width / box.viewW, rect.height / box.viewH);
+      if (scalePx > 0) {
+        const dxSvg = (e.clientX - pan.startX) / scalePx;
+        const dySvg = (e.clientY - pan.startY) / scalePx;
+        setViewCenter(clampAtlasCenter(pan.startCx - dxSvg, pan.startCy - dySvg, box.viewW, box.viewH));
+      }
+    }
   };
 
   const handlePointerUp = (e: ReactPointerEvent<SVGSVGElement>): void => {
-    if (dragRef.current && dragRef.current.pointerId === e.pointerId) {
+    const hadPointer = activePointersRef.current.delete(e.pointerId);
+    if (hadPointer) {
       try {
         e.currentTarget.releasePointerCapture?.(e.pointerId);
       } catch {
         // Ignore already-released pointer IDs on Android Chrome
       }
-      dragRef.current = null;
+    }
+
+    const tap = tapCandidateRef.current;
+    if (e.type === 'pointerup' && tap && tap.pointerId === e.pointerId) {
+      const travel = Math.hypot(e.clientX - tap.startX, e.clientY - tap.startY);
+      if (!tap.hadMultiTouch && travel < 6) {
+        if (!isMapFullscreen) {
+          recordDiagnosticBreadcrumb('paleomap_tap_fullscreen', { ageMa: scrubbedAgeMa });
+          onEnterFullscreen();
+        } else {
+          const now = Date.now();
+          const prev = lastFullscreenTapRef.current;
+          if (prev && now - prev.ts < 300 && Math.hypot(e.clientX - prev.x, e.clientY - prev.y) < 24) {
+            lastFullscreenTapRef.current = null;
+            const targetZoom =
+              zoomRef.current < 2.5
+                ? Math.min(maxZoomRef.current, Number((zoomRef.current * 1.8).toFixed(2)))
+                : 1;
+            applyZoomAtClientPoint(targetZoom, e.clientX, e.clientY);
+          } else {
+            lastFullscreenTapRef.current = { ts: now, x: e.clientX, y: e.clientY };
+          }
+        }
+      }
+      tapCandidateRef.current = null;
+    } else if (e.type === 'pointercancel' && tap && tap.pointerId === e.pointerId) {
+      tapCandidateRef.current = null;
+    }
+
+    if (activePointersRef.current.size < 2) {
+      pinchRef.current = null;
+    }
+
+    if (activePointersRef.current.size === 1 && zoomRef.current > 1) {
+      const [remId, remPos] = activePointersRef.current.entries().next().value as [
+        number,
+        { x: number; y: number },
+      ];
+      panRef.current = {
+        pointerId: remId,
+        startX: remPos.x,
+        startY: remPos.y,
+        startCx: viewBoxRef.current.cx,
+        startCy: viewBoxRef.current.cy,
+      };
+    } else if (activePointersRef.current.size === 0) {
+      panRef.current = null;
     }
   };
 
   return (
     <div
-      className={`paleomap-surface${isInlinePanel ? ' is-inline' : ''}`}
+      className={`paleomap-surface${isInlinePanel ? ' is-inline' : ''}${
+        isMapFullscreen ? ' is-map-fullscreen' : ''
+      }`}
     >
       {/* Header & Stratigraphic Telemetry */}
       <header className="paleomap-header">
@@ -434,16 +692,29 @@ function PaleoMapInnerContent({
           </div>
         </div>
 
-        {onDismiss && !isInlinePanel && (
+        {isMapFullscreen ? (
           <button
             type="button"
-            onClick={onDismiss}
-            aria-label="Close Paleogeography Map"
-            data-testid="close_paleomap_button"
-            className="paleomap-close-btn"
+            onClick={onExitFullscreen}
+            aria-label="Exit Fullscreen Map"
+            data-testid="paleomap_exit_fullscreen_button"
+            className="paleomap-close-btn paleomap-exit-fs-btn"
           >
-            ✕
+            ✕ Exit
           </button>
+        ) : (
+          onDismiss &&
+          !isInlinePanel && (
+            <button
+              type="button"
+              onClick={onDismiss}
+              aria-label="Close Paleogeography Map"
+              data-testid="close_paleomap_button"
+              className="paleomap-close-btn"
+            >
+              ✕
+            </button>
+          )
         )}
       </header>
 
@@ -565,14 +836,24 @@ function PaleoMapInnerContent({
       </div>
 
       {/* Interactive Zoomable & Pannable 2D Natural Earth SVG Map */}
-      <div className="paleomap-canvas-wrap">
-        <div className="paleomap-zoom-controls" role="group" aria-label="Map zoom controls">
+      <div className="paleomap-canvas-wrap" ref={canvasWrapRef}>
+        <div className="paleomap-zoom-controls" role="group" aria-label="Map zoom and fullscreen controls">
+          <button
+            type="button"
+            className="paleomap-zoom-btn"
+            aria-label={isMapFullscreen ? 'Exit fullscreen map' : 'Expand map to fullscreen'}
+            aria-pressed={isMapFullscreen}
+            data-testid="paleomap_fullscreen_toggle"
+            onClick={onToggleFullscreen}
+          >
+            {isMapFullscreen ? '⤡' : '⤢'}
+          </button>
           <button
             type="button"
             className="paleomap-zoom-btn"
             aria-label="Zoom in map"
             onClick={() => handleZoomChange(zoom * 1.5)}
-            disabled={zoom >= 4}
+            disabled={zoom >= maxZoom}
           >
             +
           </button>
@@ -597,12 +878,26 @@ function PaleoMapInnerContent({
           )}
         </div>
 
+        {showGplatesSyncPill && (
+          <span className="paleomap-sync-pill" role="status" aria-live="polite">
+            Syncing GPlates…
+          </span>
+        )}
+
+        {!isMapFullscreen && (
+          <span className="paleomap-canvas-hint" aria-hidden="true">
+            Tap map for Fullscreen ⤢
+          </span>
+        )}
+
         <svg
+          ref={svgRef}
           viewBox={viewBoxStr}
+          preserveAspectRatio="xMidYMid meet"
           role="img"
           aria-label={`Natural Earth paleogeographic world map at ${scrubbedAgeMa} Ma showing ${clusters.length} fossil locality markers`}
           className={`paleomap-svg-canvas${zoom > 1 ? ' is-zoomed' : ''}`}
-          style={{ touchAction: zoom > 1 ? 'none' : 'pan-y' }}
+          style={{ touchAction: isMapFullscreen || zoom > 1 ? 'none' : 'pan-y' }}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
@@ -610,14 +905,18 @@ function PaleoMapInnerContent({
         >
           <g dangerouslySetInnerHTML={eraSvgMarkup} />
 
-          {/* Live GPlates MERDITH2021 Filled Land Polygons & Coastlines (only when fresh for scrubbedAgeMa) */}
-          {gplatesIsFresh && (
-            <g className="gplates-overlay" clipPath="url(#atlasWorldClip)">
+          {/* Live GPlates MERDITH2021 Filled Land Polygons & Coastlines (harmonized & flicker-free while scrubbing) */}
+          {gplatesVisible && (
+            <g
+              className="gplates-overlay"
+              clipPath="url(#atlasWorldClip)"
+              opacity={gplatesIsExact ? 1 : 0.78}
+            >
               {gplatesLandPaths.map((d, idx) => (
                 <path
                   key={`gl-${idx}`}
                   d={d}
-                  fill="#264253"
+                  fill="#234857"
                   stroke="#38bdf8"
                   strokeWidth={(0.65 * markerScale).toFixed(2)}
                   strokeOpacity="0.72"
@@ -701,11 +1000,13 @@ function PaleoMapInnerContent({
                     count: cluster.count,
                   });
                   setSelectedOccurrenceId(loc.occurrenceId);
+                  setFullscreenInspectorOpen(true);
                 }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
                     setSelectedOccurrenceId(loc.occurrenceId);
+                    setFullscreenInspectorOpen(true);
                   }
                 }}
               >
@@ -770,8 +1071,48 @@ function PaleoMapInnerContent({
         </svg>
       </div>
 
+      {/* Honest Empty-Horizon Status Banner */}
+      {filteredItems.length === 0 && (
+        <div
+          className="paleomap-empty-banner"
+          role="status"
+          aria-live="polite"
+          data-testid="paleomap_empty_horizon_status"
+        >
+          <span>
+            {isLoadingPbdb && scrubbedAgeMa >= 0.02 && scrubbedAgeMa <= 580
+              ? `⏳ Loading PBDB fossils for ${scrubbedAgeMa} Ma…`
+              : scrubbedAgeMa > 3800
+                ? `🌋 Hadean–Eoarchean pre-fossil horizon (${scrubbedAgeMa} Ma) — predates preserved fossil localities.`
+                : `No cataloged fossil sites in this narrow ${scrubbedAgeMa} Ma horizon — try Focal Lineage or scrub through time.`}
+          </span>
+          {localityMode === 'horizon' && (focalItems.length > 0 || allItems.length > 0) && (
+            <div className="paleomap-empty-actions">
+              {focalItems.length > 0 && (
+                <button
+                  type="button"
+                  className="paleomap-chip-btn"
+                  onClick={() => setLocalityMode('focal')}
+                >
+                  Focal Lineage ({focalItems.length})
+                </button>
+              )}
+              {allItems.length > 0 && (
+                <button
+                  type="button"
+                  className="paleomap-chip-btn"
+                  onClick={() => setLocalityMode('all')}
+                >
+                  All Eras ({allItems.length})
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Selected Locality Inspector Card */}
-      {activeItem && (
+      {activeItem && (!isMapFullscreen || fullscreenInspectorOpen) && (
         <section
           className="paleomap-inspector-card"
           aria-label="Selected fossil locality details"
@@ -797,6 +1138,16 @@ function PaleoMapInnerContent({
                     ? 'Older Fossil'
                     : 'Horizon Site'}
               </span>
+              {isMapFullscreen && (
+                <button
+                  type="button"
+                  className="paleomap-inspector-dismiss-btn"
+                  aria-label="Hide locality card"
+                  onClick={() => setFullscreenInspectorOpen(false)}
+                >
+                  ✕
+                </button>
+              )}
             </div>
             {activeItem.locality.formation && (
               <div className="paleomap-inspector-sub">
@@ -903,7 +1254,7 @@ function PaleoMapInnerContent({
             onClick={() => setUseGplatesLayer((prev) => !prev)}
             aria-pressed={useGplatesLayer}
           >
-            GPlates {gplatesIsFresh ? `${gplatesAgeMa} Ma` : 'MERDITH2021'}
+            GPlates {gplatesVisible ? `${gplatesAgeMa} Ma` : 'MERDITH2021'}
           </button>
         </div>
       </div>
@@ -944,7 +1295,7 @@ function PaleoMapInnerContent({
       <div className="paleomap-legend-row">
         <span>
           <strong>Configuration:</strong> {eraData.configurationName}
-          {gplatesIsFresh ? ` • GPlates MERDITH2021 (${gplatesAgeMa} Ma)` : ''}
+          {gplatesVisible ? ` • GPlates MERDITH2021 (${gplatesAgeMa} Ma)` : ''}
         </span>
         <div className="paleomap-legend-items">
           <span>🔴 Focal</span>
@@ -970,6 +1321,7 @@ function PaleoMapInnerContent({
                     ageMa: loc.ageMa,
                   });
                   setSelectedOccurrenceId(loc.occurrenceId);
+                  setFullscreenInspectorOpen(true);
                 }}
                 onDoubleClick={() => onSelectLocality(loc)}
                 className={`paleomap-locality-pill${isSelected ? ' is-selected' : ''}`}
@@ -1005,6 +1357,25 @@ export function PaleoMapSheet({
 }: PaleoMapSheetProps): ReactElement {
   const headingId = useId();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const [isMapFullscreen, setIsMapFullscreen] = useState(false);
+
+  // Intercept Escape in capture phase so fullscreen exits before the sheet or global Escape handler runs
+  useEffect(() => {
+    if (!isMapFullscreen || typeof window === 'undefined') return;
+    const handleCaptureKeyDown = (e: KeyboardEvent): void => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      setIsMapFullscreen(false);
+    };
+    window.addEventListener('keydown', handleCaptureKeyDown, true);
+    return () => {
+      window.removeEventListener('keydown', handleCaptureKeyDown, true);
+    };
+  }, [isMapFullscreen]);
+
+  const isMapFullscreenRef = useRef(isMapFullscreen);
+  isMapFullscreenRef.current = isMapFullscreen;
 
   useEffect(() => {
     if (isInlinePanel) return;
@@ -1034,7 +1405,7 @@ export function PaleoMapSheet({
       pressedOutside = isOutside(e);
     };
     const handlePointerUp = (e: PointerEvent): void => {
-      if (pressedOutside && isOutside(e) && onDismiss) {
+      if (!isMapFullscreenRef.current && pressedOutside && isOutside(e) && onDismiss) {
         onDismiss();
       }
       pressedOutside = false;
@@ -1057,10 +1428,14 @@ export function PaleoMapSheet({
     };
   }, [isInlinePanel, onDismiss]);
 
+  const enterFullscreen = useCallback(() => setIsMapFullscreen(true), []);
+  const exitFullscreen = useCallback(() => setIsMapFullscreen(false), []);
+  const toggleFullscreen = useCallback(() => setIsMapFullscreen((prev) => !prev), []);
+
   if (isInlinePanel) {
     return (
       <aside
-        className="paleomap-inline-panel"
+        className={`paleomap-inline-panel${isMapFullscreen ? ' is-map-fullscreen' : ''}`}
         aria-labelledby={headingId}
         data-testid="paleomap_inline_panel"
       >
@@ -1077,6 +1452,10 @@ export function PaleoMapSheet({
           isLoadingPbdb={isLoadingPbdb}
           isLoadingGplates={isLoadingGplates}
           isInlinePanel={true}
+          isMapFullscreen={isMapFullscreen}
+          onEnterFullscreen={enterFullscreen}
+          onExitFullscreen={exitFullscreen}
+          onToggleFullscreen={toggleFullscreen}
           onScrubAgeChange={onScrubAgeChange}
           onPeriodFilterChange={onPeriodFilterChange}
           onFetchPbdbLocalities={onFetchPbdbLocalities}
@@ -1091,16 +1470,20 @@ export function PaleoMapSheet({
   return (
     <dialog
       ref={dialogRef}
-      className="pwa-dialog-sheet paleomap-dialog-sheet"
+      className={`pwa-dialog-sheet paleomap-dialog-sheet${isMapFullscreen ? ' is-map-fullscreen' : ''}`}
       aria-labelledby={headingId}
       data-testid="paleomap_sheet"
       onCancel={(e) => {
+        e.preventDefault();
+        if (isMapFullscreen) {
+          setIsMapFullscreen(false);
+          return;
+        }
         if (onDismiss) {
-          e.preventDefault();
           onDismiss();
         }
       }}
-      {...({ closedby: 'any' } as Record<string, string>)}
+      {...({ closedby: isMapFullscreen ? 'closerequest' : 'any' } as Record<string, string>)}
     >
       <PaleoMapInnerContent
         headingId={headingId}
@@ -1115,6 +1498,10 @@ export function PaleoMapSheet({
         isLoadingPbdb={isLoadingPbdb}
         isLoadingGplates={isLoadingGplates}
         isInlinePanel={false}
+        isMapFullscreen={isMapFullscreen}
+        onEnterFullscreen={enterFullscreen}
+        onExitFullscreen={exitFullscreen}
+        onToggleFullscreen={toggleFullscreen}
         onScrubAgeChange={onScrubAgeChange}
         onPeriodFilterChange={onPeriodFilterChange}
         onFetchPbdbLocalities={onFetchPbdbLocalities}

@@ -460,6 +460,7 @@ describe('PaleoMapSheet dynamic 2D atlas SSR rendering', () => {
     assert.ok(cretaceousHtml.includes('data-testid="paleomap_age_slider"'));
     assert.ok(cretaceousHtml.includes('data-testid="paleomap_period_select"'));
     assert.ok(cretaceousHtml.includes('data-testid="paleomap_temporal_badge"'));
+    assert.ok(cretaceousHtml.includes('data-testid="paleomap_fullscreen_toggle"'));
     assert.ok(cretaceousHtml.includes('data-testid="paleomap_locality_inspector"'));
     const canvasIdx = cretaceousHtml.indexOf('paleomap-canvas-wrap');
     const toolbarIdx = cretaceousHtml.indexOf('paleomap-toolbar');
@@ -492,6 +493,44 @@ describe('PaleoMapSheet dynamic 2D atlas SSR rendering', () => {
     assert.ok(permianInlineHtml.includes('Dimetrodon grandis'));
     assert.ok(permianInlineHtml.includes('class="atlas-landmasses"'));
     assert.equal(permianInlineHtml.includes('class="gplates-overlay"'), false, 'Stale 67 Ma GPlates paths must not render at 280 Ma');
+
+    const loadingEmptyHtml = renderToStaticMarkup(
+      createElement(PaleoMapSheet, {
+        focalTaxon: human,
+        scrubbedAgeMa: 27.9,
+        periodFilter: 'Paleogene-Neogene',
+        liveLocalities: [],
+        gplatesSvgPaths: [],
+        gplatesAgeMa: null,
+        isLoadingPbdb: true,
+        onScrubAgeChange: noop,
+        onPeriodFilterChange: noop,
+        onFetchPbdbLocalities: noop,
+        onFetchGplatesCoastlines: noop,
+        onSelectLocality: noop,
+      }),
+    );
+    assert.ok(loadingEmptyHtml.includes('data-testid="paleomap_empty_horizon_status"'));
+    assert.ok(loadingEmptyHtml.includes('Loading PBDB fossils'));
+
+    const idleEmptyHtml = renderToStaticMarkup(
+      createElement(PaleoMapSheet, {
+        focalTaxon: human,
+        scrubbedAgeMa: 27.9,
+        periodFilter: 'Paleogene-Neogene',
+        liveLocalities: [],
+        gplatesSvgPaths: [],
+        gplatesAgeMa: null,
+        isLoadingPbdb: false,
+        onScrubAgeChange: noop,
+        onPeriodFilterChange: noop,
+        onFetchPbdbLocalities: noop,
+        onFetchGplatesCoastlines: noop,
+        onSelectLocality: noop,
+      }),
+    );
+    assert.ok(idleEmptyHtml.includes('data-testid="paleomap_empty_horizon_status"'));
+    assert.ok(idleEmptyHtml.includes('No cataloged fossil sites in this narrow 27.9 Ma horizon'));
   });
 
   test('ExploreStage renders timelapse PaleoMap launcher and AppErrorBoundary renders children', () => {

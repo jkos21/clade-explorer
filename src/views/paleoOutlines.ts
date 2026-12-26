@@ -9,6 +9,7 @@ import {
   normalizeLng,
   projectGeoToSvg,
   shortestLngDelta,
+  svgYToLat,
   toSvgX,
   toSvgY,
   transformPlatePolygonSpherical,
@@ -194,7 +195,7 @@ export function buildDriftArcSvgPath(
   // Handle antimeridian wrap cleanly with two edge-clipped segments along the Natural Earth limb
   if (Math.abs(rawDx) > MAP_WIDTH / 2) {
     const midYApprox = clamp((paleoY + modernY) / 2, 2, MAP_HEIGHT - 2);
-    const midLat = 90 - (midYApprox / MAP_HEIGHT) * 180;
+    const midLat = svgYToLat(midYApprox);
     const halfW = MAP_WIDTH / 2;
     const limbHalfW = halfW * naturalEarthWidthFactor(midLat);
     const leftLimb = Number((halfW - limbHalfW).toFixed(1));
