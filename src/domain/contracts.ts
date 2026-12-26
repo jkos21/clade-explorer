@@ -64,6 +64,18 @@ export interface TaxonMediaAttribution {
   readonly heroObjectPosition?: string;
 }
 
+export interface TaxonGalleryMediaItem extends TaxonMediaAttribution {
+  readonly id: string;
+  readonly fullImageUrl?: string;
+  readonly caption?: string;
+  readonly representativeTaxon?: {
+    readonly id?: string;
+    readonly scientificName: string;
+    readonly commonName?: string | null;
+    readonly isExtinct?: boolean;
+  };
+}
+
 export type TaxonStratigraphy = StratigraphicInterval;
 
 export interface TaxonNode {

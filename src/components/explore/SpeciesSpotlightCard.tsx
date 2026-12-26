@@ -4,7 +4,7 @@ import type { TaxonNode } from '../../domain/contracts.ts';
 import { getRankLabel, getTaxonShortName } from '../../domain/taxonomyDatabase.ts';
 import { DomainBadge } from '../common/DomainBadge.tsx';
 import { ExtinctionBadge } from '../common/ExtinctionBadge.tsx';
-import { SpeciesImage } from '../common/SpeciesImage.tsx';
+import { SpotlightMediaGallery } from './SpotlightMediaGallery.tsx';
 
 export interface SpeciesSpotlightCardProps {
   taxon: TaxonNode;
@@ -22,6 +22,7 @@ export interface SpeciesSpotlightCardProps {
   onOpenPaleoMapSheet?: () => void;
   onOpenAboutSheet?: () => void;
   onSelectRandomTaxon: () => void;
+  onSelectTaxon?: (taxonId: string) => void;
 }
 
 export function SpeciesSpotlightCard(props: SpeciesSpotlightCardProps): ReactElement {
@@ -41,6 +42,7 @@ export function SpeciesSpotlightCard(props: SpeciesSpotlightCardProps): ReactEle
     onOpenPaleoMapSheet,
     onOpenAboutSheet,
     onSelectRandomTaxon,
+    onSelectTaxon,
   } = props;
 
   const [isDescriptionExpanded, setIsDescriptionExpanded] = useState(false);
@@ -70,10 +72,9 @@ export function SpeciesSpotlightCard(props: SpeciesSpotlightCardProps): ReactEle
     >
       <div className="spotlight-hero-stage">
         <div className="spotlight-hero-media">
-          <SpeciesImage
+          <SpotlightMediaGallery
             taxon={taxon}
-            variant="hero"
-            showAttribution={true}
+            onSelectRepresentativeTaxon={onSelectTaxon}
           />
 
           <div className="spotlight-hero-scrim" aria-hidden="true" />

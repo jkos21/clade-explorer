@@ -58,6 +58,7 @@ const [
   { LineageCladogramSheet },
   { PaleoMapSheet },
   { AppErrorBoundary },
+  { TaxonImageLightboxDialog },
 ] = await Promise.all([
   import('../src/components/shell/BottomModeDock.tsx'),
   import('../src/components/explore/ExploreStage.tsx'),
@@ -71,6 +72,7 @@ const [
   import('../src/components/sheets/LineageCladogramSheet.tsx'),
   import('../src/components/sheets/PaleoMapSheet.tsx'),
   import('../src/components/common/AppErrorBoundary.tsx'),
+  import('../src/components/modals/TaxonImageLightboxDialog.tsx'),
 ]);
 
 const noop = (): void => {};
@@ -668,5 +670,77 @@ describe('PaleoMapSheet dynamic 2D atlas SSR rendering', () => {
     assert.ok(fallbackHtml.includes('data-testid="crash_report_base64_output"'));
     assert.ok(fallbackHtml.includes('data-testid="recover_close_sheet_button"'));
     assert.ok(fallbackHtml.includes(CRASH_REPORT_PREFIX));
+  });
+
+  test('SpeciesSpotlightCard and TaxonImageLightboxDialog render swipeable multi-rank galleries and full-screen dialog', () => {
+    const dinosauria = SEED_TAXA_BY_ID['dinosauria']!;
+    const dinoHtml = renderToStaticMarkup(
+      createElement(SpeciesSpotlightCard, {
+        taxon: dinosauria,
+        stepCountToLuca: taxonomyDatabase.getAncestryToLuca(dinosauria.id).length - 1,
+        isBookmarked: false,
+        isLoadingDetails: false,
+        canNavigateBack: false,
+        navigationHistory: [dinosauria],
+        onNavigateBack: noop,
+        onSelectFromHistory: noop,
+        onToggleBookmark: noop,
+        onOpenSearchSheet: noop,
+        onOpenCompareModal: noop,
+        onOpenLineageSheet: noop,
+        onSelectRandomTaxon: noop,
+        onSelectTaxon: noop,
+      }),
+    );
+
+    assert.ok(dinoHtml.includes('data-testid="spotlight_media_gallery"'));
+    assert.ok(dinoHtml.includes('aria-roledescription="carousel"'));
+    assert.ok(dinoHtml.includes('data-testid="spotlight_fullscreen_button"'));
+    assert.ok(dinoHtml.includes('data-testid="spotlight_gallery_dot_0"'));
+    assert.ok(dinoHtml.includes('data-testid="spotlight_representative_label"'));
+    // Dinosauria includes living birds (Aves), so it displays Alive (Extant)
+    assert.ok(dinoHtml.includes('Alive (Extant)'));
+
+    const trex = SEED_TAXA_BY_ID['tyrannosaurus-rex']!;
+    const lightboxHtml = renderToStaticMarkup(
+      createElement(TaxonImageLightboxDialog, {
+        taxon: dinosauria,
+        slides: [
+          {
+            id: 'slide-1',
+            imageUrl: '/images/taxa/tyrannosaurus-rex.webp',
+            source: 'EditorialReconstruction',
+            license: 'CC0 1.0 Public Domain',
+            attribution: 'Clade Explorer Paleoart',
+            representativeTaxon: {
+              id: trex.id,
+              scientificName: trex.scientificName,
+              commonName: trex.commonName,
+              isExtinct: true,
+            },
+            caption: 'Representative: Tyrannosaurus rex',
+          },
+          {
+            id: 'slide-2',
+            imageUrl: '/images/taxa/archaeopteryx-lithographica.webp',
+            source: 'EditorialReconstruction',
+            license: 'CC0 1.0 Public Domain',
+            attribution: 'Clade Explorer Paleoart',
+          },
+        ],
+        initialIndex: 0,
+        onSelectRepresentativeTaxon: noop,
+        onDismiss: noop,
+      }),
+    );
+
+    assert.ok(lightboxHtml.includes('<dialog'));
+    assert.ok(lightboxHtml.includes('data-testid="taxon_image_lightbox_dialog"'));
+    assert.ok(lightboxHtml.includes('data-testid="close_lightbox_button"'));
+    assert.ok(lightboxHtml.includes('data-testid="lightbox_zoom_toggle_button"'));
+    assert.ok(lightboxHtml.includes('data-testid="lightbox_slide_counter"'));
+    assert.ok(lightboxHtml.includes('1 / 2'));
+    assert.ok(lightboxHtml.includes('data-testid="lightbox_explore_representative_button"'));
+    assert.ok(lightboxHtml.includes('CC0 1.0 Public Domain'));
   });
 });
