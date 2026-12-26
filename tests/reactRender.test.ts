@@ -533,6 +533,72 @@ describe('PaleoMapSheet dynamic 2D atlas SSR rendering', () => {
     assert.ok(idleEmptyHtml.includes('No cataloged fossil sites in this narrow 27.9 Ma horizon'));
   });
 
+  test('PaleoMapSheet evaluates temporal badge at exact scrubbedAgeMa instead of coarse periodFilter bucket', () => {
+    const chalicotheriinae = {
+      ...SEED_TAXA_BY_ID['tyrannosaurus-rex']!,
+      id: 'chalicotheriinae',
+      scientificName: 'Chalicotheriinae',
+      commonName: 'Family of extinct mammals',
+      isExtinct: true,
+      temporalRange: '~23 – 0.012 Ma',
+      geologicalPeriod: 'Paleogene-Neogene',
+      stratigraphy: undefined,
+    };
+
+    const atZeroHtml = renderToStaticMarkup(
+      createElement(PaleoMapSheet, {
+        focalTaxon: chalicotheriinae,
+        scrubbedAgeMa: 0,
+        periodFilter: 'Quaternary-Modern',
+        liveLocalities: [],
+        gplatesSvgPaths: [],
+        gplatesAgeMa: null,
+        onScrubAgeChange: noop,
+        onPeriodFilterChange: noop,
+        onFetchPbdbLocalities: noop,
+        onFetchGplatesCoastlines: noop,
+        onSelectLocality: noop,
+      }),
+    );
+    assert.ok(atZeroHtml.includes('is-extinct'), 'Expected extinct badge class at 0 Ma');
+    assert.ok(atZeroHtml.includes('† EXT'), 'Expected † EXT badge for Chalicotheriinae at 0 Ma');
+    assert.equal(atZeroHtml.includes('● LIVE'), false, 'Extinct Chalicotheriinae must NEVER show ● LIVE at 0 Ma');
+
+    const atMioceneHtml = renderToStaticMarkup(
+      createElement(PaleoMapSheet, {
+        focalTaxon: chalicotheriinae,
+        scrubbedAgeMa: 11.5,
+        periodFilter: 'Paleogene-Neogene',
+        liveLocalities: [],
+        gplatesSvgPaths: [],
+        gplatesAgeMa: null,
+        onScrubAgeChange: noop,
+        onPeriodFilterChange: noop,
+        onFetchPbdbLocalities: noop,
+        onFetchGplatesCoastlines: noop,
+        onSelectLocality: noop,
+      }),
+    );
+    assert.ok(atMioceneHtml.includes('● LIVE'), 'Expected ● LIVE badge for Chalicotheriinae at 11.5 Ma');
+
+    const atOligoceneHtml = renderToStaticMarkup(
+      createElement(PaleoMapSheet, {
+        focalTaxon: chalicotheriinae,
+        scrubbedAgeMa: 35,
+        periodFilter: 'Paleogene-Neogene',
+        liveLocalities: [],
+        gplatesSvgPaths: [],
+        gplatesAgeMa: null,
+        onScrubAgeChange: noop,
+        onPeriodFilterChange: noop,
+        onFetchPbdbLocalities: noop,
+        onFetchGplatesCoastlines: noop,
+        onSelectLocality: noop,
+      }),
+    );
+    assert.ok(atOligoceneHtml.includes('⏳ PRE'), 'Expected ⏳ PRE badge for Chalicotheriinae at 35 Ma');
+  });
+
   test('ExploreStage renders timelapse PaleoMap launcher and AppErrorBoundary renders children', () => {
     const human = SEED_TAXA_BY_ID['homo-sapiens']!;
     const exploreHtml = renderToStaticMarkup(

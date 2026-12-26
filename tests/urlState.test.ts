@@ -197,4 +197,42 @@ describe('PWA URL-State Codec & Temporal Adapters (WS-5)', () => {
     });
     assert.equal(statusAt0.status, 'extinct');
   });
+
+  test('toCladeTemporalShape parses Million/Billion Years Ago and mixed Ma/BCE ranges accurately', () => {
+    const base = SEED_TAXA_BY_ID['tyrannosaurus-rex']!;
+
+    const australopithecus = toCladeTemporalShape({
+      ...base,
+      id: 'test-aust',
+      isExtinct: true,
+      stratigraphy: undefined,
+      temporalRange: '3.9 – 2.9 Million Years Ago',
+    });
+    assert.equal(australopithecus.stratigraphy.earlyAgeMa, 3.9);
+    assert.equal(australopithecus.stratigraphy.lateAgeMa, 2.9);
+
+    const hadean = toCladeTemporalShape({
+      ...base,
+      id: 'test-hadean',
+      isExtinct: false,
+      stratigraphy: undefined,
+      temporalRange: '~4.2 – 3.8 Billion Years Ago',
+    });
+    assert.equal(hadean.stratigraphy.earlyAgeMa, 4200);
+    assert.equal(hadean.stratigraphy.lateAgeMa, 0);
+
+    const mixedRange = toCladeTemporalShape({
+      ...base,
+      id: 'test-mixed',
+      isExtinct: true,
+      stratigraphy: undefined,
+      temporalRange: '~23 Ma – 8,000 BCE',
+    });
+    assert.equal(mixedRange.stratigraphy.earlyAgeMa, 23);
+    assert.equal(mixedRange.stratigraphy.lateAgeMa, 0.01);
+    assert.equal(
+      getTaxonTemporalStatus(mixedRange, { periodFilter: 'all', scrubbedAgeMa: 0 }).status,
+      'extinct',
+    );
+  });
 });

@@ -291,7 +291,7 @@ function PaleoMapInnerContent({
 
   const cladeShape = useMemo(() => toCladeTemporalShape(focalTaxon), [focalTaxon]);
   const temporalStatus = getTaxonTemporalStatus(cladeShape, {
-    periodFilter,
+    periodFilter: 'all',
     scrubbedAgeMa,
   });
   const focalRepAgeMa = useMemo(
@@ -679,7 +679,7 @@ function PaleoMapInnerContent({
           </div>
           <div className="paleomap-meta-row">
             <span>
-              <strong>{getTaxonDisplayName(focalTaxon)}</strong> (
+              <strong className="paleomap-focal-name">{getTaxonDisplayName(focalTaxon)}</strong> (
               {cladeShape.stratigraphy.earlyAgeMa}–{cladeShape.stratigraphy.lateAgeMa} Ma)
             </span>
             <span

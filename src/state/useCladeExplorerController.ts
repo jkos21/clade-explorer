@@ -974,6 +974,7 @@ export function useCladeExplorerController(): CladeExplorerController {
   useEffect(() => {
     if (!isAtlasOpen) {
       setIsLoadingHorizonPbdb(false);
+      setIsLoadingGplates(false);
       return;
     }
 
@@ -990,6 +991,9 @@ export function useCladeExplorerController(): CladeExplorerController {
       setIsLoadingGplates(false);
     } else if (gplatesAgeMaRef.current !== targetGplatesAge) {
       setIsLoadingGplates(true);
+    } else {
+      gplatesAbortRef.current?.abort();
+      setIsLoadingGplates(false);
     }
 
     const shouldFetchHorizon =
