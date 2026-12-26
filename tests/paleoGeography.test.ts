@@ -4,6 +4,13 @@ import { SEED_PALEO_LOCALITIES } from '../src/data/canonicalSplits.ts';
 import { SEED_TAXA_BY_ID } from '../src/data/seedTaxa/index.ts';
 import type { PaleoLocality } from '../src/types/lineage.ts';
 import {
+  MAP_HEIGHT,
+  MAP_WIDTH,
+  naturalEarthWidthFactor,
+  toSvgX,
+  toSvgY,
+} from '../src/domain/paleoProjection.ts';
+import {
   buildDriftArcSvgPath,
   clusterProjectedLocalities,
   computeGreatCircleDriftKm,
@@ -228,5 +235,63 @@ describe('Dynamic locality projection, filtering, and clustering', () => {
     assert.equal(clusters[0]!.count, 25);
     assert.equal(clusters[0]!.hasFocal, true);
     assert.notEqual(clusters[0]!.labelSide, 'none');
+  });
+
+  test('27.9 Ma Oligocene horizon with Homo sapiens focal taxon excludes Homo sapiens and Australopithecus sites', () => {
+    const human = SEED_TAXA_BY_ID['homo-sapiens']!;
+    const syntheticWithCoarsePbdb: PaleoLocality[] = [
+      ...SEED_PALEO_LOCALITIES,
+      {
+        occurrenceId: 'pbdb_coarse_plio_holocene',
+        taxonName: 'Homo sapiens',
+        cladeId: 'homo-sapiens',
+        modernLat: -0.8,
+        modernLng: 29.6,
+        paleoLat: -0.8,
+        paleoLng: 29.6,
+        ageMa: 2.7,
+        formation: 'Pliocene',
+      },
+      {
+        occurrenceId: 'pbdb_coarse_pleistocene',
+        taxonName: 'Homo sapiens',
+        cladeId: 'homo-sapiens',
+        modernLat: -0.8,
+        modernLng: 29.6,
+        paleoLat: -0.8,
+        paleoLng: 29.6,
+        ageMa: 1.3,
+        formation: 'Pleistocene',
+      },
+    ];
+
+    const names = filterLocalitiesForHorizon(syntheticWithCoarsePbdb, {
+      scrubbedAgeMa: 27.9,
+      periodFilter: 'Paleogene-Neogene',
+      focalTaxon: human,
+      mode: 'horizon',
+    }).map((item) => item.locality.taxonName);
+
+    assert.ok(names.includes('Aegyptopithecus zeuxis'), 'Expected 30 Ma Oligocene Aegyptopithecus at 27.9 Ma');
+    assert.equal(names.includes('Homo sapiens'), false, 'Homo sapiens must not leak onto 27.9 Ma horizon');
+    assert.equal(names.includes('Australopithecus afarensis'), false, '3.2 Ma Australopithecus must not leak onto 27.9 Ma horizon');
+  });
+
+  test('Natural Earth projection tapers poles cleanly and keeps polar heights aligned with [0..360]', () => {
+    assert.equal(toSvgY(90), 0);
+    assert.equal(toSvgY(0), MAP_HEIGHT / 2);
+    assert.equal(toSvgY(-90), MAP_HEIGHT);
+
+    const poleSpan = toSvgX(180, -90) - toSvgX(-180, -90);
+    assert.ok(poleSpan < MAP_WIDTH * 0.6, `Expected polar width taper < 60% of ${MAP_WIDTH}, got ${poleSpan}`);
+    assert.ok(naturalEarthWidthFactor(0) === 1);
+    assert.ok(naturalEarthWidthFactor(-90) < 0.6);
+
+    for (const age of [0, 27.9, 67, 152, 260, 375]) {
+      const era = getPaleogeographyEraData(age);
+      assert.ok(era.svgContent.includes('atlasWorldClip'));
+      assert.ok(era.svgContent.includes('Antarctica') || age > 145);
+      assert.equal(era.svgContent.includes('NaN'), false, `Unexpected NaN at ${age} Ma`);
+    }
   });
 });

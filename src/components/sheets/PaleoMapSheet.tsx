@@ -20,6 +20,7 @@ import {
   getTaxonRepresentativeAgeMa,
   toCladeTemporalShape,
 } from '../../domain/urlState.ts';
+import { recordDiagnosticBreadcrumb } from '../../services/crashDiagnostics.ts';
 import type { MacrostratIntervalSummary } from '../../services/scientificApiClient.ts';
 import type {
   GeologicalPeriodFilter,
@@ -108,11 +109,14 @@ function clampPan(
   centerY: number,
   zoom: number,
 ): { cx: number; cy: number } {
-  const halfW = MAP_WIDTH / (2 * zoom);
-  const halfH = MAP_HEIGHT / (2 * zoom);
+  const safeZoom = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+  const safeCx = Number.isFinite(centerX) ? centerX : MAP_WIDTH / 2;
+  const safeCy = Number.isFinite(centerY) ? centerY : MAP_HEIGHT / 2;
+  const halfW = MAP_WIDTH / (2 * safeZoom);
+  const halfH = MAP_HEIGHT / (2 * safeZoom);
   return {
-    cx: Math.max(halfW, Math.min(MAP_WIDTH - halfW, centerX)),
-    cy: Math.max(halfH, Math.min(MAP_HEIGHT - halfH, centerY)),
+    cx: Math.max(halfW, Math.min(MAP_WIDTH - halfW, safeCx)),
+    cy: Math.max(halfH, Math.min(MAP_HEIGHT - halfH, safeCy)),
   };
 }
 
@@ -206,6 +210,10 @@ function PaleoMapInnerContent({
         showGraticule: true,
       }),
     [scrubbedAgeMa, gplatesIsFresh, gplatesLandPaths.length],
+  );
+  const eraSvgMarkup = useMemo(
+    () => ({ __html: eraData.svgContent }),
+    [eraData.svgContent],
   );
 
   const cladeShape = useMemo(() => toCladeTemporalShape(focalTaxon), [focalTaxon]);
@@ -325,7 +333,15 @@ function PaleoMapInnerContent({
   const taxonShortName = focalTaxon.scientificName.split('(')[0]?.trim().split(' ')[0] ?? focalTaxon.scientificName;
 
   const handleZoomChange = (nextZoomRaw: number): void => {
-    const nextZoom = Math.max(1, Math.min(4, Number(nextZoomRaw.toFixed(2))));
+    const safeRaw = Number.isFinite(nextZoomRaw) ? nextZoomRaw : 1;
+    const nextZoom = Math.max(1, Math.min(4, Number(safeRaw.toFixed(2))));
+    recordDiagnosticBreadcrumb('paleomap_zoom', {
+      from: zoom,
+      to: nextZoom,
+      ageMa: scrubbedAgeMa,
+      gplatesFresh: gplatesIsFresh,
+      clusters: clusters.length,
+    });
     setZoom(nextZoom);
     setViewCenter((prev) =>
       nextZoom === 1
@@ -346,14 +362,21 @@ function PaleoMapInnerContent({
       startCx: clampedCenter.cx,
       startCy: clampedCenter.cy,
     };
-    e.currentTarget.setPointerCapture?.(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {
+      // Ignore Android Chrome multi-touch pointer capture races
+    }
   };
 
   const handlePointerMove = (e: ReactPointerEvent<SVGSVGElement>): void => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== e.pointerId) return;
     const rect = e.currentTarget.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return;
+    if (!Number.isFinite(rect.width) || !Number.isFinite(rect.height) || rect.width <= 0 || rect.height <= 0) {
+      return;
+    }
+    if (!Number.isFinite(e.clientX) || !Number.isFinite(e.clientY)) return;
     const dxUnits = ((e.clientX - drag.startX) / rect.width) * viewW;
     const dyUnits = ((e.clientY - drag.startY) / rect.height) * viewH;
     setViewCenter(clampPan(drag.startCx - dxUnits, drag.startCy - dyUnits, zoom));
@@ -361,7 +384,11 @@ function PaleoMapInnerContent({
 
   const handlePointerUp = (e: ReactPointerEvent<SVGSVGElement>): void => {
     if (dragRef.current && dragRef.current.pointerId === e.pointerId) {
-      e.currentTarget.releasePointerCapture?.(e.pointerId);
+      try {
+        e.currentTarget.releasePointerCapture?.(e.pointerId);
+      } catch {
+        // Ignore already-released pointer IDs on Android Chrome
+      }
       dragRef.current = null;
     }
   };
@@ -537,7 +564,7 @@ function PaleoMapInnerContent({
         </div>
       </div>
 
-      {/* Interactive Zoomable & Pannable 2D Equirectangular SVG Map */}
+      {/* Interactive Zoomable & Pannable 2D Natural Earth SVG Map */}
       <div className="paleomap-canvas-wrap">
         <div className="paleomap-zoom-controls" role="group" aria-label="Map zoom controls">
           <button
@@ -573,7 +600,7 @@ function PaleoMapInnerContent({
         <svg
           viewBox={viewBoxStr}
           role="img"
-          aria-label={`Equirectangular paleogeographic world map at ${scrubbedAgeMa} Ma showing ${clusters.length} fossil locality markers`}
+          aria-label={`Natural Earth paleogeographic world map at ${scrubbedAgeMa} Ma showing ${clusters.length} fossil locality markers`}
           className={`paleomap-svg-canvas${zoom > 1 ? ' is-zoomed' : ''}`}
           style={{ touchAction: zoom > 1 ? 'none' : 'pan-y' }}
           onPointerDown={handlePointerDown}
@@ -581,7 +608,7 @@ function PaleoMapInnerContent({
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
         >
-          <g dangerouslySetInnerHTML={{ __html: eraData.svgContent }} />
+          <g dangerouslySetInnerHTML={eraSvgMarkup} />
 
           {/* Live GPlates MERDITH2021 Filled Land Polygons & Coastlines (only when fresh for scrubbedAgeMa) */}
           {gplatesIsFresh && (
@@ -667,7 +694,14 @@ function PaleoMapInnerContent({
                 tabIndex={0}
                 data-pin-interactive="true"
                 style={{ cursor: 'pointer' }}
-                onClick={() => setSelectedOccurrenceId(loc.occurrenceId)}
+                onClick={() => {
+                  recordDiagnosticBreadcrumb('paleomap_select_pin', {
+                    taxon: loc.taxonName,
+                    ageMa: loc.ageMa,
+                    count: cluster.count,
+                  });
+                  setSelectedOccurrenceId(loc.occurrenceId);
+                }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
@@ -822,7 +856,10 @@ function PaleoMapInnerContent({
           <button
             type="button"
             className={`paleomap-chip-btn${localityMode === 'horizon' ? ' is-active' : ''}`}
-            onClick={() => setLocalityMode('horizon')}
+            onClick={() => {
+              recordDiagnosticBreadcrumb('paleomap_mode', { mode: 'horizon', ageMa: scrubbedAgeMa });
+              setLocalityMode('horizon');
+            }}
             data-testid="paleomap_mode_horizon"
           >
             Active Horizon ({horizonItems.length})
@@ -830,7 +867,10 @@ function PaleoMapInnerContent({
           <button
             type="button"
             className={`paleomap-chip-btn${localityMode === 'focal' ? ' is-active' : ''}`}
-            onClick={() => setLocalityMode('focal')}
+            onClick={() => {
+              recordDiagnosticBreadcrumb('paleomap_mode', { mode: 'focal', ageMa: scrubbedAgeMa });
+              setLocalityMode('focal');
+            }}
             data-testid="paleomap_mode_focal"
           >
             Focal Lineage ({focalItems.length})
@@ -838,7 +878,10 @@ function PaleoMapInnerContent({
           <button
             type="button"
             className={`paleomap-chip-btn${localityMode === 'all' ? ' is-active' : ''}`}
-            onClick={() => setLocalityMode('all')}
+            onClick={() => {
+              recordDiagnosticBreadcrumb('paleomap_mode', { mode: 'all', ageMa: scrubbedAgeMa });
+              setLocalityMode('all');
+            }}
             data-testid="paleomap_mode_all"
           >
             All Eras ({allItems.length})
@@ -921,7 +964,13 @@ function PaleoMapInnerContent({
               <button
                 key={loc.occurrenceId}
                 type="button"
-                onClick={() => setSelectedOccurrenceId(loc.occurrenceId)}
+                onClick={() => {
+                  recordDiagnosticBreadcrumb('paleomap_select_pill', {
+                    taxon: loc.taxonName,
+                    ageMa: loc.ageMa,
+                  });
+                  setSelectedOccurrenceId(loc.occurrenceId);
+                }}
                 onDoubleClick={() => onSelectLocality(loc)}
                 className={`paleomap-locality-pill${isSelected ? ' is-selected' : ''}`}
               >
