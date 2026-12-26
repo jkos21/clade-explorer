@@ -44,12 +44,20 @@ export function SpotlightMediaGallery(
   const taxonRef = useRef(taxon);
   taxonRef.current = taxon;
 
+  const viewportRef = useRef<HTMLDivElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
   const prevBtnRef = useRef<HTMLButtonElement | null>(null);
   const nextBtnRef = useRef<HTMLButtonElement | null>(null);
   const pointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
   const suppressNextClickRef = useRef<boolean>(false);
   const userInteractedRef = useRef<boolean>(false);
+  const inlinePinchStartRef = useRef<{
+    startDist: number;
+    startMidX: number;
+    startMidY: number;
+  } | null>(null);
+  const inlinePinchScaleRef = useRef<number>(1);
+  const clampedActiveIndexRef = useRef<number>(0);
   const rafRef = useRef<number | null>(null);
   const settleTimerRef = useRef<number | null>(null);
   const pendingTargetRef = useRef<number | null>(null);
@@ -78,6 +86,12 @@ export function SpotlightMediaGallery(
   >(null);
   const [activeIndex, setActiveIndex] = useState<number>(0);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [lightboxInitialZoom, setLightboxInitialZoom] = useState<number>(1);
+  const [inlinePinch, setInlinePinch] = useState<{
+    scale: number;
+    tx: number;
+    ty: number;
+  } | null>(null);
   const [failedUrls, setFailedUrls] = useState<ReadonlySet<string>>(() => new Set());
   const [statusMessage, setStatusMessage] = useState<string>('');
 
@@ -86,6 +100,10 @@ export function SpotlightMediaGallery(
     setHydratedSlides(null);
     setActiveIndex(0);
     setLightboxIndex(null);
+    setLightboxInitialZoom(1);
+    setInlinePinch(null);
+    inlinePinchStartRef.current = null;
+    inlinePinchScaleRef.current = 1;
     setFailedUrls(new Set());
     setStatusMessage('');
     lastSettledIndexRef.current = 0;
@@ -146,6 +164,7 @@ export function SpotlightMediaGallery(
   }, [failedUrls, rawSlides, taxon]);
 
   const clampedActiveIndex = Math.max(0, Math.min(activeIndex, slides.length - 1));
+  clampedActiveIndexRef.current = clampedActiveIndex;
   const activeSlide = slides[clampedActiveIndex] ?? slides[0]!;
   const hasMultipleSlides = slides.length > 1;
   const taxonDisplayName = getTaxonDisplayName(taxon);
@@ -303,12 +322,94 @@ export function SpotlightMediaGallery(
     pointerDownPosRef.current = null;
   };
 
+  // Prevent whole-page pinch-zoom on the inline hero gallery and hand off to zoomed full-screen lightbox
+  useEffect(() => {
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+
+    const preventWebkitGesture = (e: Event): void => {
+      if (e.cancelable) {
+        e.preventDefault();
+      }
+    };
+
+    const handleTouchStart = (e: TouchEvent): void => {
+      if (e.touches.length < 2) return;
+      if (e.cancelable) {
+        e.preventDefault();
+      }
+      suppressNextClickRef.current = true;
+      const t0 = e.touches[0]!;
+      const t1 = e.touches[1]!;
+      const startDist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+      if (startDist > 4) {
+        inlinePinchStartRef.current = {
+          startDist,
+          startMidX: (t0.clientX + t1.clientX) / 2,
+          startMidY: (t0.clientY + t1.clientY) / 2,
+        };
+        inlinePinchScaleRef.current = 1;
+      }
+    };
+
+    const handleTouchMove = (e: TouchEvent): void => {
+      if (e.touches.length < 2) return;
+      if (e.cancelable) {
+        e.preventDefault();
+      }
+      const start = inlinePinchStartRef.current;
+      if (!start || start.startDist <= 4) return;
+      const t0 = e.touches[0]!;
+      const t1 = e.touches[1]!;
+      const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+      const scale = Math.max(1, Math.min(3, dist / start.startDist));
+      const midX = (t0.clientX + t1.clientX) / 2;
+      const midY = (t0.clientY + t1.clientY) / 2;
+      inlinePinchScaleRef.current = scale;
+      setInlinePinch({
+        scale,
+        tx: midX - start.startMidX,
+        ty: midY - start.startMidY,
+      });
+    };
+
+    const handleTouchEnd = (e: TouchEvent): void => {
+      if (e.touches.length >= 2) return;
+      if (!inlinePinchStartRef.current) return;
+      const finalScale = inlinePinchScaleRef.current;
+      inlinePinchStartRef.current = null;
+      inlinePinchScaleRef.current = 1;
+      setInlinePinch(null);
+      if (finalScale >= 1.18) {
+        setLightboxInitialZoom(Math.min(4, Math.round(finalScale * 100) / 100));
+        setLightboxIndex(clampedActiveIndexRef.current);
+      }
+    };
+
+    viewport.addEventListener('gesturestart', preventWebkitGesture, { passive: false });
+    viewport.addEventListener('gesturechange', preventWebkitGesture, { passive: false });
+    viewport.addEventListener('touchstart', handleTouchStart, { passive: false });
+    viewport.addEventListener('touchmove', handleTouchMove, { passive: false });
+    viewport.addEventListener('touchend', handleTouchEnd, { passive: false });
+    viewport.addEventListener('touchcancel', handleTouchEnd, { passive: false });
+
+    return () => {
+      viewport.removeEventListener('gesturestart', preventWebkitGesture);
+      viewport.removeEventListener('gesturechange', preventWebkitGesture);
+      viewport.removeEventListener('touchstart', handleTouchStart);
+      viewport.removeEventListener('touchmove', handleTouchMove);
+      viewport.removeEventListener('touchend', handleTouchEnd);
+      viewport.removeEventListener('touchcancel', handleTouchEnd);
+    };
+  }, []);
+
   const handleSlideClick = (idx: number): void => {
     if (suppressNextClickRef.current) {
       suppressNextClickRef.current = false;
       return;
     }
     setActiveIndex(idx);
+    setLightboxInitialZoom(1);
     setLightboxIndex(idx);
   };
 
@@ -327,6 +428,7 @@ export function SpotlightMediaGallery(
   return (
     <>
       <div
+        ref={viewportRef}
         className="spotlight-gallery-viewport"
         data-gesture-ignore-pull="true"
         data-testid="spotlight_media_gallery"
@@ -401,8 +503,17 @@ export function SpotlightMediaGallery(
                 slide.imageUrl.startsWith('data:image/svg+xml'),
             );
             const focalPos = slide.heroObjectPosition ?? slide.objectPosition;
+            const pinchTransformStyle =
+              idx === clampedActiveIndex && inlinePinch && inlinePinch.scale > 1.01
+                ? {
+                    transform: `translate3d(${inlinePinch.tx}px, ${inlinePinch.ty}px, 0) scale(${inlinePinch.scale})`,
+                    transition: 'none',
+                  }
+                : undefined;
             const imgStyle =
-              !isSilhouette && focalPos ? { objectPosition: focalPos } : undefined;
+              !isSilhouette && focalPos
+                ? { objectPosition: focalPos, ...pinchTransformStyle }
+                : pinchTransformStyle;
             const slideAlt = slide.representativeTaxon
               ? `Representative image of ${slide.representativeTaxon.scientificName} for ${taxonDisplayName}`
               : `Illustration of ${taxonDisplayName}`;
@@ -470,7 +581,10 @@ export function SpotlightMediaGallery(
               ? `Open full-screen gallery (${clampedActiveIndex + 1} of ${slides.length})`
               : 'View image full screen'
           }
-          onClick={() => setLightboxIndex(clampedActiveIndex)}
+          onClick={() => {
+            setLightboxInitialZoom(1);
+            setLightboxIndex(clampedActiveIndex);
+          }}
         >
           <svg
             width="14"
@@ -558,12 +672,16 @@ export function SpotlightMediaGallery(
           taxon={taxon}
           slides={slides}
           initialIndex={lightboxIndex}
+          initialZoom={lightboxInitialZoom}
           onActiveIndexChange={(idx) => {
             setActiveIndex(idx);
             scrollToSlide(idx, true);
           }}
           onSelectRepresentativeTaxon={onSelectRepresentativeTaxon}
-          onDismiss={() => setLightboxIndex(null)}
+          onDismiss={() => {
+            setLightboxIndex(null);
+            setLightboxInitialZoom(1);
+          }}
         />
       ) : null}
     </>

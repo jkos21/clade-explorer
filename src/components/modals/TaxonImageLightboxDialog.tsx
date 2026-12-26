@@ -5,30 +5,58 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type MouseEvent,
+  type PointerEvent as ReactPointerEvent,
   type ReactElement,
 } from 'react';
 import type { TaxonGalleryMediaItem, TaxonNode } from '../../domain/contracts.ts';
+import {
+  clampImagePan,
+  clampImageZoom,
+  computeFocalZoomTransform,
+  MAX_IMAGE_ZOOM,
+  MIN_IMAGE_ZOOM,
+  SNAP_RESET_ZOOM_THRESHOLD,
+  type ImageZoomTransform,
+} from '../../domain/imageZoomGeometry.ts';
 import { getTaxonDisplayName } from '../../domain/taxonomyDatabase.ts';
 
 export interface TaxonImageLightboxDialogProps {
   taxon: TaxonNode;
   slides: readonly TaxonGalleryMediaItem[];
   initialIndex: number;
+  initialZoom?: number;
   onActiveIndexChange?: (index: number) => void;
   onSelectRepresentativeTaxon?: (taxonId: string) => void;
   onDismiss: () => void;
 }
 
+const RESET_TRANSFORM: ImageZoomTransform = { zoom: MIN_IMAGE_ZOOM, panX: 0, panY: 0 };
+
 interface LightboxSlideImageProps {
   slide: TaxonGalleryMediaItem;
   alt: string;
+  isActive: boolean;
   isNearActive: boolean;
-  isZoomed: boolean;
+  zoomTransform: ImageZoomTransform;
+  isGestureActive: boolean;
+  onImgRef: (el: HTMLImageElement | null) => void;
+  onDoubleClick: (e: MouseEvent<HTMLImageElement>) => void;
   onStageClick: () => void;
 }
 
 function LightboxSlideImage(props: LightboxSlideImageProps): ReactElement {
-  const { slide, alt, isNearActive, isZoomed, onStageClick } = props;
+  const {
+    slide,
+    alt,
+    isActive,
+    isNearActive,
+    zoomTransform,
+    isGestureActive,
+    onImgRef,
+    onDoubleClick,
+    onStageClick,
+  } = props;
   const [loadedFullUrl, setLoadedFullUrl] = useState<string | null>(null);
   const [failedFullUrl, setFailedFullUrl] = useState<string | null>(null);
 
@@ -71,9 +99,18 @@ function LightboxSlideImage(props: LightboxSlideImageProps): ReactElement {
       ? candidateFullUrl
       : slide.imageUrl;
 
+  const isZoomed = isActive && zoomTransform.zoom > 1.01;
+  const imgStyle = isZoomed
+    ? {
+        transform: `translate3d(${zoomTransform.panX}px, ${zoomTransform.panY}px, 0) scale(${zoomTransform.zoom})`,
+      }
+    : undefined;
+
   return (
     <div
-      className={`taxon-lightbox-image-wrap${isZoomed ? ' is-zoomed' : ''}`}
+      className={`taxon-lightbox-image-wrap${isZoomed ? ' is-zoomed' : ''}${
+        isZoomed && isGestureActive ? ' is-dragging' : ''
+      }`}
       onClick={(e) => {
         if (e.target === e.currentTarget && !isZoomed) {
           onStageClick();
@@ -81,12 +118,18 @@ function LightboxSlideImage(props: LightboxSlideImageProps): ReactElement {
       }}
     >
       <img
+        ref={isActive ? onImgRef : undefined}
         src={activeSrc}
         alt={alt}
+        draggable={false}
         className={`taxon-lightbox-img${
           isSilhouette ? ' taxon-lightbox-img--silhouette' : ''
-        }${isZoomed ? ' is-zoomed' : ''}`}
+        }${isZoomed ? ' is-zoomed' : ''}${
+          isActive && isGestureActive ? ' is-gesture-active' : ''
+        }`}
+        style={imgStyle}
         decoding="async"
+        onDoubleClick={isActive ? onDoubleClick : undefined}
         onError={() => {
           if (candidateFullUrl && activeSrc === candidateFullUrl) {
             setFailedFullUrl(candidateFullUrl);
@@ -103,6 +146,12 @@ function clampIndex(index: number, length: number): number {
   return Math.max(0, Math.min(index, length - 1));
 }
 
+function formatZoomBadgeLabel(zoom: number): string {
+  const rounded = Math.round(zoom * 10) / 10;
+  const text = Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+  return `${text}× ↺`;
+}
+
 export function TaxonImageLightboxDialog(
   props: TaxonImageLightboxDialogProps,
 ): ReactElement {
@@ -110,6 +159,7 @@ export function TaxonImageLightboxDialog(
     taxon,
     slides,
     initialIndex,
+    initialZoom = 1,
     onActiveIndexChange,
     onSelectRepresentativeTaxon,
     onDismiss,
@@ -117,28 +167,128 @@ export function TaxonImageLightboxDialog(
 
   const headingId = useId();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
+  const activeImgElRef = useRef<HTMLImageElement | null>(null);
   const prevBtnRef = useRef<HTMLButtonElement | null>(null);
   const nextBtnRef = useRef<HTMLButtonElement | null>(null);
   const rafRef = useRef<number | null>(null);
   const settleTimerRef = useRef<number | null>(null);
   const pendingTargetRef = useRef<number | null>(null);
-  const lastSettledIndexRef = useRef<number>(clampIndex(initialIndex, slides.length));
 
   const safeInitialIndex = clampIndex(initialIndex, slides.length);
+  const safeInitialZoom = clampImageZoom(initialZoom);
+
   const [activeIndex, setActiveIndex] = useState<number>(safeInitialIndex);
-  const [isZoomed, setIsZoomed] = useState<boolean>(false);
+  const [zoomTransform, setZoomTransform] = useState<ImageZoomTransform>(() => ({
+    zoom: safeInitialZoom,
+    panX: 0,
+    panY: 0,
+  }));
+  const [isGestureActive, setIsGestureActive] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<string>('');
+
+  const activeIndexRef = useRef<number>(safeInitialIndex);
+  activeIndexRef.current = activeIndex;
+  const zoomTransformRef = useRef<ImageZoomTransform>(zoomTransform);
+  zoomTransformRef.current = zoomTransform;
+  const lastSettledIndexRef = useRef<number>(safeInitialIndex);
+
+  const pinchRef = useRef<{
+    startDist: number;
+    startZoom: number;
+    startPanX: number;
+    startPanY: number;
+    startMidX: number;
+    startMidY: number;
+  } | null>(null);
+
+  const panTouchRef = useRef<{
+    startX: number;
+    startY: number;
+    startPanX: number;
+    startPanY: number;
+  } | null>(null);
+
+  const tapCandidateRef = useRef<{
+    startX: number;
+    startY: number;
+    hadMultiTouch: boolean;
+    travel: number;
+  } | null>(null);
+
+  const lastTapRef = useRef<{ ts: number; x: number; y: number } | null>(null);
+  const mousePanRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    startPanX: number;
+    startPanY: number;
+  } | null>(null);
+  const suppressStageDismissRef = useRef<boolean>(false);
 
   const activeSlide = slides[activeIndex] ?? slides[0];
   const hasMultipleSlides = slides.length > 1;
+  const isZoomed = zoomTransform.zoom > 1.01;
+  const isTrackZoomLocked = isZoomed || isGestureActive;
   const taxonDisplayName = getTaxonDisplayName(taxon);
+
+  const handleActiveImgRef = useCallback((el: HTMLImageElement | null): void => {
+    activeImgElRef.current = el;
+  }, []);
+
+  const getStageMetrics = useCallback(() => {
+    const stage = stageRef.current;
+    const rect = stage?.getBoundingClientRect() ?? null;
+    const imgEl = activeImgElRef.current;
+    const viewportWidth = rect?.width ?? 0;
+    const viewportHeight = rect?.height ?? 0;
+    const baseWidth = imgEl && imgEl.clientWidth > 0 ? imgEl.clientWidth : viewportWidth;
+    const baseHeight = imgEl && imgEl.clientHeight > 0 ? imgEl.clientHeight : viewportHeight;
+    const centerX = rect ? rect.left + rect.width / 2 : 0;
+    const centerY = rect ? rect.top + rect.height / 2 : 0;
+    return { viewportWidth, viewportHeight, baseWidth, baseHeight, centerX, centerY };
+  }, []);
+
+  const applyZoomAtClientPoint = useCallback(
+    (nextZoomRaw: number, clientX?: number, clientY?: number): void => {
+      const m = getStageMetrics();
+      const focalOffsetX = clientX !== undefined ? clientX - m.centerX : 0;
+      const focalOffsetY = clientY !== undefined ? clientY - m.centerY : 0;
+      const current = zoomTransformRef.current;
+      const next = computeFocalZoomTransform({
+        currentZoom: current.zoom,
+        currentPanX: current.panX,
+        currentPanY: current.panY,
+        nextZoomRaw,
+        focalOffsetX,
+        focalOffsetY,
+        baseWidth: m.baseWidth,
+        baseHeight: m.baseHeight,
+        viewportWidth: m.viewportWidth,
+        viewportHeight: m.viewportHeight,
+        maxZoom: MAX_IMAGE_ZOOM,
+      });
+      zoomTransformRef.current = next;
+      setZoomTransform(next);
+    },
+    [getStageMetrics],
+  );
+
+  const resetZoom = useCallback((): void => {
+    zoomTransformRef.current = RESET_TRANSFORM;
+    setZoomTransform(RESET_TRANSFORM);
+    setIsGestureActive(false);
+  }, []);
 
   const commitActiveIndex = useCallback(
     (nextIdx: number, announce: boolean): void => {
       const clamped = clampIndex(nextIdx, slides.length);
+      const changed = clamped !== activeIndexRef.current;
       setActiveIndex((prev) => (prev === clamped ? prev : clamped));
-      setIsZoomed(false);
+      if (changed) {
+        resetZoom();
+      }
       onActiveIndexChange?.(clamped);
       if (announce && lastSettledIndexRef.current !== clamped) {
         lastSettledIndexRef.current = clamped;
@@ -149,7 +299,7 @@ export function TaxonImageLightboxDialog(
         setStatusMessage(`Image ${clamped + 1} of ${slides.length}${repLabel}`);
       }
     },
-    [onActiveIndexChange, slides],
+    [onActiveIndexChange, resetZoom, slides],
   );
 
   // Open native modal dialog + light-dismiss fallback for browsers lacking `closedby`
@@ -203,6 +353,233 @@ export function TaxonImageLightboxDialog(
     };
   }, [onDismiss]);
 
+  // Prevent browser viewport pinch-zoom everywhere inside the dialog (iOS Safari + Android + trackpad)
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    const stage = stageRef.current;
+    if (!dialog || !stage) return;
+
+    const preventWebkitGesture = (e: Event): void => {
+      if (e.cancelable) {
+        e.preventDefault();
+      }
+    };
+
+    const handleTouchStart = (e: TouchEvent): void => {
+      if (e.touches.length === 1) {
+        suppressStageDismissRef.current = false;
+        const t = e.touches[0]!;
+        tapCandidateRef.current = {
+          startX: t.clientX,
+          startY: t.clientY,
+          hadMultiTouch: false,
+          travel: 0,
+        };
+        if (zoomTransformRef.current.zoom > 1.01) {
+          panTouchRef.current = {
+            startX: t.clientX,
+            startY: t.clientY,
+            startPanX: zoomTransformRef.current.panX,
+            startPanY: zoomTransformRef.current.panY,
+          };
+          setIsGestureActive(true);
+        }
+      } else if (e.touches.length >= 2) {
+        if (e.cancelable) {
+          e.preventDefault();
+        }
+        suppressStageDismissRef.current = true;
+        if (tapCandidateRef.current) {
+          tapCandidateRef.current.hadMultiTouch = true;
+        }
+        panTouchRef.current = null;
+        const t0 = e.touches[0]!;
+        const t1 = e.touches[1]!;
+        const startDist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+        if (startDist > 4) {
+          const cur = zoomTransformRef.current;
+          pinchRef.current = {
+            startDist,
+            startZoom: cur.zoom,
+            startPanX: cur.panX,
+            startPanY: cur.panY,
+            startMidX: (t0.clientX + t1.clientX) / 2,
+            startMidY: (t0.clientY + t1.clientY) / 2,
+          };
+          setIsGestureActive(true);
+        }
+      }
+    };
+
+    const handleTouchMove = (e: TouchEvent): void => {
+      if (e.touches.length >= 2) {
+        if (e.cancelable) {
+          e.preventDefault();
+        }
+        const pinch = pinchRef.current;
+        if (!pinch) return;
+        const t0 = e.touches[0]!;
+        const t1 = e.touches[1]!;
+        const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+        if (dist <= 4 || pinch.startDist <= 4) return;
+
+        const m = getStageMetrics();
+        const midX = (t0.clientX + t1.clientX) / 2;
+        const midY = (t0.clientY + t1.clientY) / 2;
+        const startFocalX = pinch.startMidX - m.centerX;
+        const startFocalY = pinch.startMidY - m.centerY;
+        const anchorX = (startFocalX - pinch.startPanX) / pinch.startZoom;
+        const anchorY = (startFocalY - pinch.startPanY) / pinch.startZoom;
+
+        const nextZoom = clampImageZoom(
+          pinch.startZoom * (dist / pinch.startDist),
+          MAX_IMAGE_ZOOM,
+        );
+        if (nextZoom <= MIN_IMAGE_ZOOM) {
+          zoomTransformRef.current = RESET_TRANSFORM;
+          setZoomTransform(RESET_TRANSFORM);
+          return;
+        }
+
+        const rawPanX = (midX - m.centerX) - anchorX * nextZoom;
+        const rawPanY = (midY - m.centerY) - anchorY * nextZoom;
+        const { panX, panY } = clampImagePan(
+          rawPanX,
+          rawPanY,
+          nextZoom,
+          m.baseWidth,
+          m.baseHeight,
+          m.viewportWidth,
+          m.viewportHeight,
+        );
+        const next: ImageZoomTransform = { zoom: nextZoom, panX, panY };
+        zoomTransformRef.current = next;
+        setZoomTransform(next);
+        return;
+      }
+
+      if (e.touches.length === 1) {
+        const t = e.touches[0]!;
+        if (tapCandidateRef.current) {
+          const dist = Math.hypot(
+            t.clientX - tapCandidateRef.current.startX,
+            t.clientY - tapCandidateRef.current.startY,
+          );
+          tapCandidateRef.current.travel = Math.max(tapCandidateRef.current.travel, dist);
+        }
+
+        const pan = panTouchRef.current;
+        const curZoom = zoomTransformRef.current.zoom;
+        if (pan && curZoom > 1.01) {
+          if (e.cancelable) {
+            e.preventDefault();
+          }
+          const dx = t.clientX - pan.startX;
+          const dy = t.clientY - pan.startY;
+          if (Math.hypot(dx, dy) > 6) {
+            suppressStageDismissRef.current = true;
+          }
+          const m = getStageMetrics();
+          const { panX, panY } = clampImagePan(
+            pan.startPanX + dx,
+            pan.startPanY + dy,
+            curZoom,
+            m.baseWidth,
+            m.baseHeight,
+            m.viewportWidth,
+            m.viewportHeight,
+          );
+          const next: ImageZoomTransform = { zoom: curZoom, panX, panY };
+          zoomTransformRef.current = next;
+          setZoomTransform(next);
+        }
+      }
+    };
+
+    const handleTouchEnd = (e: TouchEvent): void => {
+      if (e.touches.length >= 2) {
+        return;
+      }
+
+      if (e.touches.length === 1) {
+        pinchRef.current = null;
+        if (zoomTransformRef.current.zoom > 1.01) {
+          const rem = e.touches[0]!;
+          panTouchRef.current = {
+            startX: rem.clientX,
+            startY: rem.clientY,
+            startPanX: zoomTransformRef.current.panX,
+            startPanY: zoomTransformRef.current.panY,
+          };
+          setIsGestureActive(true);
+        }
+        return;
+      }
+
+      // All fingers lifted
+      pinchRef.current = null;
+      panTouchRef.current = null;
+      setIsGestureActive(false);
+
+      if (
+        e.type === 'touchend' &&
+        tapCandidateRef.current &&
+        !tapCandidateRef.current.hadMultiTouch &&
+        tapCandidateRef.current.travel < 10
+      ) {
+        const now = Date.now();
+        const prev = lastTapRef.current;
+        const tap = tapCandidateRef.current;
+        if (
+          prev &&
+          now - prev.ts < 280 &&
+          Math.hypot(tap.startX - prev.x, tap.startY - prev.y) < 24
+        ) {
+          lastTapRef.current = null;
+          suppressStageDismissRef.current = true;
+          const targetZoom = zoomTransformRef.current.zoom < 1.8 ? 2.5 : 1;
+          applyZoomAtClientPoint(targetZoom, tap.startX, tap.startY);
+        } else {
+          lastTapRef.current = { ts: now, x: tap.startX, y: tap.startY };
+        }
+      }
+      tapCandidateRef.current = null;
+
+      if (zoomTransformRef.current.zoom < SNAP_RESET_ZOOM_THRESHOLD) {
+        zoomTransformRef.current = RESET_TRANSFORM;
+        setZoomTransform(RESET_TRANSFORM);
+      }
+    };
+
+    const handleWheel = (e: WheelEvent): void => {
+      if (e.cancelable) {
+        e.preventDefault();
+      }
+      const factor = Math.exp(-e.deltaY * 0.0035);
+      const rawNext = zoomTransformRef.current.zoom * factor;
+      const target = rawNext < 1.02 ? 1 : rawNext;
+      applyZoomAtClientPoint(target, e.clientX, e.clientY);
+    };
+
+    dialog.addEventListener('gesturestart', preventWebkitGesture, { passive: false });
+    dialog.addEventListener('gesturechange', preventWebkitGesture, { passive: false });
+    stage.addEventListener('touchstart', handleTouchStart, { passive: false });
+    stage.addEventListener('touchmove', handleTouchMove, { passive: false });
+    stage.addEventListener('touchend', handleTouchEnd, { passive: false });
+    stage.addEventListener('touchcancel', handleTouchEnd, { passive: false });
+    stage.addEventListener('wheel', handleWheel, { passive: false });
+
+    return () => {
+      dialog.removeEventListener('gesturestart', preventWebkitGesture);
+      dialog.removeEventListener('gesturechange', preventWebkitGesture);
+      stage.removeEventListener('touchstart', handleTouchStart);
+      stage.removeEventListener('touchmove', handleTouchMove);
+      stage.removeEventListener('touchend', handleTouchEnd);
+      stage.removeEventListener('touchcancel', handleTouchEnd);
+      stage.removeEventListener('wheel', handleWheel);
+    };
+  }, [applyZoomAtClientPoint, getStageMetrics]);
+
   // Position scroll-snap track to `initialIndex` immediately on mount
   useEffect(() => {
     const track = trackRef.current;
@@ -228,9 +605,9 @@ export function TaxonImageLightboxDialog(
 
   const computeNearestSlideIndex = useCallback((): number => {
     const track = trackRef.current;
-    if (!track || track.clientWidth <= 0) return activeIndex;
+    if (!track || track.clientWidth <= 0) return activeIndexRef.current;
     return clampIndex(Math.round(track.scrollLeft / track.clientWidth), slides.length);
-  }, [activeIndex, slides.length]);
+  }, [slides.length]);
 
   const scrollToSlide = useCallback(
     (targetIdx: number): void => {
@@ -266,6 +643,7 @@ export function TaxonImageLightboxDialog(
     if (!track || !hasMultipleSlides) return;
 
     const handleSettled = (): void => {
+      if (zoomTransformRef.current.zoom > 1.01) return;
       const settledIdx = computeNearestSlideIndex();
       pendingTargetRef.current = null;
       commitActiveIndex(settledIdx, true);
@@ -274,6 +652,7 @@ export function TaxonImageLightboxDialog(
     const hasScrollEnd = 'onscrollend' in track;
 
     const handleScroll = (): void => {
+      if (zoomTransformRef.current.zoom > 1.01) return;
       if (pendingTargetRef.current !== null) {
         if (!hasScrollEnd) {
           if (settleTimerRef.current !== null) window.clearTimeout(settleTimerRef.current);
@@ -317,6 +696,67 @@ export function TaxonImageLightboxDialog(
     };
   }, [commitActiveIndex, computeNearestSlideIndex, hasMultipleSlides]);
 
+  // Desktop mouse drag panning when zoomed
+  const handleStagePointerDown = (e: ReactPointerEvent<HTMLDivElement>): void => {
+    if (e.pointerType !== 'mouse' || e.button !== 0) return;
+    suppressStageDismissRef.current = false;
+    if (zoomTransformRef.current.zoom <= 1.01) return;
+    mousePanRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      startPanX: zoomTransformRef.current.panX,
+      startPanY: zoomTransformRef.current.panY,
+    };
+    setIsGestureActive(true);
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {
+      // Ignore capture errors
+    }
+  };
+
+  const handleStagePointerMove = (e: ReactPointerEvent<HTMLDivElement>): void => {
+    const pan = mousePanRef.current;
+    if (!pan || pan.pointerId !== e.pointerId) return;
+    const dx = e.clientX - pan.startX;
+    const dy = e.clientY - pan.startY;
+    if (Math.hypot(dx, dy) > 4) {
+      suppressStageDismissRef.current = true;
+    }
+    const m = getStageMetrics();
+    const curZoom = zoomTransformRef.current.zoom;
+    const { panX, panY } = clampImagePan(
+      pan.startPanX + dx,
+      pan.startPanY + dy,
+      curZoom,
+      m.baseWidth,
+      m.baseHeight,
+      m.viewportWidth,
+      m.viewportHeight,
+    );
+    const next: ImageZoomTransform = { zoom: curZoom, panX, panY };
+    zoomTransformRef.current = next;
+    setZoomTransform(next);
+  };
+
+  const handleStagePointerUp = (e: ReactPointerEvent<HTMLDivElement>): void => {
+    if (mousePanRef.current && mousePanRef.current.pointerId === e.pointerId) {
+      mousePanRef.current = null;
+      setIsGestureActive(false);
+      try {
+        e.currentTarget.releasePointerCapture?.(e.pointerId);
+      } catch {
+        // Ignore capture release errors
+      }
+    }
+  };
+
+  const handleImageDoubleClick = (e: MouseEvent<HTMLImageElement>): void => {
+    const targetZoom = zoomTransformRef.current.zoom < 1.8 ? 2.5 : 1;
+    applyZoomAtClientPoint(targetZoom, e.clientX, e.clientY);
+  };
+
   const handleKeyDown = (event: KeyboardEvent<HTMLDialogElement>): void => {
     const target = event.target as HTMLElement | null;
     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
@@ -334,7 +774,21 @@ export function TaxonImageLightboxDialog(
       scrollToSlide(activeIndex + 1);
     } else if (event.key === 'z' || event.key === 'Z') {
       event.preventDefault();
-      setIsZoomed((prev) => !prev);
+      if (zoomTransformRef.current.zoom > 1.01) {
+        resetZoom();
+      } else {
+        applyZoomAtClientPoint(2);
+      }
+    } else if (event.key === '+' || event.key === '=') {
+      event.preventDefault();
+      applyZoomAtClientPoint(zoomTransformRef.current.zoom * 1.4);
+    } else if (event.key === '-') {
+      event.preventDefault();
+      const next = zoomTransformRef.current.zoom / 1.4;
+      applyZoomAtClientPoint(next < 1.05 ? 1 : next);
+    } else if (event.key === '0') {
+      event.preventDefault();
+      resetZoom();
     }
   };
 
@@ -402,9 +856,15 @@ export function TaxonImageLightboxDialog(
               data-testid="lightbox_zoom_toggle_button"
               aria-pressed={isZoomed}
               aria-label={isZoomed ? 'Reset image zoom to 1x' : 'Zoom image to 2x'}
-              onClick={() => setIsZoomed((prev) => !prev)}
+              onClick={() => {
+                if (isZoomed) {
+                  resetZoom();
+                } else {
+                  applyZoomAtClientPoint(2);
+                }
+              }}
             >
-              <span>{isZoomed ? '1×' : '2×'}</span>
+              <span>{isZoomed ? formatZoomBadgeLabel(zoomTransform.zoom) : '2×'}</span>
             </button>
 
             <button
@@ -432,14 +892,19 @@ export function TaxonImageLightboxDialog(
         </header>
 
         <div
+          ref={stageRef}
           className="taxon-lightbox-stage"
           role={hasMultipleSlides ? 'region' : undefined}
           aria-roledescription={hasMultipleSlides ? 'carousel' : undefined}
           aria-label={
             hasMultipleSlides ? `${taxonDisplayName} full-screen gallery` : undefined
           }
+          onPointerDown={handleStagePointerDown}
+          onPointerMove={handleStagePointerMove}
+          onPointerUp={handleStagePointerUp}
+          onPointerCancel={handleStagePointerUp}
         >
-          {hasMultipleSlides ? (
+          {hasMultipleSlides && !isZoomed ? (
             <div className="taxon-lightbox-nav-layer">
               <button
                 ref={prevBtnRef}
@@ -493,13 +958,14 @@ export function TaxonImageLightboxDialog(
 
           <div
             ref={trackRef}
-            className="taxon-lightbox-track"
+            className={`taxon-lightbox-track${isTrackZoomLocked ? ' is-zoom-locked' : ''}`}
             tabIndex={0}
             role="group"
             aria-label="Full-screen images"
             data-gesture-ignore-pull="true"
           >
             {slides.map((slide, idx) => {
+              const isActive = idx === activeIndex;
               const isNearActive = Math.abs(idx - activeIndex) <= 1;
               const slideAlt = slide.representativeTaxon
                 ? `Representative image of ${slide.representativeTaxon.scientificName} for ${taxonDisplayName}`
@@ -518,9 +984,17 @@ export function TaxonImageLightboxDialog(
                   <LightboxSlideImage
                     slide={slide}
                     alt={slideAlt}
+                    isActive={isActive}
                     isNearActive={isNearActive}
-                    isZoomed={isZoomed && idx === activeIndex}
-                    onStageClick={onDismiss}
+                    zoomTransform={isActive ? zoomTransform : RESET_TRANSFORM}
+                    isGestureActive={isActive && isGestureActive}
+                    onImgRef={handleActiveImgRef}
+                    onDoubleClick={handleImageDoubleClick}
+                    onStageClick={() => {
+                      if (!suppressStageDismissRef.current && zoomTransformRef.current.zoom <= 1.01) {
+                        onDismiss();
+                      }
+                    }}
                   />
                 </div>
               );
