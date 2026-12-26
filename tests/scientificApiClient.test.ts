@@ -969,4 +969,43 @@ describe('GPlates full-feature reconstruction, PBDB horizon & Macrostrat interva
     assert.equal(results[0]!.taxonName, 'Mammuthus cf. columbi');
     assert.equal(results[0]!.ageMa, 0.25);
   });
+
+  test('fetchPbdbHorizonLocalities clamps wide overlapping intervals to the queried bucket and drops non-overlapping outliers', async () => {
+    installMockFetch(() =>
+      new Response(
+        JSON.stringify({
+          records: [
+            {
+              occurrence_no: 201,
+              accepted_name: 'Equus ferus',
+              lat: 40.0,
+              lng: -100.0,
+              paleolat: 40.0,
+              paleolng: -100.0,
+              max_ma: 5.333,
+              min_ma: 0,
+              early_interval: 'Pliocene',
+            },
+            {
+              occurrence_no: 202,
+              accepted_name: 'Hipparion primigenium',
+              lat: 45.0,
+              lng: 15.0,
+              paleolat: 45.0,
+              paleolng: 15.0,
+              max_ma: 12.0,
+              min_ma: 5.0,
+              early_interval: 'Miocene',
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    const results = await fetchPbdbHorizonLocalities(0.25);
+    assert.equal(results.length, 1, 'Non-overlapping 12–5 Ma outlier must be dropped');
+    assert.equal(results[0]!.taxonName, 'Equus ferus');
+    assert.equal(results[0]!.ageMa, 0.5, 'Wide 5.333–0 Ma bin must clamp to 0–1 Ma bucket midpoint (0.5 Ma)');
+  });
 });

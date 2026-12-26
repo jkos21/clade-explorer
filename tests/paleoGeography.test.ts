@@ -6,7 +6,9 @@ import type { PaleoLocality } from '../src/types/lineage.ts';
 import {
   MAP_HEIGHT,
   MAP_WIDTH,
+  computeAtlasViewBox,
   naturalEarthWidthFactor,
+  svgYToLat,
   toSvgX,
   toSvgY,
 } from '../src/domain/paleoProjection.ts';
@@ -316,5 +318,65 @@ describe('Dynamic locality projection, filtering, and clustering', () => {
 
     assert.ok(filtered.length > 0);
     assert.equal(filtered.some((item) => item.locality.occurrenceId === 'bad_pbdb_row'), false);
+  });
+
+  test('Natural Earth B0..B4 vertical polynomial preserves bounds, symmetry, monotonicity, and svgYToLat round-trip', () => {
+    assert.equal(toSvgY(90), 0);
+    assert.equal(toSvgY(0), MAP_HEIGHT / 2);
+    assert.equal(toSvgY(-90), MAP_HEIGHT);
+
+    const testLats = [-85, -75, -60, -45, -30, -15, 0, 15, 30, 45, 60, 75, 85];
+    for (const lat of testLats) {
+      const yPos = toSvgY(Math.abs(lat));
+      const yNeg = toSvgY(-Math.abs(lat));
+      assert.ok(
+        Math.abs(yPos + yNeg - MAP_HEIGHT) <= 0.11,
+        `Expected vertical symmetry for ±${Math.abs(lat)}°: ${yPos} + ${yNeg} != ${MAP_HEIGHT}`,
+      );
+
+      const recovered = svgYToLat(toSvgY(lat));
+      assert.ok(
+        Math.abs(recovered - lat) <= 0.35,
+        `Expected svgYToLat(toSvgY(${lat})) ≈ ${lat}, got ${recovered}`,
+      );
+    }
+
+    for (let i = 1; i < testLats.length; i++) {
+      assert.ok(
+        toSvgY(testLats[i]!) < toSvgY(testLats[i - 1]!),
+        `Expected strict monotonic decrease from ${testLats[i - 1]}° to ${testLats[i]}°`,
+      );
+    }
+
+    // Natural Earth compresses high latitudes relative to equatorial latitude spacing
+    const lowSpan = Math.abs(toSvgY(30) - toSvgY(0));
+    const highSpan = Math.abs(toSvgY(90) - toSvgY(60));
+    assert.ok(
+      highSpan < lowSpan,
+      `Expected polar 30° band (${highSpan}) to compress relative to equatorial 30° band (${lowSpan})`,
+    );
+  });
+
+  test('computeAtlasViewBox expands vertical height on portrait mobile fullscreen zooms and clamps bounds', () => {
+    const pixelAspect = 0.49;
+
+    const z1 = computeAtlasViewBox(1, { cx: MAP_WIDTH / 2, cy: MAP_HEIGHT / 2 }, pixelAspect);
+    assert.equal(z1.viewW, MAP_WIDTH);
+    assert.equal(z1.viewH, MAP_HEIGHT);
+
+    const z3 = computeAtlasViewBox(3, { cx: 1000, cy: -50 }, pixelAspect);
+    assert.equal(z3.viewW, 240);
+    assert.equal(z3.viewH, MAP_HEIGHT);
+    assert.ok(z3.viewX >= 0 && z3.viewX + z3.viewW <= MAP_WIDTH);
+    assert.ok(z3.viewY >= 0 && z3.viewY + z3.viewH <= MAP_HEIGHT);
+
+    const z5 = computeAtlasViewBox(5, { cx: 10, cy: 10 }, pixelAspect);
+    assert.equal(z5.viewW, 144);
+    assert.ok(
+      Math.abs(z5.viewH - 144 / pixelAspect) < 0.5,
+      `Expected portrait zoom-5 viewH ≈ ${(144 / pixelAspect).toFixed(1)}, got ${z5.viewH}`,
+    );
+    assert.equal(z5.viewX, 0);
+    assert.equal(z5.viewY, 0);
   });
 });

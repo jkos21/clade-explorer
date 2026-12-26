@@ -834,12 +834,12 @@ export async function fetchPbdbHorizonLocalities(
   }
 
   const bucketStart = Math.floor(ageMa / binSize) * binSize;
-  const minMa = Math.max(0, Number(bucketStart.toFixed(1)));
-  const maxMa = Number(Math.min(580, bucketStart + binSize).toFixed(1));
+  const bucketMinMa = Math.max(0, Number(bucketStart.toFixed(1)));
+  const bucketMaxMa = Number(Math.min(580, bucketStart + binSize).toFixed(1));
 
   const params = new URLSearchParams({
-    min_ma: String(minMa),
-    max_ma: String(maxMa),
+    min_ma: String(bucketMinMa),
+    max_ma: String(bucketMaxMa),
     show: 'coords,paleoloc,time,strat',
     limit: '60',
     vocab: 'pbdb',
@@ -879,9 +879,15 @@ export async function fetchPbdbHorizonLocalities(
 
     const paleoLat = r.paleolat!;
     const paleoLng = r.paleolng!;
-    const maxMa = Number.isFinite(r.max_ma) ? r.max_ma! : ageMa;
-    const minMa = Number.isFinite(r.min_ma) ? r.min_ma! : maxMa;
-    const mid = (maxMa + minMa) / 2;
+    const rawMax = Number.isFinite(r.max_ma) ? r.max_ma! : ageMa;
+    const rawMin = Number.isFinite(r.min_ma) ? r.min_ma! : rawMax;
+    const recMaxMa = Math.max(rawMin, rawMax);
+    const recMinMa = Math.min(rawMin, rawMax);
+    if (recMaxMa < bucketMinMa || recMinMa > bucketMaxMa) continue;
+
+    const clampedMinMa = Math.max(bucketMinMa, Math.min(bucketMaxMa, recMinMa));
+    const clampedMaxMa = Math.max(clampedMinMa, Math.min(bucketMaxMa, recMaxMa));
+    const mid = (clampedMaxMa + clampedMinMa) / 2;
 
     results.push({
       occurrenceId: r.occurrence_no != null ? String(r.occurrence_no) : `pbdb_h_${ageMa}_${idx}`,
