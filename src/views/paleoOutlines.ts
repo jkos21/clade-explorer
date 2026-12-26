@@ -1,22 +1,32 @@
 import { resolveLegacyTaxonId } from '../data/seedTaxa/legacyIdAliases.ts';
 import type { TaxonNode } from '../domain/contracts.ts';
-import { PERIOD_BOUNDS } from '../domain/geochronology.ts';
+import {
+  MAP_HEIGHT,
+  MAP_WIDTH,
+  buildGlobeOutlinePath,
+  buildProjectedLandPaths,
+  naturalEarthWidthFactor,
+  normalizeLng,
+  projectGeoToSvg,
+  shortestLngDelta,
+  toSvgX,
+  toSvgY,
+  transformPlatePolygonSpherical,
+} from '../domain/paleoProjection.ts';
 import type {
   GeologicalPeriodFilter,
   PaleoLocality,
 } from '../types/lineage.ts';
 
+export { MAP_HEIGHT, MAP_WIDTH, projectGeoToSvg, toSvgX, toSvgY };
+
 /**
  * Continuous Multi-Keyframe 2D Paleogeographic Atlas Engine (0–4,200 Ma)
  *
- * Pure, zero-DOM cartographic & paleocoordinate projection module for
- * Equirectangular projection (viewBox: 0 0 720 360):
- *   x = ((lng + 180) / 360) * 720  [-180° to +180° -> 0 to 720]
- *   y = ((90 - lat) / 180) * 360   [+90° to -90°   -> 0 to 360]
+ * Pure, zero-DOM cartographic & paleocoordinate projection module using the
+ * Natural Earth pseudocylindrical projection (viewBox: 0 0 720 360) with
+ * 3D spherical plate rotation and polar-cap limb stitching.
  */
-
-export const MAP_WIDTH = 720;
-export const MAP_HEIGHT = 360;
 
 export interface PaleogeographyRenderOptions {
   readonly hideOfflineLandmasses?: boolean;
@@ -79,27 +89,6 @@ export interface LocalityCluster {
 // ============================================================================
 // Coordinate Projection & Drift Geometry Helpers
 // ============================================================================
-
-export function toSvgX(lng: number): number {
-  return Number((((lng + 180) / 360) * MAP_WIDTH).toFixed(1));
-}
-
-export function toSvgY(lat: number): number {
-  const clampedLat = Math.max(-90, Math.min(90, lat));
-  return Number((((90 - clampedLat) / 180) * MAP_HEIGHT).toFixed(1));
-}
-
-function normalizeLng(lng: number): number {
-  let out = ((lng + 180) % 360 + 360) % 360 - 180;
-  if (out === -180 && lng > 0) out = 180;
-  return out;
-}
-
-function shortestLngDelta(fromLng: number, toLng: number): number {
-  let delta = ((toLng - fromLng + 540) % 360) - 180;
-  if (delta < -180) delta += 360;
-  return delta;
-}
 
 function interpolateLng(fromLng: number, toLng: number, t: number): number {
   return normalizeLng(fromLng + shortestLngDelta(fromLng, toLng) * t);
@@ -172,15 +161,19 @@ export function projectLocalityAtAge(
     lng = modernLng;
   }
 
+  const [x, y] = projectGeoToSvg(lng, lat);
+  const [paleoX, paleoY] = projectGeoToSvg(paleoLng, paleoLat);
+  const [modernX, modernY] = projectGeoToSvg(modernLng, modernLat);
+
   return {
     lat: Number(lat.toFixed(2)),
     lng: Number(lng.toFixed(2)),
-    x: toSvgX(lng),
-    y: toSvgY(lat),
-    paleoX: toSvgX(paleoLng),
-    paleoY: toSvgY(paleoLat),
-    modernX: toSvgX(modernLng),
-    modernY: toSvgY(modernLat),
+    x,
+    y,
+    paleoX,
+    paleoY,
+    modernX,
+    modernY,
     driftKm: computeGreatCircleDriftKm(paleoLat, paleoLng, modernLat, modernLng),
   };
 }
@@ -198,12 +191,19 @@ export function buildDriftArcSvgPath(
   const dy = modernY - paleoY;
   if (Math.hypot(rawDx, dy) < 1.5) return '';
 
-  // Handle antimeridian wrap cleanly with two edge-clipped segments
+  // Handle antimeridian wrap cleanly with two edge-clipped segments along the Natural Earth limb
   if (Math.abs(rawDx) > MAP_WIDTH / 2) {
-    const wrappedDx = rawDx > 0 ? rawDx - MAP_WIDTH : rawDx + MAP_WIDTH;
-    const edgeStart = rawDx > 0 ? 0 : MAP_WIDTH;
-    const edgeEnd = rawDx > 0 ? MAP_WIDTH : 0;
-    const t = Math.abs(edgeStart - paleoX) / Math.max(1, Math.abs(wrappedDx));
+    const midYApprox = clamp((paleoY + modernY) / 2, 2, MAP_HEIGHT - 2);
+    const midLat = 90 - (midYApprox / MAP_HEIGHT) * 180;
+    const halfW = MAP_WIDTH / 2;
+    const limbHalfW = halfW * naturalEarthWidthFactor(midLat);
+    const leftLimb = Number((halfW - limbHalfW).toFixed(1));
+    const rightLimb = Number((halfW + limbHalfW).toFixed(1));
+    const globeSpan = Math.max(1, rightLimb - leftLimb);
+    const wrappedDx = rawDx > 0 ? rawDx - globeSpan : rawDx + globeSpan;
+    const edgeStart = rawDx > 0 ? leftLimb : rightLimb;
+    const edgeEnd = rawDx > 0 ? rightLimb : leftLimb;
+    const t = clamp(Math.abs(edgeStart - paleoX) / Math.max(1, Math.abs(wrappedDx)), 0, 1);
     const midY = clamp(paleoY + dy * t, 2, MAP_HEIGHT - 2);
     return `M${paleoX.toFixed(1)},${paleoY.toFixed(1)} L${edgeStart.toFixed(1)},${midY.toFixed(1)} M${edgeEnd.toFixed(1)},${midY.toFixed(1)} L${modernX.toFixed(1)},${modernY.toFixed(1)}`;
   }
@@ -227,21 +227,23 @@ export function filterLocalitiesForHorizon(
   localities: readonly PaleoLocality[],
   options: HorizonFilterOptions,
 ): FilteredLocalityItem[] {
-  const { scrubbedAgeMa, periodFilter, focalTaxon, mode } = options;
+  const { scrubbedAgeMa, focalTaxon, mode } = options;
   const genusToken = (focalTaxon.scientificName.split('(')[0]?.trim().split(' ')[0] ?? '').toLowerCase();
   const sciLower = focalTaxon.scientificName.split('(')[0]?.trim().toLowerCase() ?? '';
   const ancestorSet = new Set(focalTaxon.ancestorPathIds);
-  const windowMa = Math.max(10, scrubbedAgeMa * 0.18);
-  const focalEarlyAgeMa = focalTaxon.stratigraphy?.earlyAgeMa ?? scrubbedAgeMa;
-
-  const [periodStartMa, periodEndMa] = PERIOD_BOUNDS[periodFilter];
+  // Age-proportional window: tight in the Cenozoic/Quaternary (~0.5 Ma at 0.05 Ma,
+  // ~5.9 Ma at 27.9 Ma) and broader across deep Paleozoic/Precambrian time.
+  const windowMa =
+    scrubbedAgeMa <= 541
+      ? Math.max(0.5, scrubbedAgeMa * 0.2 + 0.35)
+      : Math.max(110, scrubbedAgeMa * 0.35);
 
   const isFocal = (loc: PaleoLocality): boolean => {
     if (loc.cladeId) {
       const resolved = resolveLegacyTaxonId(loc.cladeId);
       if (loc.cladeId === focalTaxon.id || resolved === focalTaxon.id) return true;
       if (ancestorSet.has(resolved) && resolved !== 'luca' && resolved !== 'cellular-organisms') {
-        return false; // Ancestor matches are handled below only when exact focal has none? Keep exact match strict.
+        return false; // Ancestor matches are handled below only in focal mode fallback.
       }
     }
     const locLower = loc.taxonName.trim().toLowerCase();
@@ -253,13 +255,9 @@ export function filterLocalitiesForHorizon(
   const evaluate = (loc: PaleoLocality): FilteredLocalityItem => {
     const focalMatch = isFocal(loc);
     const ageDeltaMa = Math.abs(loc.ageMa - scrubbedAgeMa);
-    const inPeriod =
-      periodFilter === 'all'
-        ? ageDeltaMa <= windowMa
-        : loc.ageMa <= periodStartMa + 2 && loc.ageMa >= Math.max(0, periodEndMa - 2);
 
     let temporalStatus: LocalityTemporalStatus = 'associated';
-    if (inPeriod || ageDeltaMa <= windowMa) {
+    if (ageDeltaMa <= windowMa) {
       temporalStatus = 'contemporaneous';
     } else if (scrubbedAgeMa < loc.ageMa - windowMa) {
       temporalStatus = 'relict-fossil';
@@ -303,16 +301,20 @@ export function filterLocalitiesForHorizon(
       }
     }
   } else {
-    // 'horizon' mode: contemporaneous window + focal relict fossils when scrubbing younger than FAD
-    selected = evaluated.filter((item) => {
-      if (item.temporalStatus === 'contemporaneous') return true;
-      if (item.isFocalMatch && scrubbedAgeMa <= focalEarlyAgeMa + windowMa) return true;
-      return false;
-    });
+    // 'horizon' mode: show only sites contemporaneous with the scrubbed age horizon.
+    // Never pull unoriginated future taxa onto older maps (Focal Lineage lens shows those).
+    selected = evaluated.filter((item) => item.temporalStatus === 'contemporaneous');
 
-    // Special handling for deep Precambrian / sparse gaps: show closest landmarks so map is never empty
+    // Sparse-gap fallback: allow nearby *older* sites within 1.75x window, never future taxa
     if (selected.length === 0 && evaluated.length > 0) {
-      selected = [...evaluated].sort((a, b) => a.ageDeltaMa - b.ageDeltaMa).slice(0, 4);
+      selected = evaluated
+        .filter(
+          (item) =>
+            item.locality.ageMa >= scrubbedAgeMa - windowMa &&
+            item.ageDeltaMa <= windowMa * 1.75,
+        )
+        .sort((a, b) => a.ageDeltaMa - b.ageDeltaMa)
+        .slice(0, 4);
     }
   }
 
@@ -477,11 +479,11 @@ const KEYFRAMES = [
 type KeyframeAge = (typeof KEYFRAMES)[number];
 
 function makeAbsolutePoly(
-  anchorLng: number,
-  anchorLat: number,
+  _anchorLng: number,
+  _anchorLat: number,
   coords: readonly LonLat[],
 ): LonLat[] {
-  return coords.map(([lng, lat]) => [lng - anchorLng, lat - anchorLat] as const);
+  return coords.map(([lng, lat]) => [lng, lat] as const);
 }
 
 /**
@@ -993,29 +995,29 @@ const PLATES: readonly PlateDefinition[] = [
       4200: { lng: 132, lat: -52, rotDeg: 0, opacity: 0 },
     },
   },
-  // 15. Antarctica
+  // 15. Antarctica (true circum-polar coastline ring enclosing the South Pole)
   {
     id: 'antarctica',
-    anchorLng: 20,
-    anchorLat: -78,
+    anchorLng: 0,
+    anchorLat: -87,
     label: 'Antarctica',
     polygons: [
-      makeAbsolutePoly(20, -78, [
-        [-64, -64], [-56, -68], [-32, -73], [-8, -71], [18, -70], [48, -68],
-        [78, -69], [108, -67], [138, -66], [166, -71], [172, -78], [164, -84],
-        [-164, -84], [-132, -75], [-98, -72], [-72, -71],
+      makeAbsolutePoly(0, -87, [
+        [-175, -78], [-145, -75], [-115, -73], [-90, -72], [-63, -64],
+        [-55, -66], [-42, -76], [-18, -72], [10, -70], [42, -68],
+        [72, -69], [105, -66], [138, -66], [166, -71], [175, -77],
       ]),
     ],
     poseAt: {
-      0: { lng: 20, lat: -78, rotDeg: 0 },
-      15: { lng: 20, lat: -78, rotDeg: 0 },
-      45: { lng: 20, lat: -78, rotDeg: 0 },
-      68: { lng: 22, lat: -76, rotDeg: -2 },
-      95: { lng: 24, lat: -74, rotDeg: -4 },
-      152: { lng: 26, lat: -72, rotDeg: -6 },
-      215: { lng: 28, lat: -70, rotDeg: -8 },
-      260: { lng: 30, lat: -68, rotDeg: -10 },
-      310: { lng: 36, lat: -66, rotDeg: -14 },
+      0: { lng: 0, lat: -87, rotDeg: 0 },
+      15: { lng: 0, lat: -87, rotDeg: 0 },
+      45: { lng: 2, lat: -86, rotDeg: 0 },
+      68: { lng: 4, lat: -84, rotDeg: -2 },
+      95: { lng: 8, lat: -82, rotDeg: -4 },
+      152: { lng: 14, lat: -79, rotDeg: -6 },
+      215: { lng: 18, lat: -77, rotDeg: -8 },
+      260: { lng: 24, lat: -75, rotDeg: -10 },
+      310: { lng: 34, lat: -70, rotDeg: -14 },
       375: { lng: 42, lat: -62, rotDeg: -18 },
       455: { lng: 54, lat: -54, rotDeg: -22 },
       510: { lng: 64, lat: -44, rotDeg: -24 },
@@ -1055,33 +1057,6 @@ function interpolatePose(plate: PlateDefinition, ageMa: number): Required<PlateP
     scale: lerp(pA.scale ?? 1, pB.scale ?? 1, t),
     opacity: lerp(pA.opacity ?? 1, pB.opacity ?? 1, t),
   };
-}
-
-function transformPoint(
-  dlng: number,
-  dlat: number,
-  pose: Required<PlatePose>,
-): [number, number] {
-  const rad = (pose.rotDeg * Math.PI) / 180;
-  const cosR = Math.cos(rad);
-  const sinR = Math.sin(rad);
-  const sx = dlng * pose.scale;
-  const sy = dlat * pose.scale;
-  const rx = sx * cosR - sy * sinR;
-  const ry = sx * sinR + sy * cosR;
-  return [pose.lng + rx, clamp(pose.lat + ry, -89.2, 89.2)];
-}
-
-function buildPolygonPath(points: readonly [number, number][], lngShift = 0): string {
-  if (points.length < 3) return '';
-  const coords: string[] = [];
-  for (let i = 0; i < points.length; i++) {
-    const [rawLng, lat] = points[i]!;
-    const x = (((rawLng + lngShift + 180) / 360) * MAP_WIDTH).toFixed(1);
-    const y = toSvgY(lat).toFixed(1);
-    coords.push(`${i === 0 ? 'M' : 'L'}${x},${y}`);
-  }
-  return `${coords.join(' ')} Z`;
 }
 
 function getBiomeFillForLatitude(absLat: number, ageMa: number, showBiomes: boolean): string {
@@ -1286,20 +1261,27 @@ function renderGraticule(): string {
 
   for (const lat of latLines) {
     const y = toSvgY(lat).toFixed(1);
+    const xLeft = toSvgX(-180, lat);
+    const xRight = toSvgX(180, lat);
     const isEquator = lat === 0;
     const label = lat === 0 ? '0°' : lat > 0 ? `${lat}°N` : `${Math.abs(lat)}°S`;
     parts.push(
-      `<line x1="0" y1="${y}" x2="${MAP_WIDTH}" y2="${y}" stroke="${isEquator ? '#2d4b6e' : '#182b42'}" stroke-dasharray="${isEquator ? '5 4' : '2 5'}" stroke-width="${isEquator ? '1' : '0.7'}" />`,
-      `<text x="5" y="${(Number(y) - 3).toFixed(1)}" fill="#4e7094" font-size="6.8" font-weight="600">${label}</text>`,
+      `<line x1="${xLeft}" y1="${y}" x2="${xRight}" y2="${y}" stroke="${isEquator ? '#2d4b6e' : '#182b42'}" stroke-dasharray="${isEquator ? '5 4' : '2 5'}" stroke-width="${isEquator ? '1' : '0.7'}" />`,
+      `<text x="${(xLeft + 5).toFixed(1)}" y="${(Number(y) - 3).toFixed(1)}" fill="#4e7094" font-size="6.8" font-weight="600">${label}</text>`,
     );
   }
   for (const lng of lngLines) {
-    const x = toSvgX(lng).toFixed(1);
     const isPrime = lng === 0;
     const label = lng === 0 ? '0°' : lng > 0 ? `${lng}°E` : `${Math.abs(lng)}°W`;
+    const segs: string[] = [];
+    for (let lat = 90; lat >= -90; lat -= 6) {
+      const [x, y] = projectGeoToSvg(lng, lat);
+      segs.push(`${lat === 90 ? 'M' : 'L'}${x},${y}`);
+    }
+    const [labelX] = projectGeoToSvg(lng, -86);
     parts.push(
-      `<line x1="${x}" y1="0" x2="${x}" y2="${MAP_HEIGHT}" stroke="${isPrime ? '#2d4b6e' : '#182b42'}" stroke-dasharray="${isPrime ? '4 4' : '2 5'}" stroke-width="${isPrime ? '0.9' : '0.7'}" />`,
-      `<text x="${(Number(x) + 3).toFixed(1)}" y="${MAP_HEIGHT - 5}" fill="#4e7094" font-size="6.5" font-weight="600">${label}</text>`,
+      `<path d="${segs.join(' ')}" fill="none" stroke="${isPrime ? '#2d4b6e' : '#182b42'}" stroke-dasharray="${isPrime ? '4 4' : '2 5'}" stroke-width="${isPrime ? '0.9' : '0.7'}" />`,
+      `<text x="${(labelX + 3).toFixed(1)}" y="${MAP_HEIGHT - 5}" fill="#4e7094" font-size="6.5" font-weight="600">${label}</text>`,
     );
   }
   return `<g class="atlas-graticule" pointer-events="none">${parts.join('')}</g>`;
@@ -1340,22 +1322,28 @@ function renderIceSheets(ageMa: number): string {
 
 function renderOrogenicBelts(ageMa: number): string {
   const ridges: string[] = [];
+  const arcPath = (a: readonly [number, number], mid: readonly [number, number], b: readonly [number, number]): string => {
+    const [ax, ay] = projectGeoToSvg(a[0], a[1]);
+    const [mx, my] = projectGeoToSvg(mid[0], mid[1]);
+    const [bx, by] = projectGeoToSvg(b[0], b[1]);
+    return `M${ax},${ay} Q${mx},${my} ${bx},${by}`;
+  };
   if (ageMa <= 50) {
     // Alpine-Himalayan & Cordilleran/Andean mountain ridges
     ridges.push(
-      '<path d="M510,122 Q538,118 558,128" fill="none" stroke="#a8a29e" stroke-width="1.6" stroke-dasharray="2 2" opacity="0.72" />',
-      '<path d="M214,174 Q218,225 224,278" fill="none" stroke="#a8a29e" stroke-width="1.2" stroke-dasharray="2 2" opacity="0.55" />',
-      '<path d="M126,64 Q142,102 152,138" fill="none" stroke="#a8a29e" stroke-width="1.2" stroke-dasharray="2 2" opacity="0.55" />',
+      `<path d="${arcPath([75, 29], [89, 31], [99, 26])}" fill="none" stroke="#a8a29e" stroke-width="1.6" stroke-dasharray="2 2" opacity="0.72" />`,
+      `<path d="${arcPath([-73, 3], [-71, -22], [-68, -49])}" fill="none" stroke="#a8a29e" stroke-width="1.2" stroke-dasharray="2 2" opacity="0.55" />`,
+      `<path d="${arcPath([-117, 58], [-109, 39], [-104, 21])}" fill="none" stroke="#a8a29e" stroke-width="1.2" stroke-dasharray="2 2" opacity="0.55" />`,
     );
   } else if (ageMa >= 230 && ageMa <= 330) {
     // Central Pangaean / Variscan / Appalachian orogen
     ridges.push(
-      '<path d="M312,174 Q368,162 418,164" fill="none" stroke="#d6d3d1" stroke-width="1.6" stroke-dasharray="3 2" opacity="0.6" />',
+      `<path d="${arcPath([-24, 3], [4, 9], [29, 8])}" fill="none" stroke="#d6d3d1" stroke-width="1.6" stroke-dasharray="3 2" opacity="0.6" />`,
     );
   } else if (ageMa >= 370 && ageMa <= 440) {
     // Caledonian-Acadian orogen
     ridges.push(
-      '<path d="M324,148 Q356,162 374,186" fill="none" stroke="#d6d3d1" stroke-width="1.5" stroke-dasharray="3 2" opacity="0.58" />',
+      `<path d="${arcPath([-18, 16], [-2, 9], [7, -3])}" fill="none" stroke="#d6d3d1" stroke-width="1.5" stroke-dasharray="3 2" opacity="0.58" />`,
     );
   }
   return ridges.length > 0 ? `<g class="atlas-orogens" pointer-events="none">${ridges.join('')}</g>` : '';
@@ -1367,22 +1355,31 @@ function renderDynamicSeaways(ageMa: number): string {
   if (ageMa >= 67 && ageMa <= 105) {
     const intensity = ageMa >= 75 && ageMa <= 96 ? 0.34 : 0.22;
     const t = smoothstep((ageMa - 67) / (95 - 67));
-    const seawayX = lerp(192, 206, clamp(t, 0, 1)).toFixed(1);
+    const seawayLng = lerp(-84, -77, clamp(t, 0, 1));
+    const [sx1, sy1] = projectGeoToSvg(seawayLng - 12, 69);
+    const [sx2, sy2] = projectGeoToSvg(seawayLng + 11, 70);
+    const [sx3, sy3] = projectGeoToSvg(seawayLng + 7, 16);
+    const [sx4, sy4] = projectGeoToSvg(seawayLng - 14, 16);
+    const [tx, ty] = projectGeoToSvg(seawayLng, 42);
     parts.push(
-      `<path d="M ${Number(seawayX) - 24},42 L ${Number(seawayX) + 22},40 L ${Number(seawayX) + 14},148 L ${Number(seawayX) - 28},148 Z" fill="rgba(56, 189, 248, ${intensity.toFixed(2)})" stroke="#38bdf8" stroke-width="1.1" stroke-dasharray="4 3" />`,
-      `<text x="${seawayX}" y="96" fill="#7dd3fc" font-size="7.4" font-weight="700" text-anchor="middle" transform="rotate(78, ${seawayX}, 96)">Western Interior Seaway</text>`,
+      `<path d="M ${sx1},${sy1} L ${sx2},${sy2} L ${sx3},${sy3} L ${sx4},${sy4} Z" fill="rgba(56, 189, 248, ${intensity.toFixed(2)})" stroke="#38bdf8" stroke-width="1.1" stroke-dasharray="4 3" />`,
+      `<text x="${tx}" y="${ty}" fill="#7dd3fc" font-size="7.4" font-weight="700" text-anchor="middle" transform="rotate(78, ${tx}, ${ty})">Western Interior Seaway</text>`,
     );
   }
   // Young South Atlantic opening indicator (66–130 Ma)
   if (ageMa >= 66 && ageMa <= 130) {
+    const [ax, ay] = projectGeoToSvg(-22, -28);
     parts.push(
-      '<text x="316" y="236" fill="#7dd3fc" font-size="7.2" font-style="italic" text-anchor="middle">Young South Atlantic</text>',
+      `<text x="${ax}" y="${ay}" fill="#7dd3fc" font-size="7.2" font-style="italic" text-anchor="middle">Young South Atlantic</text>`,
     );
   }
   // Turgai Seaway (45–155 Ma)
   if (ageMa >= 45 && ageMa <= 155) {
+    const [x1, y1] = projectGeoToSvg(64, 64);
+    const [x2, y2] = projectGeoToSvg(68, 47);
+    const [x3, y3] = projectGeoToSvg(63, 30);
     parts.push(
-      '<path d="M 488,52 Q 496,86 486,120" fill="none" stroke="#38bdf8" stroke-width="6" stroke-linecap="round" opacity="0.2" />',
+      `<path d="M ${x1},${y1} Q ${x2},${y2} ${x3},${y3}" fill="none" stroke="#38bdf8" stroke-width="6" stroke-linecap="round" opacity="0.2" />`,
     );
   }
   return parts.length > 0 ? `<g class="atlas-seaways" pointer-events="none">${parts.join('')}</g>` : '';
@@ -1394,52 +1391,54 @@ function renderContextualLabels(
   hideOfflineLandmasses: boolean,
 ): string {
   const labels: string[] = [];
+  const labelAt = (lng: number, lat: number, attrs: string, text: string): string => {
+    const [x, y] = projectGeoToSvg(lng, lat);
+    return `<text x="${x}" y="${y}" ${attrs}>${text}</text>`;
+  };
 
   if (ageMa > 800) {
     labels.push(
-      '<text x="360" y="34" fill="#67a6d6" font-size="10" font-style="italic" font-weight="700" text-anchor="middle" opacity="0.85">Mirovia Superocean</text>',
-      '<text x="360" y="294" fill="#e9d5ff" font-size="10" font-weight="800" text-anchor="middle" letter-spacing="0.08em">RODINIA / PANNOTIA SUPERCONTINENT</text>',
+      labelAt(0, 73, 'fill="#67a6d6" font-size="10" font-style="italic" font-weight="700" text-anchor="middle" opacity="0.85"', 'Mirovia Superocean'),
+      labelAt(0, -57, 'fill="#e9d5ff" font-size="10" font-weight="800" text-anchor="middle" letter-spacing="0.08em"', 'RODINIA / PANNOTIA SUPERCONTINENT'),
     );
     if (!hideOfflineLandmasses) {
       const laur = poses.get('appalachia');
       if (laur) {
-        labels.push(
-          `<text x="${toSvgX(laur.lng)}" y="${toSvgY(laur.lat)}" fill="#f8fafc" font-size="8" font-weight="700" text-anchor="middle">Laurentia</text>`,
-        );
+        labels.push(labelAt(laur.lng, laur.lat, 'fill="#f8fafc" font-size="8" font-weight="700" text-anchor="middle"', 'Laurentia'));
       }
     }
   } else if (ageMa > 541) {
     labels.push(
-      '<text x="360" y="34" fill="#67a6d6" font-size="9.5" font-style="italic" font-weight="700" text-anchor="middle" opacity="0.85">Mirovia / Panthalassic Ocean</text>',
+      labelAt(0, 73, 'fill="#67a6d6" font-size="9.5" font-style="italic" font-weight="700" text-anchor="middle" opacity="0.85"', 'Mirovia / Panthalassic Ocean'),
     );
   } else if (ageMa > 340) {
     labels.push(
-      '<text x="128" y="164" fill="#67a6d6" font-size="10" font-style="italic" font-weight="700" text-anchor="middle" opacity="0.78">Panthalassa Ocean</text>',
-      '<text x="498" y="182" fill="#5eead4" font-size="8.5" font-style="italic" font-weight="700" text-anchor="middle" opacity="0.82">Rheic / Tethys</text>',
+      labelAt(-116, 8, 'fill="#67a6d6" font-size="10" font-style="italic" font-weight="700" text-anchor="middle" opacity="0.78"', 'Panthalassa Ocean'),
+      labelAt(69, -1, 'fill="#5eead4" font-size="8.5" font-style="italic" font-weight="700" text-anchor="middle" opacity="0.82"', 'Rheic / Tethys'),
     );
   } else if (ageMa > 251.9) {
     labels.push(
-      '<text x="115" y="180" fill="#67a6d6" font-size="10.5" font-style="italic" font-weight="700" text-anchor="middle" opacity="0.82">PANTHALASSA</text>',
-      '<text x="530" y="196" fill="#5eead4" font-size="9" font-style="italic" font-weight="700" text-anchor="middle" opacity="0.85">Paleo-Tethys</text>',
-      '<text x="360" y="150" fill="#f8fafc" font-size="11.5" font-weight="800" text-anchor="middle" letter-spacing="0.12em" opacity="0.86">PANGAEA</text>',
+      labelAt(-122, 0, 'fill="#67a6d6" font-size="10.5" font-style="italic" font-weight="700" text-anchor="middle" opacity="0.82"', 'PANTHALASSA'),
+      labelAt(85, -8, 'fill="#5eead4" font-size="9" font-style="italic" font-weight="700" text-anchor="middle" opacity="0.85"', 'Paleo-Tethys'),
+      labelAt(0, 15, 'fill="#f8fafc" font-size="11.5" font-weight="800" text-anchor="middle" letter-spacing="0.12em" opacity="0.86"', 'PANGAEA'),
     );
   } else if (ageMa > 145) {
     labels.push(
-      '<text x="112" y="184" fill="#67a6d6" font-size="10" font-style="italic" font-weight="700" text-anchor="middle" opacity="0.8">Panthalassa Ocean</text>',
-      '<text x="488" y="176" fill="#5eead4" font-size="9" font-style="italic" font-weight="700" text-anchor="middle" opacity="0.86">Tethys Sea</text>',
-      '<text x="392" y="114" fill="#f8fafc" font-size="9.5" font-weight="800" text-anchor="middle" letter-spacing="0.1em" opacity="0.84">LAURASIA</text>',
-      '<text x="380" y="256" fill="#f8fafc" font-size="9.5" font-weight="800" text-anchor="middle" letter-spacing="0.1em" opacity="0.84">GONDWANA</text>',
+      labelAt(-124, -2, 'fill="#67a6d6" font-size="10" font-style="italic" font-weight="700" text-anchor="middle" opacity="0.8"', 'Panthalassa Ocean'),
+      labelAt(64, 2, 'fill="#5eead4" font-size="9" font-style="italic" font-weight="700" text-anchor="middle" opacity="0.86"', 'Tethys Sea'),
+      labelAt(16, 33, 'fill="#f8fafc" font-size="9.5" font-weight="800" text-anchor="middle" letter-spacing="0.1em" opacity="0.84"', 'LAURASIA'),
+      labelAt(10, -38, 'fill="#f8fafc" font-size="9.5" font-weight="800" text-anchor="middle" letter-spacing="0.1em" opacity="0.84"', 'GONDWANA'),
     );
   } else if (ageMa > 66) {
     labels.push(
-      '<text x="478" y="162" fill="#5eead4" font-size="9" font-style="italic" font-weight="700" text-anchor="middle" opacity="0.84">Tethys Ocean</text>',
-      '<text x="646" y="192" fill="#67a6d6" font-size="8.5" font-style="italic" font-weight="600" text-anchor="middle" opacity="0.72">Pacific</text>',
+      labelAt(59, 9, 'fill="#5eead4" font-size="9" font-style="italic" font-weight="700" text-anchor="middle" opacity="0.84"', 'Tethys Ocean'),
+      labelAt(143, -6, 'fill="#67a6d6" font-size="8.5" font-style="italic" font-weight="600" text-anchor="middle" opacity="0.72"', 'Pacific'),
     );
   } else {
     labels.push(
-      '<text x="92" y="210" fill="#67a6d6" font-size="9" font-style="italic" font-weight="600" text-anchor="middle" opacity="0.74">Pacific Ocean</text>',
-      '<text x="292" y="148" fill="#67a6d6" font-size="9" font-style="italic" font-weight="600" text-anchor="middle" opacity="0.74">Atlantic Ocean</text>',
-      '<text x="498" y="242" fill="#67a6d6" font-size="9" font-style="italic" font-weight="600" text-anchor="middle" opacity="0.74">Indian Ocean</text>',
+      labelAt(-134, -15, 'fill="#67a6d6" font-size="9" font-style="italic" font-weight="600" text-anchor="middle" opacity="0.74"', 'Pacific Ocean'),
+      labelAt(-34, 16, 'fill="#67a6d6" font-size="9" font-style="italic" font-weight="600" text-anchor="middle" opacity="0.74"', 'Atlantic Ocean'),
+      labelAt(69, -31, 'fill="#67a6d6" font-size="9" font-style="italic" font-weight="600" text-anchor="middle" opacity="0.74"', 'Indian Ocean'),
     );
   }
 
@@ -1455,62 +1454,44 @@ function renderContextualLabels(
 
     if (ageMa > 66) {
       if (lar) {
-        labels.push(
-          `<text x="${toSvgX(lar.lng)}" y="${toSvgY(lar.lat) + 2}" fill="#e2e8f0" font-size="7.5" font-weight="700" text-anchor="middle">Laramidia</text>`,
-        );
+        labels.push(labelAt(lar.lng, lar.lat, 'fill="#e2e8f0" font-size="7.5" font-weight="700" text-anchor="middle"', 'Laramidia'));
       }
       if (app) {
-        labels.push(
-          `<text x="${toSvgX(app.lng)}" y="${toSvgY(app.lat) + 2}" fill="#e2e8f0" font-size="7.5" font-weight="700" text-anchor="middle">Appalachia</text>`,
-        );
+        labels.push(labelAt(app.lng, app.lat, 'fill="#e2e8f0" font-size="7.5" font-weight="700" text-anchor="middle"', 'Appalachia'));
       }
       if (ind) {
-        labels.push(
-          `<text x="${toSvgX(ind.lng)}" y="${toSvgY(ind.lat) + 2}" fill="#f3e8ff" font-size="6.8" font-weight="700" text-anchor="middle">India (Drifting)</text>`,
-        );
+        labels.push(labelAt(ind.lng, ind.lat, 'fill="#f3e8ff" font-size="6.8" font-weight="700" text-anchor="middle"', 'India (Drifting)'));
       }
     } else {
       if (app) {
-        labels.push(
-          `<text x="${toSvgX(app.lng - 12)}" y="${toSvgY(app.lat - 2)}" fill="#e2e8f0" font-size="8.2" font-weight="700" text-anchor="middle">North America</text>`,
-        );
+        labels.push(labelAt(app.lng - 12, app.lat - 2, 'fill="#e2e8f0" font-size="8.2" font-weight="700" text-anchor="middle"', 'North America'));
       }
       if (ind) {
-        labels.push(
-          `<text x="${toSvgX(ind.lng)}" y="${toSvgY(ind.lat)}" fill="#e2e8f0" font-size="6.8" font-weight="700" text-anchor="middle">India</text>`,
-        );
+        labels.push(labelAt(ind.lng, ind.lat, 'fill="#e2e8f0" font-size="6.8" font-weight="700" text-anchor="middle"', 'India'));
       }
       const grn = poses.get('greenland');
       if (grn) {
-        labels.push(
-          `<text x="${toSvgX(grn.lng)}" y="${toSvgY(grn.lat)}" fill="#cbd5e1" font-size="6.4" font-weight="600" text-anchor="middle">Greenland</text>`,
-        );
+        labels.push(labelAt(grn.lng, grn.lat, 'fill="#cbd5e1" font-size="6.4" font-weight="600" text-anchor="middle"', 'Greenland'));
       }
     }
 
     if (sa) {
-      labels.push(
-        `<text x="${toSvgX(sa.lng)}" y="${toSvgY(sa.lat)}" fill="#e2e8f0" font-size="7.8" font-weight="700" text-anchor="middle">South America</text>`,
-      );
+      labels.push(labelAt(sa.lng, sa.lat, 'fill="#e2e8f0" font-size="7.8" font-weight="700" text-anchor="middle"', 'South America'));
     }
     if (af) {
-      labels.push(
-        `<text x="${toSvgX(af.lng)}" y="${toSvgY(af.lat)}" fill="#e2e8f0" font-size="8.5" font-weight="700" text-anchor="middle">Africa</text>`,
-      );
+      labels.push(labelAt(af.lng, af.lat, 'fill="#e2e8f0" font-size="8.5" font-weight="700" text-anchor="middle"', 'Africa'));
     }
     if (eur) {
-      labels.push(
-        `<text x="${toSvgX(eur.lng + 38)}" y="${toSvgY(eur.lat - 1)}" fill="#e2e8f0" font-size="8.5" font-weight="700" text-anchor="middle">Eurasia</text>`,
-      );
+      labels.push(labelAt(eur.lng + 38, eur.lat - 1, 'fill="#e2e8f0" font-size="8.5" font-weight="700" text-anchor="middle"', 'Eurasia'));
     }
     if (aus) {
-      labels.push(
-        `<text x="${toSvgX(aus.lng)}" y="${toSvgY(aus.lat)}" fill="#e2e8f0" font-size="7.6" font-weight="700" text-anchor="middle">Australia</text>`,
-      );
+      labels.push(labelAt(aus.lng, aus.lat, 'fill="#e2e8f0" font-size="7.6" font-weight="700" text-anchor="middle"', 'Australia'));
     }
     if (ant) {
+      const antLat = Math.max(-80, ant.lat);
+      const [ax, ay] = projectGeoToSvg(ageMa <= 95 ? 25 : ant.lng, antLat);
       labels.push(
-        `<text x="${toSvgX(ant.lng)}" y="${Math.min(MAP_HEIGHT - 8, toSvgY(ant.lat) + 2)}" fill="#e2e8f0" font-size="7.6" font-weight="700" text-anchor="middle">Antarctica</text>`,
+        `<text x="${ax}" y="${Math.min(MAP_HEIGHT - 10, ay)}" fill="#e2e8f0" font-size="7.6" font-weight="700" text-anchor="middle">Antarctica</text>`,
       );
     }
   }
@@ -1531,6 +1512,8 @@ export function getPaleogeographyEraData(
   const poses = new Map<string, Required<PlatePose>>();
   const plateShelfPaths: string[] = [];
   const plateLandPaths: string[] = [];
+  const plateStrokePaths: string[] = [];
+  const globeOutlinePath = buildGlobeOutlinePath();
 
   for (const plate of PLATES) {
     const pose = interpolatePose(plate, safeAge);
@@ -1542,21 +1525,26 @@ export function getPaleogeographyEraData(
     const strokeOpacity = safeAge > 800 ? '0.62' : '0.45';
 
     for (const poly of plate.polygons) {
-      const transformed = poly.map(([dlng, dlat]) => transformPoint(dlng, dlat, pose));
-      const minLng = Math.min(...transformed.map((p) => p[0]));
-      const maxLng = Math.max(...transformed.map((p) => p[0]));
-      const shifts: number[] = [0];
-      if (minLng < -180) shifts.push(360);
-      if (maxLng > 180) shifts.push(-360);
+      const transformed = transformPlatePolygonSpherical(
+        poly,
+        plate.anchorLng,
+        plate.anchorLat,
+        pose,
+      );
+      if (transformed.length < 3) continue;
 
-      for (const shift of shifts) {
-        const d = buildPolygonPath(transformed, shift);
-        if (!d) continue;
+      const { fillPaths, strokePaths } = buildProjectedLandPaths(transformed);
+      for (const d of fillPaths) {
+        plateLandPaths.push(
+          `<path d="${d}" fill="${fill}" stroke="none" opacity="${pose.opacity.toFixed(2)}" />`,
+        );
+      }
+      for (const d of strokePaths) {
         plateShelfPaths.push(
           `<path d="${d}" fill="none" stroke="#164e63" stroke-width="5.2" stroke-linejoin="round" opacity="${(pose.opacity * 0.65).toFixed(2)}" />`,
         );
-        plateLandPaths.push(
-          `<path d="${d}" fill="${fill}" stroke="${stroke}" stroke-width="0.95" stroke-linejoin="round" stroke-opacity="${strokeOpacity}" opacity="${pose.opacity.toFixed(2)}" />`,
+        plateStrokePaths.push(
+          `<path d="${d}" fill="none" stroke="${stroke}" stroke-width="0.95" stroke-linejoin="round" stroke-opacity="${strokeOpacity}" opacity="${pose.opacity.toFixed(2)}" />`,
         );
       }
     }
@@ -1577,21 +1565,23 @@ export function getPaleogeographyEraData(
       <stop offset="100%" stop-color="#bae6fd" stop-opacity="0.1" />
     </linearGradient>
     <clipPath id="atlasWorldClip">
-      <rect x="0" y="0" width="${MAP_WIDTH}" height="${MAP_HEIGHT}" />
+      <path d="${globeOutlinePath}" />
     </clipPath>
   </defs>`;
 
   const svgContent = [
     defs,
-    `<rect x="0" y="0" width="${MAP_WIDTH}" height="${MAP_HEIGHT}" fill="url(#atlasOceanGrad)" />`,
-    showGraticule ? renderGraticule() : '',
+    `<rect x="0" y="0" width="${MAP_WIDTH}" height="${MAP_HEIGHT}" fill="#030914" />`,
+    `<path d="${globeOutlinePath}" fill="url(#atlasOceanGrad)" />`,
     `<g clip-path="url(#atlasWorldClip)">`,
+    showGraticule ? renderGraticule() : '',
     hideOfflineLandmasses ? '' : `<g class="atlas-shelves">${plateShelfPaths.join('')}</g>`,
-    hideOfflineLandmasses ? '' : `<g class="atlas-landmasses">${plateLandPaths.join('')}</g>`,
+    hideOfflineLandmasses ? '' : `<g class="atlas-landmasses">${plateLandPaths.join('')}${plateStrokePaths.join('')}</g>`,
     hideOfflineLandmasses ? '' : renderOrogenicBelts(safeAge),
     renderDynamicSeaways(safeAge),
     renderIceSheets(safeAge),
     `</g>`,
+    `<path d="${globeOutlinePath}" fill="none" stroke="#1e3a5f" stroke-width="1.2" pointer-events="none" />`,
     renderContextualLabels(safeAge, poses, hideOfflineLandmasses),
   ].join('');
 

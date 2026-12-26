@@ -1,5 +1,11 @@
-import { useEffect, useId, useRef, type ReactElement } from 'react';
+import { useEffect, useId, useRef, useState, type ReactElement } from 'react';
 import type { ScientificProvenanceEntry } from '../../services/contracts.ts';
+import {
+  clearLastSavedCrashReport,
+  copyTextToClipboard,
+  getLastSavedCrashReport,
+  type CapturedCrashReport,
+} from '../../services/crashDiagnostics.ts';
 import { ALLOWED_SCIENTIFIC_HOSTS } from '../../services/scientificApiClient.ts';
 
 export interface AboutProvenanceSheetProps {
@@ -23,6 +29,10 @@ export function AboutProvenanceSheet({
 }: AboutProvenanceSheetProps): ReactElement {
   const headingId = useId();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const [savedCrash, setSavedCrash] = useState<CapturedCrashReport | null>(() =>
+    getLastSavedCrashReport(),
+  );
+  const [crashCopyStatus, setCrashCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -323,7 +333,105 @@ export function AboutProvenanceSheet({
             </div>
           </section>
 
-          {/* 5. Local Cache Controls & Live Provenance Ledger */}
+          {/* 5. Last Captured Crash Report (if any) */}
+          {savedCrash && (
+            <section
+              aria-label="Last Captured Crash Report"
+              style={{
+                border: '1px solid var(--extinct-text, #be123c)',
+                borderRadius: '14px',
+                padding: '14px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '8px',
+                backgroundColor: 'var(--extinct-bg, rgba(244, 63, 94, 0.08))',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+                <h2 style={{ margin: 0, fontSize: '0.92rem', fontWeight: 800 }}>
+                  🩺 Last Captured Crash Report
+                </h2>
+                <span style={{ fontSize: '0.72rem', opacity: 0.85 }}>
+                  {savedCrash.payload.ts}
+                </span>
+              </div>
+              <div style={{ fontSize: '0.78rem', wordBreak: 'break-word' }}>
+                <strong>{savedCrash.payload.name}:</strong> {savedCrash.payload.message}
+              </div>
+              <textarea
+                aria-label="Last saved Base64 crash report"
+                readOnly
+                rows={2}
+                value={savedCrash.encoded}
+                onFocus={(e) => e.currentTarget.select()}
+                style={{
+                  width: '100%',
+                  boxSizing: 'border-box',
+                  borderRadius: '8px',
+                  border: '1px solid var(--bio-outline, #c4d5cc)',
+                  backgroundColor: 'var(--bio-surface, #ffffff)',
+                  color: 'var(--bio-on-surface, #131d18)',
+                  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                  fontSize: '0.68rem',
+                  padding: '6px',
+                  resize: 'none',
+                  wordBreak: 'break-all',
+                }}
+              />
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  data-testid="about_copy_crash_report_button"
+                  onClick={() => {
+                    void copyTextToClipboard(savedCrash.encoded).then((ok) => {
+                      setCrashCopyStatus(ok ? 'copied' : 'failed');
+                    });
+                  }}
+                  style={{
+                    minHeight: '40px',
+                    padding: '0 14px',
+                    borderRadius: '10px',
+                    border: '1px solid var(--bio-primary, #047857)',
+                    backgroundColor: 'var(--bio-primary-container, #d1fae5)',
+                    color: 'var(--bio-on-primary-container, #064e3b)',
+                    fontWeight: 700,
+                    fontSize: '0.78rem',
+                    cursor: 'pointer',
+                  }}
+                >
+                  {crashCopyStatus === 'copied'
+                    ? '✓ Copied Crash Report'
+                    : crashCopyStatus === 'failed'
+                      ? 'Select & Copy Above'
+                      : '📋 Copy Crash Report (Base64)'}
+                </button>
+                <button
+                  type="button"
+                  data-testid="about_clear_crash_report_button"
+                  onClick={() => {
+                    clearLastSavedCrashReport();
+                    setSavedCrash(null);
+                    setCrashCopyStatus('idle');
+                  }}
+                  style={{
+                    minHeight: '40px',
+                    padding: '0 14px',
+                    borderRadius: '10px',
+                    border: '1px solid var(--bio-outline, #c4d5cc)',
+                    backgroundColor: 'transparent',
+                    color: 'var(--bio-on-surface, #131d18)',
+                    fontWeight: 700,
+                    fontSize: '0.78rem',
+                    cursor: 'pointer',
+                  }}
+                >
+                  Dismiss Report
+                </button>
+              </div>
+            </section>
+          )}
+
+          {/* 6. Local Cache Controls & Live Provenance Ledger */}
           <section
             aria-label="Live Scientific Provenance Ledger"
             style={{

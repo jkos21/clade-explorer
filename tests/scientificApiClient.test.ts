@@ -11,6 +11,7 @@ import {
   fetchGplatesPaleogeography,
   fetchMacrostratInterval,
   fetchPbdbHorizonLocalities,
+  fetchPbdbPaleoLocalities,
   fetchPhylopicSilhouette,
   getProvenanceLedger,
   SCIENTIFIC_HOST_ALLOWLIST,
@@ -874,5 +875,61 @@ describe('GPlates full-feature reconstruction, PBDB horizon & Macrostrat interva
     const ledger = getProvenanceLedger();
     assert.ok(ledger.some((e) => e.sourceApi === 'PBDB' && e.fromCache));
     assert.ok(ledger.some((e) => e.sourceApi === 'Macrostrat' && e.status === 'ok'));
+  });
+
+  test('fetchPbdbPaleoLocalities clamps coarse epoch bins to taxon stratigraphy and drops non-overlapping records', async () => {
+    installMockFetch(() =>
+      new Response(
+        JSON.stringify({
+          records: [
+            {
+              occurrence_no: 1,
+              accepted_name: 'Homo sapiens',
+              lat: -0.8,
+              lng: 29.6,
+              paleolat: -0.8,
+              paleolng: 29.6,
+              max_ma: 5.333,
+              min_ma: 0,
+              early_interval: 'Pliocene',
+            },
+            {
+              occurrence_no: 2,
+              accepted_name: 'Homo sapiens',
+              lat: -0.8,
+              lng: 29.6,
+              paleolat: -0.8,
+              paleolng: 29.6,
+              max_ma: 2.58,
+              min_ma: 0.0117,
+              early_interval: 'Pleistocene',
+            },
+            {
+              occurrence_no: 3,
+              accepted_name: 'Homo sapiens',
+              lat: 10,
+              lng: 40,
+              paleolat: 10,
+              paleolng: 40,
+              max_ma: 4.5,
+              min_ma: 3.0,
+              early_interval: 'Pliocene',
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    const results = await fetchPbdbPaleoLocalities('Homo sapiens', undefined, {
+      earlyAgeMa: 0.315,
+      lateAgeMa: 0,
+      allowGenusFallback: false,
+    });
+
+    assert.equal(results.length, 2, 'Should drop non-overlapping 4.5–3.0 Ma record');
+    for (const loc of results) {
+      assert.ok(loc.ageMa <= 0.315, `Expected clamped age <= 0.315 Ma, got ${loc.ageMa} Ma`);
+    }
   });
 });

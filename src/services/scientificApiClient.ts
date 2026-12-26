@@ -1,5 +1,12 @@
 import { CANONICAL_CLADES } from '../data/canonicalSplits.ts';
 import type { TaxonNode } from '../domain/contracts.ts';
+import {
+  MAP_WIDTH,
+  interpolateDatelineCrossingLat,
+  naturalEarthWidthFactor,
+  projectGeoToSvg,
+  toSvgY,
+} from '../domain/paleoProjection.ts';
 import { taxonomyDatabase } from '../domain/taxonomyDatabase.ts';
 import type {
   CladeNode,
@@ -658,12 +665,30 @@ export async function fetchAndGraftPbdbTaxon(taxonQuery: string): Promise<CladeN
 // WEB-NATIVE PALEONTOLOGY, PALEOGEOGRAPHY, SILHOUETTE & OTOL HELPERS
 // ============================================================================
 
+export interface PbdbStratigraphyBounds {
+  readonly earlyAgeMa: number;
+  readonly lateAgeMa: number;
+  readonly allowGenusFallback?: boolean;
+}
+
 export async function fetchPbdbPaleoLocalities(
   taxonName: string,
   signal?: AbortSignal,
+  bounds?: PbdbStratigraphyBounds,
 ): Promise<PaleoLocality[]> {
   const cleanedName = inlineCleanTaxonName(taxonName);
   if (!cleanedName) return [];
+
+  const hasValidBounds =
+    bounds !== undefined &&
+    Number.isFinite(bounds.earlyAgeMa) &&
+    Number.isFinite(bounds.lateAgeMa) &&
+    bounds.earlyAgeMa > 0 &&
+    bounds.earlyAgeMa >= bounds.lateAgeMa;
+
+  const tolMa = hasValidBounds ? Math.max(0.05, bounds.earlyAgeMa * 0.15) : 0;
+  const minAcceptedMa = hasValidBounds ? Math.max(0, bounds.lateAgeMa - tolMa) : 0;
+  const maxAcceptedMa = hasValidBounds ? bounds.earlyAgeMa + tolMa : Infinity;
 
   interface PbdbOccRecord {
     occurrence_no: number;
@@ -693,26 +718,56 @@ export async function fetchPbdbPaleoLocalities(
       signal ? { signal } : undefined,
     );
 
-    return (data.records ?? [])
-      .filter((r) => typeof r.paleolat === 'number' && typeof r.paleolng === 'number')
-      .map((r) => {
-        const paleoLat = r.paleolat!;
-        const paleoLng = r.paleolng!;
-        return {
-          occurrenceId: String(r.occurrence_no),
-          taxonName: r.accepted_name,
-          modernLat: typeof r.lat === 'number' ? r.lat : paleoLat,
-          modernLng: typeof r.lng === 'number' ? r.lng : paleoLng,
-          paleoLat,
-          paleoLng,
-          ageMa: Number((((r.max_ma ?? 66) + (r.min_ma ?? 66)) / 2).toFixed(1)),
-          formation: r.formation ?? r.early_interval,
-        };
+    const results: PaleoLocality[] = [];
+    for (const r of data.records ?? []) {
+      if (typeof r.paleolat !== 'number' || typeof r.paleolng !== 'number') continue;
+
+      const rawMaxMa = typeof r.max_ma === 'number' ? r.max_ma : hasValidBounds ? bounds.earlyAgeMa : 66;
+      const rawMinMa = typeof r.min_ma === 'number' ? r.min_ma : rawMaxMa;
+      const intervalMin = Math.min(rawMinMa, rawMaxMa);
+      const intervalMax = Math.max(rawMinMa, rawMaxMa);
+
+      let ageMa: number;
+      if (hasValidBounds) {
+        // Discard occurrences whose interval does not overlap the taxon's known range
+        if (intervalMax < minAcceptedMa || intervalMin > maxAcceptedMa) {
+          continue;
+        }
+        // Clamp broad PBDB epoch bins (e.g. Pliocene–Holocene 5.33–0 Ma on H. sapiens)
+        const clampedMin = Math.max(intervalMin, bounds.lateAgeMa);
+        const clampedMax =
+          clampedMin <= bounds.earlyAgeMa
+            ? Math.min(intervalMax, bounds.earlyAgeMa)
+            : Math.min(intervalMax, bounds.earlyAgeMa + tolMa);
+        const mid = (clampedMin + Math.max(clampedMin, clampedMax)) / 2;
+        ageMa = mid < 1 ? Number(mid.toFixed(2)) : Number(mid.toFixed(1));
+      } else {
+        const mid = (intervalMax + intervalMin) / 2;
+        ageMa = mid < 1 ? Number(mid.toFixed(2)) : Number(mid.toFixed(1));
+      }
+
+      const paleoLat = r.paleolat;
+      const paleoLng = r.paleolng;
+      results.push({
+        occurrenceId: String(r.occurrence_no),
+        taxonName: r.accepted_name,
+        modernLat: typeof r.lat === 'number' ? r.lat : paleoLat,
+        modernLng: typeof r.lng === 'number' ? r.lng : paleoLng,
+        paleoLat,
+        paleoLng,
+        ageMa,
+        formation: r.formation ?? r.early_interval,
       });
+    }
+    return results;
   };
 
   const primary = await runQuery(cleanedName);
   if (primary.length > 0) return primary;
+
+  if (bounds?.allowGenusFallback === false) {
+    return [];
+  }
 
   const genusToken = cleanedName.split(/\s+/)[0] ?? '';
   if (genusToken && genusToken.toLowerCase() !== cleanedName.toLowerCase()) {
@@ -865,7 +920,7 @@ export async function fetchMacrostratInterval(
 /**
  * Fetches reconstructed continental coastlines (GeoJSON) at `ageMa` from GPlates Web Service
  * and converts ALL visible features into separated filled land polygons and coastline strokes
- * for Equirectangular [0..720, 0..360] with antimeridian & polar-cap safety.
+ * for Natural Earth projection [0..720, 0..360] with antimeridian & polar-cap safety.
  */
 export async function fetchGplatesPaleogeography(
   ageMa: number,
@@ -891,10 +946,13 @@ export async function fetchGplatesPaleogeography(
   const landPolygonPaths: string[] = [];
   const coastlinePaths: string[] = [];
 
-  const toSvgCoord = (lng: number, lat: number): [number, number] => [
-    Number((((lng + 180) / 360) * 720).toFixed(1)),
-    Number((((90 - lat) / 180) * 360).toFixed(1)),
-  ];
+  const toSvgCoord = (lng: number, lat: number): [number, number] => projectGeoToSvg(lng, lat);
+
+  const limbEdgeX = (edgeLng: 180 | -180, lat: number): number => {
+    const halfW = MAP_WIDTH / 2;
+    const sign = edgeLng > 0 ? 1 : -1;
+    return Number((halfW + sign * halfW * naturalEarthWidthFactor(lat)).toFixed(1));
+  };
 
   const isTinyRing = (pts: [number, number][]): boolean => {
     let minX = Infinity;
@@ -941,21 +999,64 @@ export async function fetchGplatesPaleogeography(
     }
 
     if (isClosedPolygon && validPts.length >= 3 && hasDatelineJump && Math.abs(avgLat) >= 58) {
-      // Polar cap polygon (e.g., Antarctica / Arctic): stitch along nearest pole to fill cleanly
-      const poleY = avgLat < 0 ? 360 : 0;
-      const chunks: [number, number][][] = [[]];
+      // Polar cap polygon (e.g., Antarctica / Arctic): interpolate dateline crossing & stitch along limb to pole
+      const poleLat = avgLat < 0 ? -90 : 90;
+      const poleY = toSvgY(poleLat);
+      interface PolarPt {
+        readonly x: number;
+        readonly y: number;
+        readonly lat: number;
+        readonly edgeLng: 180 | -180 | null;
+      }
+      const chunks: PolarPt[][] = [[]];
       for (let i = 0; i < validPts.length; i++) {
         if (i > 0 && Math.abs(validPts[i]![0]! - validPts[i - 1]![0]!) > 180) {
-          chunks.push([]);
+          const prev = validPts[i - 1]!;
+          const curr = validPts[i]!;
+          const crossLat = interpolateDatelineCrossingLat(
+            [prev[0]!, prev[1]!],
+            [curr[0]!, curr[1]!],
+          );
+          const exitEdge: 180 | -180 = prev[0]! >= 0 ? 180 : -180;
+          const enterEdge: 180 | -180 = exitEdge === 180 ? -180 : 180;
+          chunks[chunks.length - 1]!.push({
+            x: limbEdgeX(exitEdge, crossLat),
+            y: toSvgY(crossLat),
+            lat: crossLat,
+            edgeLng: exitEdge,
+          });
+          chunks.push([
+            {
+              x: limbEdgeX(enterEdge, crossLat),
+              y: toSvgY(crossLat),
+              lat: crossLat,
+              edgeLng: enterEdge,
+            },
+          ]);
         }
-        chunks[chunks.length - 1]!.push(svgPts[i]!);
+        chunks[chunks.length - 1]!.push({
+          x: svgPts[i]![0],
+          y: svgPts[i]![1],
+          lat: validPts[i]![1]!,
+          edgeLng: null,
+        });
       }
       for (const chunk of chunks) {
         if (chunk.length < 2) continue;
         const first = chunk[0]!;
         const last = chunk[chunk.length - 1]!;
-        const segs = chunk.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x},${y}`);
-        segs.push(`L${last[0]},${poleY} L${first[0]},${poleY} Z`);
+        const segs = chunk.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x},${p.y}`);
+        if (last.edgeLng !== null) {
+          segs.push(`L${limbEdgeX(last.edgeLng, poleLat)},${poleY}`);
+        } else {
+          segs.push(`L${last.x},${poleY}`);
+        }
+        if (first.edgeLng !== null) {
+          segs.push(`L${limbEdgeX(first.edgeLng, poleLat)},${poleY}`);
+        } else {
+          segs.push(`L${first.x},${poleY}`);
+        }
+        segs.push('Z');
         landPolygonPaths.push(segs.join(' '));
       }
       return;

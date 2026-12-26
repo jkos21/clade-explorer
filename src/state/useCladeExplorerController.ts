@@ -927,14 +927,22 @@ export function useCladeExplorerController(): CladeExplorerController {
 
     const cleanName =
       selectedTaxon.scientificName.split('(')[0]?.trim() ?? selectedTaxon.scientificName;
+    const isSpecies = selectedTaxon.rank === 'species';
+    const strat = selectedTaxon.stratigraphy;
 
-    void fetchPbdbPaleoLocalities(cleanName, controller.signal)
+    void fetchPbdbPaleoLocalities(cleanName, controller.signal, {
+      earlyAgeMa: strat?.earlyAgeMa ?? 0,
+      lateAgeMa: strat?.lateAgeMa ?? 0,
+      allowGenusFallback: !isSpecies,
+    })
       .then((records) => {
         if (controller.signal.aborted) return;
-        const tagged = records.slice(0, 40).map((loc) => ({
-          ...loc,
-          cladeId: selectedTaxon.id,
-        }));
+        const lowerClean = cleanName.toLowerCase();
+        const tagged = records.slice(0, 40).map((loc) =>
+          !isSpecies || loc.taxonName.trim().toLowerCase() === lowerClean
+            ? { ...loc, cladeId: selectedTaxon.id }
+            : loc,
+        );
         setFocalPbdbLocalities(tagged);
         setTopologyRevision((rev) => rev + 1);
       })
@@ -950,7 +958,14 @@ export function useCladeExplorerController(): CladeExplorerController {
     return () => {
       controller.abort();
     };
-  }, [isAtlasOpen, selectedTaxon.id, selectedTaxon.scientificName]);
+  }, [
+    isAtlasOpen,
+    selectedTaxon.id,
+    selectedTaxon.rank,
+    selectedTaxon.scientificName,
+    selectedTaxon.stratigraphy?.earlyAgeMa,
+    selectedTaxon.stratigraphy?.lateAgeMa,
+  ]);
 
   // Auto-sync GPlates coastlines, PBDB horizon occurrences & Macrostrat ICS metadata on scrub
   useEffect(() => {
@@ -1536,14 +1551,22 @@ export function useCladeExplorerController(): CladeExplorerController {
 
     const cleanName =
       selectedTaxon.scientificName.split('(')[0]?.trim() ?? selectedTaxon.scientificName;
+    const isSpecies = selectedTaxon.rank === 'species';
+    const strat = selectedTaxon.stratigraphy;
 
-    void fetchPbdbPaleoLocalities(cleanName, controller.signal)
+    void fetchPbdbPaleoLocalities(cleanName, controller.signal, {
+      earlyAgeMa: strat?.earlyAgeMa ?? 0,
+      lateAgeMa: strat?.lateAgeMa ?? 0,
+      allowGenusFallback: !isSpecies,
+    })
       .then((records) => {
         if (controller.signal.aborted) return;
-        const tagged = records.slice(0, 40).map((loc) => ({
-          ...loc,
-          cladeId: selectedTaxon.id,
-        }));
+        const lowerClean = cleanName.toLowerCase();
+        const tagged = records.slice(0, 40).map((loc) =>
+          !isSpecies || loc.taxonName.trim().toLowerCase() === lowerClean
+            ? { ...loc, cladeId: selectedTaxon.id }
+            : loc,
+        );
         setFocalPbdbLocalities(tagged);
         setTopologyRevision((rev) => rev + 1);
       })
@@ -1555,7 +1578,13 @@ export function useCladeExplorerController(): CladeExplorerController {
           setIsLoadingPbdb(false);
         }
       });
-  }, [selectedTaxon.id, selectedTaxon.scientificName]);
+  }, [
+    selectedTaxon.id,
+    selectedTaxon.rank,
+    selectedTaxon.scientificName,
+    selectedTaxon.stratigraphy?.earlyAgeMa,
+    selectedTaxon.stratigraphy?.lateAgeMa,
+  ]);
 
   const fetchGplatesCoastlinesForAge = useCallback(() => {
     gplatesAbortRef.current?.abort();

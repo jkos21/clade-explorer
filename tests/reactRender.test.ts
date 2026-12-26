@@ -527,4 +527,41 @@ describe('PaleoMapSheet dynamic 2D atlas SSR rendering', () => {
     assert.ok(exploreHtml.includes('data-testid="timelapse_open_paleomap_button"'));
     assert.ok(exploreHtml.includes('data-testid="selected_taxon_overview_banner"'));
   });
+
+  test('crashDiagnostics round-trips Unicode Base64 payload and AppErrorBoundary renders copyable report UI', async () => {
+    const {
+      CRASH_REPORT_PREFIX,
+      captureCrashReport,
+      decodeCrashReportBase64,
+      recordDiagnosticBreadcrumb,
+    } = await import('../src/services/crashDiagnostics.ts');
+
+    recordDiagnosticBreadcrumb('paleomap_zoom', { from: 1, to: 1.5, ageMa: 27.9 });
+    const captured = captureCrashReport(
+      new TypeError('Failed on 27.9 Ma — 🗺️ 0.8°S → 29.6°E'),
+      { source: 'error-boundary', componentStack: '\n    in PaleoMapSheet' },
+    );
+
+    assert.ok(captured.encoded.startsWith(CRASH_REPORT_PREFIX));
+    const decoded = decodeCrashReportBase64(captured.encoded);
+    assert.ok(decoded);
+    assert.equal(decoded.v, 1);
+    assert.equal(decoded.name, 'TypeError');
+    assert.equal(decoded.message, 'Failed on 27.9 Ma — 🗺️ 0.8°S → 29.6°E');
+    assert.equal(decoded.componentStack, '\n    in PaleoMapSheet');
+    assert.ok(decoded.breadcrumbs.some((b) => b.event === 'paleomap_zoom'));
+    assert.equal(decodeCrashReportBase64('INVALID_DATA'), null);
+
+    const boundary = new AppErrorBoundary({ children: null });
+    const derived = AppErrorBoundary.getDerivedStateFromError(
+      new Error('Zoom crash test — 🗺️'),
+    );
+    boundary.state = { ...boundary.state, ...derived };
+    const fallbackHtml = renderToStaticMarkup(boundary.render() as ReturnType<typeof createElement>);
+
+    assert.ok(fallbackHtml.includes('data-testid="copy_crash_report_button"'));
+    assert.ok(fallbackHtml.includes('data-testid="crash_report_base64_output"'));
+    assert.ok(fallbackHtml.includes('data-testid="recover_close_sheet_button"'));
+    assert.ok(fallbackHtml.includes(CRASH_REPORT_PREFIX));
+  });
 });
