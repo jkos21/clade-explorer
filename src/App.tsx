@@ -39,7 +39,9 @@ export function App(): ReactElement {
     if (
       target &&
       typeof target.closest === 'function' &&
-      target.closest('input, textarea, select, [data-section="sisters"]')
+      target.closest(
+        'input, textarea, select, dialog, [data-section="sisters"], [data-gesture-ignore-pull="true"]',
+      )
     ) {
       pullStateRef.current.active = false;
       return;

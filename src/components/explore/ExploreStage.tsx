@@ -1,5 +1,6 @@
 import type { ReactElement, ReactNode } from 'react';
 import type { AncestryStep, TaxonNode } from '../../domain/contracts.ts';
+import { taxonomyDatabase } from '../../domain/taxonomyDatabase.ts';
 import { SpatialCrossroadsView } from './SpatialCrossroadsView.tsx';
 import { SpeciesSpotlightCard } from './SpeciesSpotlightCard.tsx';
 
@@ -77,6 +78,10 @@ export function ExploreStage(props: ExploreStageProps): ReactElement {
         onOpenPaleoMapSheet={onOpenPaleoMapSheet}
         onOpenAboutSheet={onOpenAboutSheet}
         onSelectRandomTaxon={onSelectRandomTaxon}
+        onSelectTaxon={(taxonId) => {
+          const node = taxonomyDatabase.getTaxonById(taxonId);
+          if (node) onSelectTaxon(node);
+        }}
       />
 
       {journeyBanner ? (

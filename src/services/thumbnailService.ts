@@ -345,9 +345,29 @@ function persistThumbnailsToStorage(): void {
 
 loadPersistedThumbnails();
 
+const thumbnailCacheResetListeners = new Set<() => void>();
+
+/**
+ * Registers a callback invoked whenever `clearThumbnailCache()` runs so sibling
+ * media caches (such as `taxonGalleryService`) clear together without circular imports.
+ */
+export function registerThumbnailCacheResetListener(listener: () => void): () => void {
+  thumbnailCacheResetListeners.add(listener);
+  return () => {
+    thumbnailCacheResetListeners.delete(listener);
+  };
+}
+
 export function clearThumbnailCache(): void {
   thumbnailMemoryCache.clear();
   pendingThumbnailPromises.clear();
+  for (const listener of thumbnailCacheResetListeners) {
+    try {
+      listener();
+    } catch {
+      // Non-fatal listener error during cache clear
+    }
+  }
   try {
     if (typeof localStorage !== 'undefined') {
       localStorage.removeItem(LEGACY_STORAGE_KEY_THUMBNAILS_V1);
