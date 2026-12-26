@@ -742,5 +742,35 @@ describe('PaleoMapSheet dynamic 2D atlas SSR rendering', () => {
     assert.ok(lightboxHtml.includes('1 / 2'));
     assert.ok(lightboxHtml.includes('data-testid="lightbox_explore_representative_button"'));
     assert.ok(lightboxHtml.includes('CC0 1.0 Public Domain'));
+
+    // Zoomed initial state locks track scrolling, applies transform, and shows reset badge
+    const zoomedLightboxHtml = renderToStaticMarkup(
+      createElement(TaxonImageLightboxDialog, {
+        taxon: dinosauria,
+        slides: [
+          {
+            id: 'slide-1',
+            imageUrl: '/images/taxa/tyrannosaurus-rex.webp',
+            source: 'EditorialReconstruction',
+            license: 'CC0 1.0 Public Domain',
+            attribution: 'Clade Explorer Paleoart',
+          },
+          {
+            id: 'slide-2',
+            imageUrl: '/images/taxa/archaeopteryx-lithographica.webp',
+            source: 'EditorialReconstruction',
+            license: 'CC0 1.0 Public Domain',
+            attribution: 'Clade Explorer Paleoart',
+          },
+        ],
+        initialIndex: 0,
+        initialZoom: 2.4,
+        onDismiss: noop,
+      }),
+    );
+
+    assert.ok(zoomedLightboxHtml.includes('is-zoom-locked'));
+    assert.ok(zoomedLightboxHtml.includes('translate3d(0px, 0px, 0) scale(2.4)'));
+    assert.ok(zoomedLightboxHtml.includes('2.4× ↺'));
   });
 });

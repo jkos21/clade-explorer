@@ -3,6 +3,12 @@ import { afterEach, beforeEach, describe, test } from 'node:test';
 import { SEED_TAXA_BY_ID } from '../src/data/seedTaxa/index.ts';
 import { taxonomyDatabase } from '../src/domain/taxonomyDatabase.ts';
 import {
+  clampImagePan,
+  clampImageZoom,
+  computeFocalZoomTransform,
+  MAX_IMAGE_ZOOM,
+} from '../src/domain/imageZoomGeometry.ts';
+import {
   clearScientificCache,
   getProvenanceLedger,
 } from '../src/services/scientificApiClient.ts';
@@ -396,5 +402,62 @@ describe('fetchTaxonGallery online enrichment & safety guards', () => {
     );
     assert.equal(slides[0]!.imageUrl, trex.media?.imageUrl ?? trex.imageUrl);
     assert.ok(slides.some((s) => s.imageUrl.includes('Sue_TRex_FMNH_2019.jpg')));
+  });
+});
+
+describe('imageZoomGeometry focal-point pinch zoom and pan clamping', () => {
+  test('clampImageZoom enforces [1, MAX_IMAGE_ZOOM] and handles invalid inputs', () => {
+    assert.equal(clampImageZoom(0.4), 1);
+    assert.equal(clampImageZoom(1), 1);
+    assert.equal(clampImageZoom(2.3456), 2.346);
+    assert.equal(clampImageZoom(99), MAX_IMAGE_ZOOM);
+    assert.equal(clampImageZoom(Number.NaN), 1);
+    assert.equal(clampImageZoom(Number.POSITIVE_INFINITY), 1);
+  });
+
+  test('clampImagePan recenters at 1x and bounds pan for both full-bleed and letterboxed images', () => {
+    assert.deepEqual(clampImagePan(120, -80, 1, 400, 300, 400, 600), { panX: 0, panY: 0 });
+    // At 2x zoom: base 400x300 in 400x600 viewport -> maxPanX = 200, maxPanY = 150
+    assert.deepEqual(clampImagePan(350, -350, 2, 400, 300, 400, 600), {
+      panX: 200,
+      panY: -150,
+    });
+    // At 3x zoom: base 400x300 -> 1200x900 in 400x600 -> maxPanX = 400, maxPanY = 300
+    assert.deepEqual(clampImagePan(-500, 500, 3, 400, 300, 400, 600), {
+      panX: -400,
+      panY: 300,
+    });
+  });
+
+  test('computeFocalZoomTransform keeps the pinched point stationary and resets at 1x', () => {
+    // Focal point at (+50, -40) from center while zooming 1x -> 2x shifts pan to (-50, +40)
+    const zoomedIn = computeFocalZoomTransform({
+      currentZoom: 1,
+      currentPanX: 0,
+      currentPanY: 0,
+      nextZoomRaw: 2,
+      focalOffsetX: 50,
+      focalOffsetY: -40,
+      baseWidth: 800,
+      baseHeight: 600,
+      viewportWidth: 800,
+      viewportHeight: 600,
+    });
+    assert.deepEqual(zoomedIn, { zoom: 2, panX: -50, panY: 40 });
+
+    // Pinching back down to 1x resets cleanly to origin
+    const reset = computeFocalZoomTransform({
+      currentZoom: zoomedIn.zoom,
+      currentPanX: zoomedIn.panX,
+      currentPanY: zoomedIn.panY,
+      nextZoomRaw: 0.85,
+      focalOffsetX: 50,
+      focalOffsetY: -40,
+      baseWidth: 800,
+      baseHeight: 600,
+      viewportWidth: 800,
+      viewportHeight: 600,
+    });
+    assert.deepEqual(reset, { zoom: 1, panX: 0, panY: 0 });
   });
 });
