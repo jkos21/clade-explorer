@@ -371,25 +371,70 @@ function clampAgeMa(age: number): number {
   return clamped < 1 ? Number(clamped.toFixed(2)) : Number(clamped.toFixed(1));
 }
 
+function unitTokenToAgeMa(num: number, rawUnit: string): number {
+  const unit = rawUnit.trim().toLowerCase();
+  if (unit.startsWith('billion') || unit === 'bya' || unit === 'ga') {
+    return num * 1000;
+  }
+  if (unit.startsWith('thousand') || unit === 'kya' || unit === 'ka') {
+    return num * 0.001;
+  }
+  if (unit === 'bce' || unit === 'bc') {
+    return (num + 2000) * 0.000001;
+  }
+  if (unit === 'bp' || unit.startsWith('year') || unit === 'ya') {
+    return num * 0.000001;
+  }
+  // Default / 'million...' / 'mya' / 'ma'
+  return num;
+}
+
+function clampParsedAgeMa(rawAgeMa: number): number {
+  const clamped = clampAgeMa(rawAgeMa);
+  if (clamped === 0 && rawAgeMa >= 0.001) {
+    return 0.01;
+  }
+  return clamped;
+}
+
 function parseAgesFromText(rawText: string): [number, number] | null {
   const text = rawText.trim();
   if (!text) return null;
 
   const lower = text.toLowerCase();
-  const matches = [...text.matchAll(/(\d[\d,]*(?:\.\d+)?)/g)];
-  if (matches.length === 0) return null;
+  const tokenRegex =
+    /(\d[\d,]*(?:\.\d+)?)\s*(billion\s+years?(?:\s+ago)?|bya|ga|million\s+years?(?:\s+ago)?|mya|ma|thousand\s+years?(?:\s+ago)?|kya|ka|bce|bc|bp|years?\s+ago|ya)?\b/gi;
+  const rawTokens: { num: number; unit: string }[] = [];
+  for (const m of text.matchAll(tokenRegex)) {
+    const num = Number((m[1] ?? '').replace(/,/g, ''));
+    if (!Number.isFinite(num) || num < 0) continue;
+    rawTokens.push({ num, unit: (m[2] ?? '').trim().toLowerCase() });
+  }
+  if (rawTokens.length === 0) return null;
 
-  const scaleFactor =
-    lower.includes('bya') || /\bga\b/.test(lower)
-      ? 1000
-      : lower.includes('years ago') || /\bya\b/.test(lower)
-        ? 0.000001
-        : lower.includes('ka') || lower.includes('kya')
-          ? 0.001
-          : 1;
+  // Inherit unit from the next token (e.g. "3.9 – 2.9 Million Years Ago") or fallback unit in string
+  let fallbackUnit = '';
+  for (let i = rawTokens.length - 1; i >= 0; i--) {
+    if (rawTokens[i]!.unit) {
+      fallbackUnit = rawTokens[i]!.unit;
+      break;
+    }
+  }
 
-  const values = matches
-    .map((m) => Number((m[1] ?? '').replace(/,/g, '')) * scaleFactor)
+  const values = rawTokens
+    .map((tok, idx) => {
+      let unit = tok.unit;
+      if (!unit) {
+        for (let j = idx + 1; j < rawTokens.length; j++) {
+          if (rawTokens[j]!.unit) {
+            unit = rawTokens[j]!.unit;
+            break;
+          }
+        }
+      }
+      if (!unit) unit = fallbackUnit;
+      return unitTokenToAgeMa(tok.num, unit);
+    })
     .filter((v) => Number.isFinite(v) && v >= 0 && v <= MAX_AGE_MA);
 
   if (values.length === 0) return null;
@@ -399,9 +444,9 @@ function parseAgesFromText(rawText: string): [number, number] | null {
     lower.includes('extant') ||
     lower.includes('living');
 
-  const first = clampAgeMa(values[0] ?? 0);
+  const first = clampParsedAgeMa(values[0] ?? 0);
   if (values.length >= 2) {
-    const second = clampAgeMa(values[1] ?? first);
+    const second = clampParsedAgeMa(values[1] ?? first);
     const early = Math.max(first, second);
     const late = hasPresent ? 0 : Math.min(first, second);
     return [early, late];

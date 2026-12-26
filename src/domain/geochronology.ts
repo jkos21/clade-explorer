@@ -153,7 +153,7 @@ export function getTaxonTemporalStatus(node: CladeNode, ctx: TemporalContext): T
       label: `Did not exist yet at ${horizonMa} Ma (originated at ${fad} Ma)`,
     };
   }
-  if (horizonMa < lad || (horizonMa === 0 && node.extinct && lad === 0)) {
+  if (horizonMa < lad || (horizonMa <= 0 && node.extinct)) {
     return {
       status: 'extinct',
       shortBadge: '† EXT',

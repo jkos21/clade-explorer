@@ -113,10 +113,13 @@ describe('getTaxonTemporalStatus', () => {
     assert.equal(getTaxonTemporalStatus(rex, { periodFilter: 'all', scrubbedAgeMa: 10 }).status, 'extinct');
   });
 
-  test('extant modern taxa are LIVE at 0 Ma; extinct taxa with LAD 0 are not', () => {
+  test('extant modern taxa are LIVE at 0 Ma; extinct taxa are always EXT at 0 Ma', () => {
     assert.equal(getTaxonTemporalStatus(sapiens, { periodFilter: 'all', scrubbedAgeMa: 0 }).status, 'extant');
     const recentlyExtinct = makeNode('dodo', { extinct: true, stratigraphy: { earlyAgeMa: 1, lateAgeMa: 0 } });
     assert.equal(getTaxonTemporalStatus(recentlyExtinct, { periodFilter: 'all', scrubbedAgeMa: 0 }).status, 'extinct');
+    const zeroLadExtinct = makeNode('megatherium', { extinct: true, stratigraphy: { earlyAgeMa: 5, lateAgeMa: 0.01 } });
+    assert.equal(getTaxonTemporalStatus(zeroLadExtinct, { periodFilter: 'all', scrubbedAgeMa: 0 }).status, 'extinct');
+    assert.equal(getTaxonTemporalStatus(zeroLadExtinct, { periodFilter: 'all', scrubbedAgeMa: 0 }).shortBadge, '† EXT');
   });
 
   test('short badges match AGENTS.md contract', () => {
