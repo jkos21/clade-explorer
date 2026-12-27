@@ -7,6 +7,7 @@ import {
   clampImageZoom,
   computeFocalZoomTransform,
   MAX_IMAGE_ZOOM,
+  shouldHandleLightboxWheelZoom,
 } from '../src/domain/imageZoomGeometry.ts';
 import {
   clearScientificCache,
@@ -459,5 +460,77 @@ describe('imageZoomGeometry focal-point pinch zoom and pan clamping', () => {
       viewportHeight: 600,
     });
     assert.deepEqual(reset, { zoom: 1, panX: 0, panY: 0 });
+  });
+
+  test('shouldHandleLightboxWheelZoom allows horizontal swipes at 1x and captures wheel while zoomed or pinching', () => {
+    // Trackpad pinch (ctrlKey / metaKey) always zooms when deltaY is non-zero
+    assert.equal(
+      shouldHandleLightboxWheelZoom({
+        deltaX: 12,
+        deltaY: -4,
+        ctrlKey: true,
+        metaKey: false,
+        currentZoom: 1,
+      }),
+      true,
+    );
+    assert.equal(
+      shouldHandleLightboxWheelZoom({
+        deltaX: 0,
+        deltaY: 0,
+        ctrlKey: true,
+        metaKey: false,
+        currentZoom: 1,
+      }),
+      false,
+    );
+
+    // Horizontal two-finger trackpad swipe at 1x passes through to scroll-snap carousel
+    assert.equal(
+      shouldHandleLightboxWheelZoom({
+        deltaX: 60,
+        deltaY: -2,
+        ctrlKey: false,
+        metaKey: false,
+        currentZoom: 1,
+      }),
+      false,
+    );
+
+    // Sub-threshold vertical trackpad jitter at 1x does not zoom-lock
+    assert.equal(
+      shouldHandleLightboxWheelZoom({
+        deltaX: 0,
+        deltaY: 2.5,
+        ctrlKey: false,
+        metaKey: false,
+        currentZoom: 1,
+      }),
+      false,
+    );
+
+    // Deliberate vertical wheel delta at 1x zooms the image
+    assert.equal(
+      shouldHandleLightboxWheelZoom({
+        deltaX: 0,
+        deltaY: -12,
+        ctrlKey: false,
+        metaKey: false,
+        currentZoom: 1,
+      }),
+      true,
+    );
+
+    // While zoomed in (> 1.01), capture all wheel events so track does not scroll sideways
+    assert.equal(
+      shouldHandleLightboxWheelZoom({
+        deltaX: 40,
+        deltaY: 0,
+        ctrlKey: false,
+        metaKey: false,
+        currentZoom: 2,
+      }),
+      true,
+    );
   });
 });

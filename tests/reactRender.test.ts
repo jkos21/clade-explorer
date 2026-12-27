@@ -742,6 +742,9 @@ describe('PaleoMapSheet dynamic 2D atlas SSR rendering', () => {
     assert.ok(lightboxHtml.includes('1 / 2'));
     assert.ok(lightboxHtml.includes('data-testid="lightbox_explore_representative_button"'));
     assert.ok(lightboxHtml.includes('CC0 1.0 Public Domain'));
+    assert.ok(lightboxHtml.includes('taxon-lightbox-nav-layer"'));
+    assert.ok(!lightboxHtml.includes('taxon-lightbox-nav-layer is-hidden'));
+    assert.ok(lightboxHtml.includes('data-testid="lightbox_next_button"'));
 
     // Zoomed initial state locks track scrolling, applies transform, and shows reset badge
     const zoomedLightboxHtml = renderToStaticMarkup(
@@ -770,6 +773,7 @@ describe('PaleoMapSheet dynamic 2D atlas SSR rendering', () => {
     );
 
     assert.ok(zoomedLightboxHtml.includes('is-zoom-locked'));
+    assert.ok(zoomedLightboxHtml.includes('taxon-lightbox-nav-layer is-hidden'));
     assert.ok(zoomedLightboxHtml.includes('translate3d(0px, 0px, 0) scale(2.4)'));
     assert.ok(zoomedLightboxHtml.includes('2.4× ↺'));
   });

@@ -16,6 +16,7 @@ import {
   computeFocalZoomTransform,
   MAX_IMAGE_ZOOM,
   MIN_IMAGE_ZOOM,
+  shouldHandleLightboxWheelZoom,
   SNAP_RESET_ZOOM_THRESHOLD,
   type ImageZoomTransform,
 } from '../../domain/imageZoomGeometry.ts';
@@ -146,6 +147,22 @@ function clampIndex(index: number, length: number): number {
   return Math.max(0, Math.min(index, length - 1));
 }
 
+function scrollTrackInstantly(track: HTMLElement, targetLeft: number): void {
+  const maxLeft = Math.max(0, track.scrollWidth - track.clientWidth);
+  const clampedLeft = Math.max(0, Math.min(targetLeft, maxLeft));
+  const prevBehavior = track.style.scrollBehavior;
+  track.style.scrollBehavior = 'auto';
+  track.scrollLeft = clampedLeft;
+  if (Math.abs(track.scrollLeft - clampedLeft) > 1 && typeof track.scrollTo === 'function') {
+    try {
+      track.scrollTo({ left: clampedLeft, behavior: 'instant' });
+    } catch {
+      track.scrollLeft = clampedLeft;
+    }
+  }
+  track.style.scrollBehavior = prevBehavior;
+}
+
 function formatZoomBadgeLabel(zoom: number): string {
   const rounded = Math.round(zoom * 10) / 10;
   const text = Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
@@ -175,6 +192,12 @@ export function TaxonImageLightboxDialog(
   const rafRef = useRef<number | null>(null);
   const settleTimerRef = useRef<number | null>(null);
   const pendingTargetRef = useRef<number | null>(null);
+  const pendingStartedAtRef = useRef<number>(0);
+  const isProgrammaticInstantJumpRef = useRef<boolean>(false);
+  const onDismissRef = useRef(onDismiss);
+  onDismissRef.current = onDismiss;
+  const onActiveIndexChangeRef = useRef(onActiveIndexChange);
+  onActiveIndexChangeRef.current = onActiveIndexChange;
 
   const safeInitialIndex = clampIndex(initialIndex, slides.length);
   const safeInitialZoom = clampImageZoom(initialZoom);
@@ -276,20 +299,39 @@ export function TaxonImageLightboxDialog(
   );
 
   const resetZoom = useCallback((): void => {
+    pinchRef.current = null;
+    panTouchRef.current = null;
+    mousePanRef.current = null;
     zoomTransformRef.current = RESET_TRANSFORM;
     setZoomTransform(RESET_TRANSFORM);
     setIsGestureActive(false);
+    const track = trackRef.current;
+    if (track && track.clientWidth > 0) {
+      const targetLeft = activeIndexRef.current * track.clientWidth;
+      if (Math.abs(track.scrollLeft - targetLeft) > 2) {
+        isProgrammaticInstantJumpRef.current = true;
+        scrollTrackInstantly(track, targetLeft);
+        if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+          window.requestAnimationFrame(() => {
+            isProgrammaticInstantJumpRef.current = false;
+          });
+        } else {
+          isProgrammaticInstantJumpRef.current = false;
+        }
+      }
+    }
   }, []);
 
   const commitActiveIndex = useCallback(
     (nextIdx: number, announce: boolean): void => {
       const clamped = clampIndex(nextIdx, slides.length);
       const changed = clamped !== activeIndexRef.current;
+      activeIndexRef.current = clamped;
       setActiveIndex((prev) => (prev === clamped ? prev : clamped));
       if (changed) {
         resetZoom();
       }
-      onActiveIndexChange?.(clamped);
+      onActiveIndexChangeRef.current?.(clamped);
       if (announce && lastSettledIndexRef.current !== clamped) {
         lastSettledIndexRef.current = clamped;
         const slide = slides[clamped];
@@ -299,10 +341,11 @@ export function TaxonImageLightboxDialog(
         setStatusMessage(`Image ${clamped + 1} of ${slides.length}${repLabel}`);
       }
     },
-    [onActiveIndexChange, resetZoom, slides],
+    [resetZoom, slides],
   );
 
-  // Open native modal dialog + light-dismiss fallback for browsers lacking `closedby`
+  // Open native modal dialog + light-dismiss fallback for browsers lacking `closedby`.
+  // Kept strictly mount/unmount-only so parent re-renders never close() and reopen() the dialog.
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
@@ -314,6 +357,32 @@ export function TaxonImageLightboxDialog(
         // Ignore in SSR or unsupported DOM
       }
     }
+
+    // Align scroll-snap track synchronously after showModal() so initialIndex > 0 never animates from 0.
+    let alignRafId: number | null = null;
+    let clearJumpRafId: number | null = null;
+    const alignInitialTrack = (): void => {
+      const track = trackRef.current;
+      if (!track || safeInitialIndex === 0) return;
+      if (track.clientWidth > 0) {
+        isProgrammaticInstantJumpRef.current = true;
+        scrollTrackInstantly(track, safeInitialIndex * track.clientWidth);
+        if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+          clearJumpRafId = window.requestAnimationFrame(() => {
+            clearJumpRafId = null;
+            isProgrammaticInstantJumpRef.current = false;
+          });
+        } else {
+          isProgrammaticInstantJumpRef.current = false;
+        }
+      } else if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+        alignRafId = window.requestAnimationFrame(() => {
+          alignRafId = null;
+          alignInitialTrack();
+        });
+      }
+    };
+    alignInitialTrack();
 
     let pressedOutside = false;
     const isOutside = (e: PointerEvent): boolean => {
@@ -330,9 +399,14 @@ export function TaxonImageLightboxDialog(
     };
     const handlePointerUp = (e: PointerEvent): void => {
       if (pressedOutside && isOutside(e)) {
-        onDismiss();
+        onDismissRef.current();
       }
       pressedOutside = false;
+    };
+    const handleDialogMultiTouchMove = (e: TouchEvent): void => {
+      if (e.touches.length >= 2 && e.cancelable) {
+        e.preventDefault();
+      }
     };
 
     const hasNativeClosedBy =
@@ -343,15 +417,24 @@ export function TaxonImageLightboxDialog(
       dialog.addEventListener('pointerdown', handlePointerDown);
       dialog.addEventListener('pointerup', handlePointerUp);
     }
+    dialog.addEventListener('touchmove', handleDialogMultiTouchMove, { passive: false });
 
     return () => {
+      if (alignRafId !== null && typeof window !== 'undefined') {
+        window.cancelAnimationFrame(alignRafId);
+      }
+      if (clearJumpRafId !== null && typeof window !== 'undefined') {
+        window.cancelAnimationFrame(clearJumpRafId);
+      }
       dialog.removeEventListener('pointerdown', handlePointerDown);
       dialog.removeEventListener('pointerup', handlePointerUp);
+      dialog.removeEventListener('touchmove', handleDialogMultiTouchMove);
       if (dialog.open && typeof dialog.close === 'function') {
         dialog.close();
       }
     };
-  }, [onDismiss]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Prevent browser viewport pinch-zoom everywhere inside the dialog (iOS Safari + Android + trackpad)
   useEffect(() => {
@@ -468,11 +551,21 @@ export function TaxonImageLightboxDialog(
           tapCandidateRef.current.travel = Math.max(tapCandidateRef.current.travel, dist);
         }
 
-        const pan = panTouchRef.current;
         const curZoom = zoomTransformRef.current.zoom;
-        if (pan && curZoom > 1.01) {
+        if (curZoom > 1.01) {
           if (e.cancelable) {
             e.preventDefault();
+          }
+          let pan = panTouchRef.current;
+          if (!pan) {
+            pan = {
+              startX: t.clientX,
+              startY: t.clientY,
+              startPanX: zoomTransformRef.current.panX,
+              startPanY: zoomTransformRef.current.panY,
+            };
+            panTouchRef.current = pan;
+            setIsGestureActive(true);
           }
           const dx = t.clientX - pan.startX;
           const dy = t.clientY - pan.startY;
@@ -512,6 +605,9 @@ export function TaxonImageLightboxDialog(
             startPanY: zoomTransformRef.current.panY,
           };
           setIsGestureActive(true);
+        } else {
+          panTouchRef.current = null;
+          setIsGestureActive(false);
         }
         return;
       }
@@ -552,13 +648,35 @@ export function TaxonImageLightboxDialog(
     };
 
     const handleWheel = (e: WheelEvent): void => {
+      const shouldZoom = shouldHandleLightboxWheelZoom({
+        deltaX: e.deltaX,
+        deltaY: e.deltaY,
+        ctrlKey: e.ctrlKey,
+        metaKey: e.metaKey,
+        currentZoom: zoomTransformRef.current.zoom,
+      });
+      if (!shouldZoom) {
+        return;
+      }
       if (e.cancelable) {
         e.preventDefault();
       }
-      const factor = Math.exp(-e.deltaY * 0.0035);
+      const sensitivity = e.ctrlKey ? 0.01 : 0.0035;
+      const factor = Math.exp(-e.deltaY * sensitivity);
       const rawNext = zoomTransformRef.current.zoom * factor;
       const target = rawNext < 1.02 ? 1 : rawNext;
       applyZoomAtClientPoint(target, e.clientX, e.clientY);
+    };
+
+    const handleWindowGestureClear = (e: Event): void => {
+      if (e.type === 'touchend' || e.type === 'touchcancel') {
+        const te = e as TouchEvent;
+        if (te.touches && te.touches.length > 0) return;
+      }
+      pinchRef.current = null;
+      panTouchRef.current = null;
+      mousePanRef.current = null;
+      setIsGestureActive(false);
     };
 
     dialog.addEventListener('gesturestart', preventWebkitGesture, { passive: false });
@@ -568,6 +686,9 @@ export function TaxonImageLightboxDialog(
     stage.addEventListener('touchend', handleTouchEnd, { passive: false });
     stage.addEventListener('touchcancel', handleTouchEnd, { passive: false });
     stage.addEventListener('wheel', handleWheel, { passive: false });
+    window.addEventListener('touchend', handleWindowGestureClear, { passive: true });
+    window.addEventListener('touchcancel', handleWindowGestureClear, { passive: true });
+    window.addEventListener('blur', handleWindowGestureClear);
 
     return () => {
       dialog.removeEventListener('gesturestart', preventWebkitGesture);
@@ -577,18 +698,43 @@ export function TaxonImageLightboxDialog(
       stage.removeEventListener('touchend', handleTouchEnd);
       stage.removeEventListener('touchcancel', handleTouchEnd);
       stage.removeEventListener('wheel', handleWheel);
+      window.removeEventListener('touchend', handleWindowGestureClear);
+      window.removeEventListener('touchcancel', handleWindowGestureClear);
+      window.removeEventListener('blur', handleWindowGestureClear);
     };
   }, [applyZoomAtClientPoint, getStageMetrics]);
 
-  // Position scroll-snap track to `initialIndex` immediately on mount
+  // Keep the scroll-snap track aligned with activeIndex across viewport resizes
   useEffect(() => {
     const track = trackRef.current;
-    if (!track || safeInitialIndex === 0) return;
-    const width = track.clientWidth;
-    if (width > 0) {
-      track.scrollTo({ left: safeInitialIndex * width, behavior: 'auto' });
-    }
-  }, [safeInitialIndex]);
+    if (!track || !hasMultipleSlides) return;
+
+    let lastWidth = track.clientWidth;
+    const realignOnResize = (): void => {
+      const nextWidth = track.clientWidth;
+      if (nextWidth <= 0 || nextWidth === lastWidth) return;
+      lastWidth = nextWidth;
+      isProgrammaticInstantJumpRef.current = true;
+      scrollTrackInstantly(track, activeIndexRef.current * nextWidth);
+      if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+        window.requestAnimationFrame(() => {
+          isProgrammaticInstantJumpRef.current = false;
+        });
+      } else {
+        isProgrammaticInstantJumpRef.current = false;
+      }
+    };
+
+    const resizeObserver =
+      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(realignOnResize) : null;
+    resizeObserver?.observe(track);
+    window.addEventListener('resize', realignOnResize);
+
+    return () => {
+      resizeObserver?.disconnect();
+      window.removeEventListener('resize', realignOnResize);
+    };
+  }, [hasMultipleSlides]);
 
   // Manage focus handoff when a boundary button becomes disabled
   useEffect(() => {
@@ -612,29 +758,63 @@ export function TaxonImageLightboxDialog(
   const scrollToSlide = useCallback(
     (targetIdx: number): void => {
       const clamped = clampIndex(targetIdx, slides.length);
-      pendingTargetRef.current = clamped;
-      commitActiveIndex(clamped, false);
+      if (zoomTransformRef.current.zoom > 1.01 || isGestureActive) {
+        resetZoom();
+      }
+
+      if (settleTimerRef.current !== null && typeof window !== 'undefined') {
+        window.clearTimeout(settleTimerRef.current);
+        settleTimerRef.current = null;
+      }
 
       const track = trackRef.current;
       if (!track || track.clientWidth <= 0) {
         pendingTargetRef.current = null;
+        commitActiveIndex(clamped, true);
         return;
       }
-      const targetLeft = clamped * track.clientWidth;
-      if (Math.abs(track.scrollLeft - targetLeft) < 2) {
-        pendingTargetRef.current = null;
-        return;
-      }
+
+      const maxLeft = Math.max(0, track.scrollWidth - track.clientWidth);
+      const targetLeft = Math.max(0, Math.min(clamped * track.clientWidth, maxLeft));
       const prefersReduced =
         typeof window !== 'undefined' &&
         typeof window.matchMedia === 'function' &&
         window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+      if (prefersReduced || Math.abs(track.scrollLeft - targetLeft) < 2) {
+        pendingTargetRef.current = null;
+        isProgrammaticInstantJumpRef.current = true;
+        scrollTrackInstantly(track, targetLeft);
+        if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+          window.requestAnimationFrame(() => {
+            isProgrammaticInstantJumpRef.current = false;
+          });
+        } else {
+          isProgrammaticInstantJumpRef.current = false;
+        }
+        commitActiveIndex(clamped, true);
+        return;
+      }
+
+      pendingTargetRef.current = clamped;
+      pendingStartedAtRef.current = Date.now();
+      commitActiveIndex(clamped, false);
       track.scrollTo({
         left: targetLeft,
-        behavior: prefersReduced ? 'auto' : 'smooth',
+        behavior: 'smooth',
       });
+
+      if (typeof window !== 'undefined') {
+        settleTimerRef.current = window.setTimeout(() => {
+          settleTimerRef.current = null;
+          if (zoomTransformRef.current.zoom > 1.01) return;
+          const settledIdx = computeNearestSlideIndex();
+          pendingTargetRef.current = null;
+          commitActiveIndex(settledIdx, true);
+        }, 480);
+      }
     },
-    [commitActiveIndex, slides.length],
+    [commitActiveIndex, computeNearestSlideIndex, isGestureActive, resetZoom, slides.length],
   );
 
   // Sync scroll-snap events (`scrollend` with debounced `scroll` fallback)
@@ -643,21 +823,38 @@ export function TaxonImageLightboxDialog(
     if (!track || !hasMultipleSlides) return;
 
     const handleSettled = (): void => {
-      if (zoomTransformRef.current.zoom > 1.01) return;
+      if (isProgrammaticInstantJumpRef.current) return;
       const settledIdx = computeNearestSlideIndex();
+      if (
+        pendingTargetRef.current !== null &&
+        settledIdx !== pendingTargetRef.current &&
+        Date.now() - pendingStartedAtRef.current < 80
+      ) {
+        return;
+      }
+      if (settleTimerRef.current !== null) {
+        window.clearTimeout(settleTimerRef.current);
+        settleTimerRef.current = null;
+      }
       pendingTargetRef.current = null;
+      if (zoomTransformRef.current.zoom > 1.01) return;
       commitActiveIndex(settledIdx, true);
     };
 
     const hasScrollEnd = 'onscrollend' in track;
 
     const handleScroll = (): void => {
-      if (zoomTransformRef.current.zoom > 1.01) return;
+      if (isProgrammaticInstantJumpRef.current || zoomTransformRef.current.zoom > 1.01) {
+        return;
+      }
+
+      // Always keep a fallback settle timer armed so pendingTargetRef can never deadlock.
+      if (settleTimerRef.current !== null) {
+        window.clearTimeout(settleTimerRef.current);
+      }
+      settleTimerRef.current = window.setTimeout(handleSettled, hasScrollEnd ? 320 : 140);
+
       if (pendingTargetRef.current !== null) {
-        if (!hasScrollEnd) {
-          if (settleTimerRef.current !== null) window.clearTimeout(settleTimerRef.current);
-          settleTimerRef.current = window.setTimeout(handleSettled, 140);
-        }
         return;
       }
 
@@ -665,13 +862,9 @@ export function TaxonImageLightboxDialog(
         rafRef.current = window.requestAnimationFrame(() => {
           rafRef.current = null;
           const nearest = computeNearestSlideIndex();
+          activeIndexRef.current = nearest;
           setActiveIndex((prev) => (prev === nearest ? prev : nearest));
         });
-      }
-
-      if (!hasScrollEnd) {
-        if (settleTimerRef.current !== null) window.clearTimeout(settleTimerRef.current);
-        settleTimerRef.current = window.setTimeout(handleSettled, 140);
       }
     };
 
@@ -762,16 +955,25 @@ export function TaxonImageLightboxDialog(
     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
       return;
     }
-    if (event.key === 'ArrowLeft' && hasMultipleSlides && activeIndex > 0) {
-      event.preventDefault();
-      scrollToSlide(activeIndex - 1);
-    } else if (
-      event.key === 'ArrowRight' &&
-      hasMultipleSlides &&
-      activeIndex < slides.length - 1
-    ) {
-      event.preventDefault();
-      scrollToSlide(activeIndex + 1);
+    const currentNavIndex = pendingTargetRef.current ?? activeIndex;
+    if (event.key === 'ArrowLeft') {
+      if (isZoomed || (hasMultipleSlides && currentNavIndex === 0)) {
+        event.preventDefault();
+        return;
+      }
+      if (hasMultipleSlides && currentNavIndex > 0) {
+        event.preventDefault();
+        scrollToSlide(currentNavIndex - 1);
+      }
+    } else if (event.key === 'ArrowRight') {
+      if (isZoomed || (hasMultipleSlides && currentNavIndex === slides.length - 1)) {
+        event.preventDefault();
+        return;
+      }
+      if (hasMultipleSlides && currentNavIndex < slides.length - 1) {
+        event.preventDefault();
+        scrollToSlide(currentNavIndex + 1);
+      }
     } else if (event.key === 'z' || event.key === 'Z') {
       event.preventDefault();
       if (zoomTransformRef.current.zoom > 1.01) {
@@ -810,7 +1012,7 @@ export function TaxonImageLightboxDialog(
       aria-labelledby={headingId}
       onCancel={(e) => {
         e.preventDefault();
-        onDismiss();
+        onDismissRef.current();
       }}
       onKeyDown={handleKeyDown}
       {...({ closedby: 'any' } as Record<string, string>)}
@@ -837,7 +1039,7 @@ export function TaxonImageLightboxDialog(
                       className="taxon-lightbox-rep-link"
                       data-testid="lightbox_explore_representative_button"
                       onClick={() => {
-                        onDismiss();
+                        onDismissRef.current();
                         onSelectRepresentativeTaxon(representative.id!);
                       }}
                     >
@@ -873,7 +1075,7 @@ export function TaxonImageLightboxDialog(
               data-testid="close_lightbox_button"
               aria-label="Close full-screen image viewer"
               autoFocus
-              onClick={onDismiss}
+              onClick={() => onDismissRef.current()}
             >
               <svg
                 width="20"
@@ -904,16 +1106,20 @@ export function TaxonImageLightboxDialog(
           onPointerUp={handleStagePointerUp}
           onPointerCancel={handleStagePointerUp}
         >
-          {hasMultipleSlides && !isZoomed ? (
-            <div className="taxon-lightbox-nav-layer">
+          {hasMultipleSlides ? (
+            <div
+              className={`taxon-lightbox-nav-layer${isZoomed ? ' is-hidden' : ''}`}
+              aria-hidden={isZoomed ? 'true' : undefined}
+            >
               <button
                 ref={prevBtnRef}
                 type="button"
                 className="taxon-lightbox-nav-btn taxon-lightbox-nav-btn--prev"
                 data-testid="lightbox_prev_button"
                 aria-label="Previous image"
-                disabled={activeIndex === 0}
-                onClick={() => scrollToSlide(activeIndex - 1)}
+                disabled={isZoomed || activeIndex === 0}
+                tabIndex={isZoomed ? -1 : undefined}
+                onClick={() => scrollToSlide((pendingTargetRef.current ?? activeIndex) - 1)}
               >
                 <svg
                   width="22"
@@ -936,8 +1142,9 @@ export function TaxonImageLightboxDialog(
                 className="taxon-lightbox-nav-btn taxon-lightbox-nav-btn--next"
                 data-testid="lightbox_next_button"
                 aria-label="Next image"
-                disabled={activeIndex === slides.length - 1}
-                onClick={() => scrollToSlide(activeIndex + 1)}
+                disabled={isZoomed || activeIndex === slides.length - 1}
+                tabIndex={isZoomed ? -1 : undefined}
+                onClick={() => scrollToSlide((pendingTargetRef.current ?? activeIndex) + 1)}
               >
                 <svg
                   width="22"
@@ -992,7 +1199,7 @@ export function TaxonImageLightboxDialog(
                     onDoubleClick={handleImageDoubleClick}
                     onStageClick={() => {
                       if (!suppressStageDismissRef.current && zoomTransformRef.current.zoom <= 1.01) {
-                        onDismiss();
+                        onDismissRef.current();
                       }
                     }}
                   />

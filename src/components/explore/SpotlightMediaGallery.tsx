@@ -23,6 +23,22 @@ export interface SpotlightMediaGalleryProps {
 
 const DRAG_CLICK_GUARD_PX = 10;
 
+function scrollTrackInstantly(track: HTMLElement, targetLeft: number): void {
+  const maxLeft = Math.max(0, track.scrollWidth - track.clientWidth);
+  const clampedLeft = Math.max(0, Math.min(targetLeft, maxLeft));
+  const prevBehavior = track.style.scrollBehavior;
+  track.style.scrollBehavior = 'auto';
+  track.scrollLeft = clampedLeft;
+  if (Math.abs(track.scrollLeft - clampedLeft) > 1 && typeof track.scrollTo === 'function') {
+    try {
+      track.scrollTo({ left: clampedLeft, behavior: 'instant' });
+    } catch {
+      track.scrollLeft = clampedLeft;
+    }
+  }
+  track.style.scrollBehavior = prevBehavior;
+}
+
 function buildSilhouetteSlide(taxon: TaxonNode): TaxonGalleryMediaItem {
   const bareTaxon: TaxonNode = {
     ...taxon,
@@ -118,7 +134,7 @@ export function SpotlightMediaGallery(
   useEffect(() => {
     if (!hydratedSlides || userInteractedRef.current) return;
     if (trackRef.current && Math.abs(trackRef.current.scrollLeft) > 1) {
-      trackRef.current.scrollTo({ left: 0, behavior: 'auto' });
+      scrollTrackInstantly(trackRef.current, 0);
     }
     setActiveIndex(0);
     lastSettledIndexRef.current = 0;
@@ -214,7 +230,10 @@ export function SpotlightMediaGallery(
     (targetIdx: number, instant = false): void => {
       userInteractedRef.current = true;
       const clamped = Math.max(0, Math.min(targetIdx, slides.length - 1));
-      pendingTargetRef.current = clamped;
+      if (settleTimerRef.current !== null && typeof window !== 'undefined') {
+        window.clearTimeout(settleTimerRef.current);
+        settleTimerRef.current = null;
+      }
       setActiveIndex(clamped);
 
       const track = trackRef.current;
@@ -223,24 +242,52 @@ export function SpotlightMediaGallery(
         return;
       }
 
-      const targetLeft = clamped * track.clientWidth;
-      if (Math.abs(track.scrollLeft - targetLeft) < 2) {
-        pendingTargetRef.current = null;
-        return;
-      }
-
+      const maxLeft = Math.max(0, track.scrollWidth - track.clientWidth);
+      const targetLeft = Math.max(0, Math.min(clamped * track.clientWidth, maxLeft));
       const prefersReduced =
         typeof window !== 'undefined' &&
         typeof window.matchMedia === 'function' &&
         window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+      if (instant || prefersReduced || Math.abs(track.scrollLeft - targetLeft) < 2) {
+        pendingTargetRef.current = null;
+        scrollTrackInstantly(track, targetLeft);
+        lastSettledIndexRef.current = clamped;
+        return;
+      }
+
+      pendingTargetRef.current = clamped;
       track.scrollTo({
         left: targetLeft,
-        behavior: instant || prefersReduced ? 'auto' : 'smooth',
+        behavior: 'smooth',
       });
+
+      if (typeof window !== 'undefined') {
+        const hasScrollEnd = 'onscrollend' in track;
+        settleTimerRef.current = window.setTimeout(() => {
+          settleTimerRef.current = null;
+          const nearest = computeNearestSlideIndex();
+          pendingTargetRef.current = null;
+          setActiveIndex((prev) => (prev === nearest ? prev : nearest));
+          announceSettled(nearest);
+        }, hasScrollEnd ? 480 : 140);
+      }
     },
-    [slides.length],
+    [announceSettled, computeNearestSlideIndex, slides.length],
   );
+
+  const handleLightboxActiveIndexChange = useCallback(
+    (idx: number): void => {
+      setActiveIndex(idx);
+      scrollToSlide(idx, true);
+    },
+    [scrollToSlide],
+  );
+
+  const handleLightboxDismiss = useCallback((): void => {
+    setLightboxIndex(null);
+    setLightboxInitialZoom(1);
+  }, []);
 
   // Sync active marker & settled announcement on native scroll
   useEffect(() => {
@@ -248,6 +295,10 @@ export function SpotlightMediaGallery(
     if (!track || !hasMultipleSlides) return;
 
     const handleSettled = (): void => {
+      if (settleTimerRef.current !== null) {
+        window.clearTimeout(settleTimerRef.current);
+        settleTimerRef.current = null;
+      }
       const nearest = computeNearestSlideIndex();
       pendingTargetRef.current = null;
       setActiveIndex((prev) => (prev === nearest ? prev : nearest));
@@ -257,11 +308,12 @@ export function SpotlightMediaGallery(
     const hasScrollEnd = 'onscrollend' in track;
 
     const handleScroll = (): void => {
+      if (settleTimerRef.current !== null) {
+        window.clearTimeout(settleTimerRef.current);
+      }
+      settleTimerRef.current = window.setTimeout(handleSettled, hasScrollEnd ? 320 : 140);
+
       if (pendingTargetRef.current !== null) {
-        if (!hasScrollEnd) {
-          if (settleTimerRef.current !== null) window.clearTimeout(settleTimerRef.current);
-          settleTimerRef.current = window.setTimeout(handleSettled, 140);
-        }
         return;
       }
 
@@ -274,11 +326,6 @@ export function SpotlightMediaGallery(
           }
           setActiveIndex((prev) => (prev === nearest ? prev : nearest));
         });
-      }
-
-      if (!hasScrollEnd) {
-        if (settleTimerRef.current !== null) window.clearTimeout(settleTimerRef.current);
-        settleTimerRef.current = window.setTimeout(handleSettled, 140);
       }
     };
 
@@ -374,7 +421,7 @@ export function SpotlightMediaGallery(
     };
 
     const handleTouchEnd = (e: TouchEvent): void => {
-      if (e.touches.length >= 2) return;
+      if (e.touches.length > 0) return;
       if (!inlinePinchStartRef.current) return;
       const finalScale = inlinePinchScaleRef.current;
       inlinePinchStartRef.current = null;
@@ -447,7 +494,7 @@ export function SpotlightMediaGallery(
               data-testid="spotlight_gallery_prev_button"
               aria-label="Previous image"
               disabled={clampedActiveIndex === 0}
-              onClick={() => scrollToSlide(clampedActiveIndex - 1)}
+              onClick={() => scrollToSlide((pendingTargetRef.current ?? clampedActiveIndex) - 1)}
             >
               <svg
                 width="18"
@@ -471,7 +518,7 @@ export function SpotlightMediaGallery(
               data-testid="spotlight_gallery_next_button"
               aria-label="Next image"
               disabled={clampedActiveIndex === slides.length - 1}
-              onClick={() => scrollToSlide(clampedActiveIndex + 1)}
+              onClick={() => scrollToSlide((pendingTargetRef.current ?? clampedActiveIndex) + 1)}
             >
               <svg
                 width="18"
@@ -673,15 +720,9 @@ export function SpotlightMediaGallery(
           slides={slides}
           initialIndex={lightboxIndex}
           initialZoom={lightboxInitialZoom}
-          onActiveIndexChange={(idx) => {
-            setActiveIndex(idx);
-            scrollToSlide(idx, true);
-          }}
+          onActiveIndexChange={handleLightboxActiveIndexChange}
           onSelectRepresentativeTaxon={onSelectRepresentativeTaxon}
-          onDismiss={() => {
-            setLightboxIndex(null);
-            setLightboxInitialZoom(1);
-          }}
+          onDismiss={handleLightboxDismiss}
         />
       ) : null}
     </>
