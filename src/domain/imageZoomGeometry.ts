@@ -113,3 +113,40 @@ export function computeFocalZoomTransform(input: FocalZoomInput): ImageZoomTrans
 
   return { zoom: nextZoom, panX, panY };
 }
+
+export interface WheelGestureDecisionInput {
+  readonly deltaX: number;
+  readonly deltaY: number;
+  readonly ctrlKey: boolean;
+  readonly metaKey: boolean;
+  readonly currentZoom: number;
+}
+
+/**
+ * Determines whether a `wheel` event on the lightbox stage should drive image zoom
+ * rather than letting horizontal trackpad swipes scroll the carousel track natively.
+ */
+export function shouldHandleLightboxWheelZoom(
+  input: WheelGestureDecisionInput,
+): boolean {
+  const absX = Number.isFinite(input.deltaX) ? Math.abs(input.deltaX) : 0;
+  const absY = Number.isFinite(input.deltaY) ? Math.abs(input.deltaY) : 0;
+
+  // Browser trackpad pinch gestures synthesize wheel events with ctrlKey/metaKey.
+  if (input.ctrlKey || input.metaKey) {
+    return absY > 0;
+  }
+
+  // While zoomed in, capture all wheel events so horizontal delta cannot scroll the track.
+  if (Number.isFinite(input.currentZoom) && input.currentZoom > 1.01) {
+    return true;
+  }
+
+  // At 1x zoom, let horizontal two-finger trackpad swipes scroll the carousel.
+  if (absX > absY) {
+    return false;
+  }
+
+  // Require a deliberate vertical wheel delta so tiny trackpad jitter does not zoom-lock.
+  return absY >= 4;
+}
