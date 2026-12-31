@@ -45,6 +45,7 @@ import type {
   OnlineMrcaVerificationResult,
   ScientificProvenanceEntry,
 } from '../services/contracts.ts';
+import { pingFeature } from '../services/featurePing.ts';
 import { onlineTaxonomyService } from '../services/onlineTaxonomyService.ts';
 import { clearServiceWorkerRuntimeCaches } from '../services/registerServiceWorker.ts';
 import {
@@ -1140,6 +1141,7 @@ export function useCladeExplorerController(): CladeExplorerController {
   );
 
   const setMode = useCallback((mode: AppMode) => {
+    pingFeature(mode);
     setRouteState((prev) => ({
       ...prev,
       mode,
@@ -1148,6 +1150,9 @@ export function useCladeExplorerController(): CladeExplorerController {
   }, []);
 
   const openSheet = useCallback((sheet: OverlaySheetId) => {
+    if (sheet === 'paleomap') {
+      pingFeature('paleomap');
+    }
     setRouteState((prev) => {
       if (sheet === 'compare') {
         const nextCompare =
@@ -1182,6 +1187,7 @@ export function useCladeExplorerController(): CladeExplorerController {
   }, []);
 
   const openPaleoMapFromExplore = useCallback(() => {
+    pingFeature('paleomap');
     if (typeof window !== 'undefined' && window.innerWidth >= 1100 && routeState.mode === 'explore') {
       setIsInlinePaleoMapOpen((prev) => !prev);
     } else {
@@ -1416,6 +1422,7 @@ export function useCladeExplorerController(): CladeExplorerController {
     (journey: EvolutionaryJourney) => {
       const firstStop = journey.stops[0];
       if (!firstStop) return;
+      pingFeature('journeys');
       const canonicalStopId = resolveLegacyTaxonId(firstStop.taxonId);
       const stopTaxon =
         resolveCanonicalTaxonOrNull(canonicalStopId) ??

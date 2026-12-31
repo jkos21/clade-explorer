@@ -34,7 +34,7 @@
 1. **Allowlisted Scientific Endpoints Only (14 HTTPS Hosts)**: Every external `fetch` call must route through `auditedScientificFetch` in `src/services/scientificApiClient.ts` (never sending custom `User-Agent` headers, always adding `origin=*` on MediaWiki calls), enforcing `ALLOWED_SCIENTIFIC_HOSTS`:
     1. **9 API Hosts**: `api.inaturalist.org`, `api.gbif.org`, `en.wikipedia.org`, `commons.wikimedia.org`, `paleobiodb.org`, `api.opentreeoflife.org`, `gws.gplates.org`, `api.phylopic.org`, `macrostrat.org`
     1. **5 Media CDN Hosts**: `upload.wikimedia.org`, `thumb.wikimedia.org`, `images.phylopic.org`, `inaturalist-open-data.s3.amazonaws.com`, `static.inaturalist.org`
-1. **Zero Telemetry or Third-Party Scripts**: Never add analytics, external font CDNs, tracking pixels, cookies, accounts, AI calls, or unverified third-party scripts to `index.html` or `package.json`.
+1. **Zero Cookies or Third-Party Scripts**: Zero cookies, zero third-party analytics/tracking scripts. Never add third-party analytics, external font CDNs, tracking pixels, cookies, accounts, AI calls, or unverified third-party scripts to `index.html` or `package.json` (only cookieless, per-page-load deduplicated first-party `/_feature/*` mode pings via `src/services/featurePing.ts` are permitted).
 1. **Full Provenance & Troubleshooting Log**: Every API response or cached fallback must emit a structured `ScientificProvenanceEntry` inspectable in `AboutProvenanceSheet` (`?sheet=about`).
 
 ## 3. Terminal & Build Hygiene

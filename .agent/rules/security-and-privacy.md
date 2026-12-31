@@ -19,7 +19,7 @@
     1. `static.inaturalist.org` (iNaturalist static media CDN)
 1. **HTTP CSP Header vs. `<meta>` CSP Intersection**: Browsers enforce the *intersection* of CloudFront's HTTP `Content-Security-Policy` response header and `index.html`'s `<meta>` CSP. Never rely on a host appearing only in `index.html`—either update CloudFront's Response Headers Policy first or canonicalize runtime URLs to hosts permitted by both.
 1. **Strict Open-License Media Only**: Never include ARR or unlicensed media. Require `pilicense=free` on MediaWiki `pageimages` calls, `license_code != null` on iNaturalist photos, verified CC/PD `extmetadata` on Commons files, and visible per-item license/attribution captions.
-1. **Zero Credentials / Zero Tracking**: Do not introduce API keys, cookies, `localStorage` tracking identifiers, or third-party telemetry SDKs. Never send custom `User-Agent` headers in browser `fetch()` requests.
+1. **Zero Credentials / Zero Third-Party Tracking**: Zero cookies, zero third-party analytics/tracking scripts. Do not introduce API keys, cookies, `localStorage` tracking identifiers, or third-party telemetry SDKs (only cookieless, per-page-load deduplicated first-party `/_feature/*` mode pings via `src/services/featurePing.ts` are permitted). Never send custom `User-Agent` headers in browser `fetch()` requests.
 1. **Request Isolation**: Every `fetch` request in `scientificApiClient.ts` must attach an `AbortSignal.timeout` guard (8,000 ms default, 10,000 ms for GPlates/OTOL) and sanitize query parameters via `URLSearchParams`.
 
 ## 2. Ease of Troubleshooting & Auditability

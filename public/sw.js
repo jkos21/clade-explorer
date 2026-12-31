@@ -78,7 +78,7 @@ function classifyServiceWorkerRequest(request, selfOrigin) {
   }
 
   if (parsed.origin === selfOrigin) {
-    if (parsed.pathname === '/sw.js') {
+    if (parsed.pathname === '/sw.js' || parsed.pathname.startsWith('/_feature/')) {
       return 'ignore';
     }
     if (request.mode === 'navigate' || request.destination === 'document') {

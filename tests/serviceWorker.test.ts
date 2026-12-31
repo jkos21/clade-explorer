@@ -169,6 +169,13 @@ describe('Service Worker Policy Helpers', () => {
       classifyServiceWorkerRequest({ url: `${APP_ORIGIN}/sw.js`, method: 'GET' }, APP_ORIGIN),
       'ignore',
     );
+    assert.equal(
+      classifyServiceWorkerRequest(
+        { url: `${APP_ORIGIN}/_feature/paleomap`, method: 'GET' },
+        APP_ORIGIN,
+      ),
+      'ignore',
+    );
 
     for (const apiHost of ALLOWED_SCIENTIFIC_API_HOSTS) {
       assert.equal(

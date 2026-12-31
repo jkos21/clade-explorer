@@ -226,9 +226,21 @@ export function AboutProvenanceSheet({
             <p style={{ margin: 0, fontSize: '0.82rem', lineHeight: 1.45 }}>
               This is a 100% static client-side application with{' '}
               <strong>
-                zero cookies, zero analytics or tracking scripts, zero user accounts, and zero personal data (PII) collection
+                zero cookies, zero third-party analytics or tracking scripts, zero user accounts, and zero personal data (PII) collection
               </strong>
               . Discovery progress, bookmarks, and cached taxonomic lookups are stored solely in your browser&apos;s local storage.
+            </p>
+            <p style={{ margin: 0, fontSize: '0.82rem', lineHeight: 1.45 }}>
+              Switching top-level modes may emit a cookieless first-party ping (<code>/_feature/*</code>, deduplicated per page load); details are documented in the{' '}
+              <a
+                href="https://kosterman.com/privacy.html"
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ color: 'var(--bio-primary, #1b6b4a)', fontWeight: 600 }}
+              >
+                kosterman.com Privacy Notice
+              </a>
+              .
             </p>
             <p style={{ margin: 0, fontSize: '0.82rem', lineHeight: 1.45 }}>
               When you search or resolve taxa online, your browser{' '}

@@ -352,7 +352,8 @@ describe('R4 Compliance: AboutProvenanceSheet', () => {
     assert.ok(lower.includes('no guarantee of scientific accuracy'));
     assert.ok(lower.includes('do not eat, forage, or handle wildlife'));
     assert.ok(lower.includes('mit license'));
-    assert.ok(lower.includes('zero cookies, zero analytics or tracking'));
+    assert.ok(lower.includes('zero cookies, zero third-party analytics or tracking'));
+    assert.ok(html.includes('https://kosterman.com/privacy.html'));
     assert.ok(lower.includes('visitor ip address'));
     assert.ok(lower.includes('no google, android, or google play endorsement'));
     assert.ok(lower.includes('null license are excluded'));
