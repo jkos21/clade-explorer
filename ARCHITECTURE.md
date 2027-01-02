@@ -34,7 +34,7 @@ The current `main` branch runs a functional **React 19 + TypeScript + Vite 6** s
 
 ## 2. Target Mobile-First PWA Architecture (Phase 1–2 Convergence)
 
-Phase 1–2 evolves the baseline above into a unified mobile-first PWA treating `clade-explorer-mobile` (`v8.0.2`) as the UX, dataset, and taxonomy source of truth while keeping every web-only scientific strength. Detailed screen-by-screen mappings live in [`docs/PARITY.md`](./docs/PARITY.md).
+Phase 1–2 evolves the baseline above into a unified mobile-first PWA treating the native Android companion app (`v8.0.2`) as the UX, dataset, and taxonomy source of truth while keeping every web-only scientific strength. Detailed screen-by-screen mappings live in [`docs/PARITY.md`](./docs/PARITY.md).
 
 ### 2.1 Locked Phase 0 Type Contracts
 All Phase 1 workstreams code against three pure type-only contract modules (zero runtime values, zero TypeScript `enum`, compatible with Node `--experimental-strip-types`):

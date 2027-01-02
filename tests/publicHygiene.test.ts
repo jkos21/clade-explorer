@@ -63,14 +63,17 @@ describe('Public-Readiness License, Disclaimers & CI Hygiene', () => {
       '.github/dependabot.yml',
     ];
 
-    // Build patterns dynamically so this test file never carries literal disclosure tokens
+    // Generic structural patterns so this public test never stores real identifiers
     const forbiddenPatterns: Array<{ label: string; regex: RegExp }> = [
-      { label: 'macOS home directory path', regex: new RegExp('/Us' + 'ers/', 'i') },
-      { label: 'AWS ARN prefix', regex: new RegExp('arn:' + 'aws:', 'i') },
-      { label: 'S3 URI scheme', regex: new RegExp('s3:' + '//', 'i') },
-      { label: 'internal admin repo name', regex: new RegExp('cloud-' + 'admin', 'i') },
-      { label: 'private infra phrasing', regex: new RegExp('managed ' + 'privately', 'i') },
-      { label: 'parent-directory markdown link', regex: new RegExp('\\(\\.\\./', 'i') },
+      { label: 'local home directory path', regex: /\/(?:Users|home)\/[a-z0-9._-]+\//i },
+      { label: 'AWS ARN prefix', regex: /\barn:aws:[a-z0-9-]*:/i },
+      { label: 'S3 URI scheme', regex: /\bs3:\/\//i },
+      { label: 'CloudFront domain', regex: /\.cloudfront\.net\b/i },
+      { label: 'CloudFront distribution ID', regex: /\bE[A-Z0-9]{12,13}\b/ },
+      { label: 'Route 53 hosted zone ID', regex: /\bZ[A-Z0-9]{13}\b/ },
+      { label: 'personal gmail address', regex: /[a-z0-9._%+-]+@gmail\.com\b/i },
+      { label: 'private infra phrasing', regex: /\bmanaged\s+privately\b/i },
+      { label: 'parent-directory markdown link', regex: /\]\(\.\.\//i },
     ];
 
     for (const relPath of filesToScan) {

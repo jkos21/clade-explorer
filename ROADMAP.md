@@ -1,7 +1,7 @@
 # Clade Explorer — Mobile-First PWA Roadmap
 
 > **Target URL:** `https://clade.kosterman.com`
-> **Product Direction:** One installable, responsive, 100% static client-side PWA (Android, iOS, desktop) treating `clade-explorer-mobile` (`v8.0.2`) as the UX, dataset, and taxonomy source of truth, while integrating web-native deep-time paleogeography, OTOL v3 MRCA verification, offline CC0 silhouettes, URL deep-linking, and provenance auditing.
+> **Product Direction:** One installable, responsive, 100% static client-side PWA (Android, iOS, desktop) treating the native Android companion app (`v8.0.2`) as the UX, dataset, and taxonomy source of truth, while integrating web-native deep-time paleogeography, OTOL v3 MRCA verification, offline CC0 silhouettes, URL deep-linking, and provenance auditing.
 > **References:** [`AGENTS.md`](./AGENTS.md) · [`ARCHITECTURE.md`](./ARCHITECTURE.md) · [`docs/PARITY.md`](./docs/PARITY.md)
 
 ---
@@ -20,7 +20,7 @@
 - [x] **0.1 Clean Stale Worktree & Merged Local Branches**
   - Verified `feat/taxon-thumbnails` was fully merged into `main`, removed the leftover worktree, and deleted all 5 merged local branches.
 - [x] **0.2 Author Mobile-to-PWA Parity Specification**
-  - Created [`docs/PARITY.md`](./docs/PARITY.md) covering every screen/dataset/repository in `clade-explorer-mobile` (`v8.0.2`), 15 `node:test` taxonomy/UI invariants, dataset sizes & TS port strategy, exact 22 endpoint templates + 13 allowlisted HTTPS hosts + CORS/CSP rules, retained web-only features, navigation tree, and non-overlapping parallel workstreams.
+  - Created [`docs/PARITY.md`](./docs/PARITY.md) covering every screen/dataset/repository in the native Android companion app (`v8.0.2`), 15 `node:test` taxonomy/UI invariants, dataset sizes & TS port strategy, exact 22 endpoint templates + 13 allowlisted HTTPS hosts + CORS/CSP rules, retained web-only features, navigation tree, and non-overlapping parallel workstreams.
 - [x] **0.3 Lock Shared TypeScript Contracts (Type Stubs Only)**
   - Added pure type-only contract stubs in [`src/domain/contracts.ts`](./src/domain/contracts.ts), [`src/services/contracts.ts`](./src/services/contracts.ts), and [`src/domain/routeContracts.ts`](./src/domain/routeContracts.ts) compatible with Node `--experimental-strip-types`.
 - [x] **0.4 Rewrite `ROADMAP.md` & Reconcile `ARCHITECTURE.md`**
@@ -96,4 +96,4 @@ Execute via parallel workstreams against the locked Phase 0 contracts (exact fil
 - [x] **5.2 Flip Repository Public & Harden Settings**
   - Flip repository visibility to `PUBLIC` with description, homepage `https://clade.kosterman.com`, and topics; enable Secret Scanning, Push Protection, and branch protection (`test-and-syntax`, strict, linear history, squash merges).
 - [x] **5.3 Retire Native Android Companion**
-  - Add a banner in `clade-explorer-mobile` pointing users to `https://clade.kosterman.com`, complete private-repo archival and credential cleanup, and update portfolio status notes.
+  - Add a banner in the native Android companion app pointing users to `https://clade.kosterman.com`, complete archival and credential cleanup, and update portfolio status notes.

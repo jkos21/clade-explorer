@@ -1,6 +1,6 @@
 # Clade Explorer — Mobile v8.0.2 to PWA Parity Specification
 
-> **Source of truth:** `clade-explorer-mobile` (`v8.0.2`, `versionCode 10`) defines the feature set, taxonomy invariants, dataset breadth, and mobile-first information architecture for the unified **Clade Explorer PWA** (`https://clade.kosterman.com`).
+> **Source of truth:** The native Android companion app (`v8.0.2`, `versionCode 10`) defines the feature set, taxonomy invariants, dataset breadth, and mobile-first information architecture for the unified **Clade Explorer PWA** (`https://clade.kosterman.com`).
 > **Scope:** Target architecture for Phase 1–2 convergence. Existing web-only strengths (deep-time PaleoMap, OTOL v3 synthetic MRCA verification, provenance audit log, offline CC0 silhouettes, URL deep-linking) are integrated into the mobile-first experience rather than dropped.
 > **Locked contracts:** `src/domain/contracts.ts` · `src/services/contracts.ts` · `src/domain/routeContracts.ts`
 
@@ -8,7 +8,7 @@
 
 ## 1. Feature Matrix (Android v8.0.2 → Unified PWA)
 
-Every source module under `clade-explorer-mobile/app/src/main` is accounted for below with its disposition: **Port**, **Merge**, or **Drop**.
+Every source module under the native Android source (`app/src/main`) is accounted for below with its disposition: **Port**, **Merge**, or **Drop**.
 
 | Mobile Source (`app/src/main/...`) | Mobile Behavior & UX | Target PWA Module / Route | Action |
 | :--- | :--- | :--- | :--- |

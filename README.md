@@ -59,6 +59,8 @@ Clade Explorer is built through **human-directed agentic software engineering**â
 
 > **Domain Expertise & Verification Note:** I am not an expert in mathematics, physics, or evolutionary biology, and the formulas, paleogeographic projection polynomials, phylogenetic traversal/MRCA algorithms, and temporal mappings shown or used in this project have not been independently verified by domain experts. Treat this app as an interactive educational exploration rather than an authoritative scientific reference.
 
+See [Architecture & Engineering Notes](https://kosterman.com/architecture.html) for the portfolio-wide cloud, security, and agentic engineering blueprint.
+
 ---
 
 ## Repository Structure
