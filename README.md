@@ -53,6 +53,12 @@ Clade Explorer is provided strictly for **educational and informational purposes
 
 **Not for safety, medical, or wildlife-identification decisions:** never rely on this application to identify wild organisms. **Do not eat, forage, or handle wildlife (including plants, fungi, animals, or microbes) based on this app.**
 
+### Agentic Development & Algorithm Verification Note
+
+Clade Explorer is built through **human-directed agentic software engineering**—pairing frontier planning models with fast execution agents under repository-level governance ([`AGENTS.md`](./AGENTS.md), [`ARCHITECTURE.md`](./ARCHITECTURE.md), and [`ROADMAP.md`](./ROADMAP.md)). Pure domain boundaries (`src/domain/`), strict 14-host audited scientific fetch guards, and isolated Git worktree feature branches keep changes modular and verifiable through `npm run verify` (strict TypeScript, `node:test` domain/SSR/Service Worker/hygiene suites, and Vite PWA build) plus headless browser checks.
+
+> **Domain Expertise & Verification Note:** I am not an expert in mathematics, physics, or evolutionary biology, and the formulas, paleogeographic projection polynomials, phylogenetic traversal/MRCA algorithms, and temporal mappings shown or used in this project have not been independently verified by domain experts. Treat this app as an interactive educational exploration rather than an authoritative scientific reference.
+
 ---
 
 ## Repository Structure

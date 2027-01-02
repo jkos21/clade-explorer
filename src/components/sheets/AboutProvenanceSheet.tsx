@@ -206,6 +206,9 @@ export function AboutProvenanceSheet({
                 Do not eat, forage, or handle wildlife (including plants, fungi, animals, or microbes) based on this app.
               </strong>
             </p>
+            <p style={{ margin: 0, fontSize: '0.82rem', lineHeight: 1.45 }}>
+              <strong>Agentic development &amp; verification note:</strong> Built through human-directed, spec-driven agentic software engineering with automated test and Content Security Policy gates. I am not an expert in mathematics, physics, or evolutionary biology, and the formulas, paleogeographic projections, and phylogenetic algorithms used in this app have not been independently verified by domain experts.
+            </p>
           </section>
 
           {/* 2. Privacy & Network Transparency */}
