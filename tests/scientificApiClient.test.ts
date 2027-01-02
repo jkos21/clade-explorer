@@ -822,6 +822,104 @@ describe('OnlineTaxonomyService 3-source extinction reconciliation & hygiene', (
     assert.equal(result.resolvedTaxon.commonName, null);
     assert.equal(result.resolvedTaxon.isExtinct, true);
   });
+
+  test('OnlineTaxonomyService batch-enriches PBDB daughter nodes via MediaWiki extracts, redirects, and stratigraphy', async () => {
+    const db = createTaxonomyDatabase();
+    const service = new OnlineTaxonomyService(db);
+
+    const amniotaLike = {
+      id: 'online-amniota-test',
+      scientificName: 'AmniotaTest',
+      commonName: null,
+      domain: 'ANIMAL' as const,
+      rank: 'clade' as const,
+      isExtinct: false,
+      extinctionTime: null,
+      temporalRange: 'Carboniferous – Present',
+      geologicalPeriod: 'Carboniferous',
+      synapomorphy: 'Amniotic egg',
+      description: 'Test amniote clade.',
+      habitat: 'Terrestrial',
+      dietOrMetabolism: 'Varied',
+      imageUrl: null,
+      parentId: 'tetrapoda',
+      childrenIds: [],
+      ancestorPathIds: ['luca', 'tetrapoda', 'online-amniota-test'],
+      fossilOrDiscoveryLocation: null,
+    };
+
+    installMockFetch((url) => {
+      const json = (body: unknown) =>
+        new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      if (url.includes('paleobiodb.org/data1.2/taxa/list.json') && url.includes('AmniotaTest')) {
+        return json({
+          records: [
+            {
+              taxon_no: 37220,
+              taxon_name: 'Gnorhimosuchus',
+              taxon_rank: 'genus',
+              is_extant: 'extinct',
+              n_occs: 1,
+              firstapp_max_ma: 277.3,
+              lastapp_min_ma: 274.4,
+              early_interval: 'Kungurian',
+            },
+            {
+              taxon_no: 37221,
+              taxon_name: 'Mesosauria',
+              taxon_rank: 'suborder',
+              is_extant: 'extinct',
+              n_occs: 42,
+              firstapp_max_ma: 283.3,
+              lastapp_min_ma: 274.4,
+              early_interval: 'Artinskian',
+              late_interval: 'Kungurian',
+            },
+          ],
+        });
+      }
+      if (url.includes('en.wikipedia.org/w/api.php') && url.includes('exintro=1')) {
+        return json({
+          query: {
+            redirects: [{ from: 'Mesosauria', to: 'Mesosaurus' }],
+            pages: [
+              { title: 'Gnorhimosuchus', missing: true },
+              {
+                title: 'Mesosaurus',
+                description: 'Extinct genus of reptile',
+                extract:
+                  'Mesosaurus is an extinct genus of marine reptile from the late Early Permian.',
+                thumbnail: {
+                  source: 'https://upload.wikimedia.org/wikipedia/commons/thumb/a/a1/Mesosaurus.jpg/500px-Mesosaurus.jpg',
+                },
+              },
+            ],
+          },
+        });
+      }
+      return json({ results: [], records: [] });
+    });
+
+    await service.resolveTaxonDetails(amniotaLike);
+    const children = db.getChildren('online-amniota-test');
+    const byName = new Map(children.map((c) => [c.scientificName, c]));
+
+    const mesosauria = byName.get('Mesosauria');
+    assert.ok(mesosauria);
+    assert.equal(mesosauria.commonName, null);
+    assert.ok(mesosauria.description.includes('marine reptile'));
+    assert.ok(mesosauria.imageUrl?.includes('upload.wikimedia.org'));
+
+    const gnorhimo = byName.get('Gnorhimosuchus');
+    assert.ok(gnorhimo);
+    assert.equal(gnorhimo.geologicalPeriod, 'Permian (Kungurian)');
+    assert.ok(gnorhimo.description.includes('Permian (Kungurian)'));
+    assert.ok(gnorhimo.description.includes('277.3 – 274.4 Ma'));
+    assert.ok(gnorhimo.description.includes('1 PBDB occurrence'));
+  });
 });
 
 describe('GPlates full-feature reconstruction, PBDB horizon & Macrostrat intervals', () => {

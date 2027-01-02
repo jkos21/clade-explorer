@@ -19,6 +19,7 @@ import {
   normalizeWikimediaImageUrl,
   SCIENTIFIC_SYNONYMS,
 } from './extinctionInference.ts';
+import { ageMaToGeologicalPeriod, type ConcretePeriod } from './geochronology.ts';
 
 export interface DomainMeta {
   readonly id: DomainId;
@@ -304,27 +305,159 @@ function rankSpecificityScore(rank: TaxonRankId): number {
   }
 }
 
-function isPlaceholderDescription(desc: string): boolean {
+export function isPlaceholderDescription(desc: string): boolean {
   const lower = desc.trim().toLowerCase();
   return (
     lower.length === 0 ||
     lower.startsWith('online biodiversity record') ||
     lower.startsWith('online record from gbif') ||
+    lower.startsWith('descendant lineage of') ||
     lower.startsWith('daughter lineage of') ||
+    lower.startsWith('extinct daughter lineage of') ||
     lower.startsWith('sibling lineage of') ||
-    lower.startsWith('ancestral clade in the lineage')
+    lower.startsWith('sister taxon of the same parent clade') ||
+    lower.startsWith('extinct sister taxon of the same parent clade') ||
+    lower.startsWith('ancestral clade in the lineage') ||
+    /^ancestral\s+.+\s+clade\s+uniting\b/.test(lower)
   );
 }
 
-function isPlaceholderSynapomorphy(syn: string): boolean {
+export function isPlaceholderSynapomorphy(syn: string): boolean {
   const lower = syn.trim().toLowerCase();
   return (
     lower.length === 0 ||
     lower.startsWith('taxonomic lineage from global') ||
     lower.startsWith('biological classification from global') ||
     lower.startsWith('descendant sub-clade of') ||
-    lower.startsWith('sibling lineage sharing')
+    lower.startsWith('fossil descendant sub-clade of') ||
+    lower.startsWith('sibling lineage sharing') ||
+    lower.startsWith('fossil sibling lineage sharing')
   );
+}
+
+function isGenericGeologicalPeriod(val: string): boolean {
+  const lower = val.trim().toLowerCase();
+  return (
+    lower.length === 0 ||
+    lower === 'prehistoric' ||
+    lower === 'prehistoric / deep time' ||
+    lower === 'prehistoric to holocene' ||
+    lower === 'holocene' ||
+    lower === 'holocene (present)'
+  );
+}
+
+function isGenericTemporalRange(val: string): boolean {
+  const lower = val.trim().toLowerCase();
+  return (
+    lower.length === 0 ||
+    lower === 'fossil record' ||
+    lower === 'extant' ||
+    lower === 'extant (living)'
+  );
+}
+
+function formatConcretePeriodLabel(period: ConcretePeriod): string {
+  switch (period) {
+    case 'Ordovician-Silurian':
+      return 'Ordovician–Silurian';
+    case 'Paleogene-Neogene':
+      return 'Paleogene–Neogene';
+    case 'Quaternary-Modern':
+      return 'Quaternary';
+    default:
+      return period;
+  }
+}
+
+export function getTaxonCardSnippet(taxon: TaxonNode, subCladeCount = 0): string {
+  if (!isPlaceholderSynapomorphy(taxon.synapomorphy)) {
+    return taxon.synapomorphy.trim();
+  }
+
+  if (!isPlaceholderDescription(taxon.description)) {
+    const desc = taxon.description.trim();
+    const cleanCommon = sanitizeVernacularCommonName(taxon.commonName);
+    const names = [escapeRegex(taxon.scientificName.trim())];
+    if (cleanCommon) {
+      names.push(escapeRegex(cleanCommon));
+    }
+    const leadRe = new RegExp(
+      `^(?:the\\s+)?(?:${names.join('|')})(?:\\s*\\([^)]{1,65}\\))?\\s+(?:is|are|was|were)\\s+(?:an?\\s+)?`,
+      'i',
+    );
+    const stripped = desc.replace(leadRe, '').trim();
+    if (stripped.length >= 16 && stripped !== desc) {
+      return stripped.charAt(0).toUpperCase() + stripped.slice(1);
+    }
+    return desc;
+  }
+
+  let periodLabel = !isGenericGeologicalPeriod(taxon.geologicalPeriod)
+    ? taxon.geologicalPeriod.trim()
+    : '';
+  const temporalSource = `${taxon.temporalRange} ${taxon.extinctionTime ?? ''}`;
+  const rangeMatch = temporalSource.match(/(\d+(?:\.\d+)?)\s*[–-]\s*(\d+(?:\.\d+)?)\s*Ma/i);
+  const singleMatch = !rangeMatch ? temporalSource.match(/(\d+(?:\.\d+)?)\s*Ma/i) : null;
+
+  if (!periodLabel && rangeMatch) {
+    const earlyMa = Number.parseFloat(rangeMatch[1]!);
+    const lateMa = Number.parseFloat(rangeMatch[2]!);
+    if (Number.isFinite(earlyMa) && Number.isFinite(lateMa)) {
+      const earlyP = formatConcretePeriodLabel(ageMaToGeologicalPeriod(earlyMa));
+      const lateP = formatConcretePeriodLabel(ageMaToGeologicalPeriod(lateMa));
+      periodLabel = earlyP !== lateP && lateMa > 0 ? `${earlyP}–${lateP}` : earlyP;
+    }
+  } else if (!periodLabel && singleMatch) {
+    const ageMa = Number.parseFloat(singleMatch[1]!);
+    if (Number.isFinite(ageMa)) {
+      periodLabel = formatConcretePeriodLabel(ageMaToGeologicalPeriod(ageMa));
+    }
+  }
+
+  let rangeLabel = !isGenericTemporalRange(taxon.temporalRange)
+    ? taxon.temporalRange.trim()
+    : '';
+  if (!rangeLabel && taxon.extinctionTime) {
+    const extMaMatch = taxon.extinctionTime.match(/~?\d+(?:\.\d+)?\s*Ma/i);
+    if (extMaMatch) {
+      rangeLabel = extMaMatch[0].startsWith('~') ? extMaMatch[0] : `~${extMaMatch[0]}`;
+    }
+  }
+
+  const rawLoc = taxon.fossilOrDiscoveryLocation?.trim() ?? '';
+  const rawHabitat = taxon.habitat.trim();
+  const habitatLower = rawHabitat.toLowerCase();
+  const isGenericHabitat =
+    habitatLower.length === 0 ||
+    habitatLower === 'global' ||
+    habitatLower === 'global biosphere' ||
+    habitatLower === 'worldwide' ||
+    habitatLower === 'prehistoric environment';
+  const locationOrHabitat = rawLoc || (!isGenericHabitat ? rawHabitat : '');
+
+  const parts: string[] = [];
+  if (periodLabel) parts.push(periodLabel);
+  if (
+    rangeLabel &&
+    (!periodLabel || !rangeLabel.toLowerCase().includes(periodLabel.toLowerCase()))
+  ) {
+    parts.push(rangeLabel);
+  }
+  if (locationOrHabitat) parts.push(locationOrHabitat);
+  if (subCladeCount > 0) parts.push(`${subCladeCount} sub-lineages`);
+
+  if (parts.length > 0) {
+    return parts.join(' • ');
+  }
+
+  if (subCladeCount > 0) {
+    return `${getRankLabel(taxon.rank)} clade • ${subCladeCount} sub-lineages`;
+  }
+  if (taxon.isExtinct) {
+    return `Extinct ${getRankLabel(taxon.rank).toLowerCase()} • Fossil record`;
+  }
+  return `Extant ${getRankLabel(taxon.rank).toLowerCase()} lineage`;
 }
 
 function escapeRegex(value: string): string {
@@ -1065,12 +1198,15 @@ export function createTaxonomyDatabase(
         let bestDescription: string;
         if (
           !isPlaceholderDescription(incoming.description) &&
-          isPlaceholderDescription(existingEntry.description)
+          (isPlaceholderDescription(existingEntry.description) ||
+            (existingEntry.description.startsWith('Fossil record from ') &&
+              !incoming.description.startsWith('Fossil record from ')))
         ) {
           bestDescription = incoming.description;
         } else if (
           incoming.description.length > existingEntry.description.length &&
-          !isPlaceholderDescription(incoming.description)
+          !isPlaceholderDescription(incoming.description) &&
+          !incoming.description.startsWith('Fossil record from ')
         ) {
           bestDescription = incoming.description;
         } else if (existingEntry.description.trim().length > 0) {
@@ -1078,6 +1214,18 @@ export function createTaxonomyDatabase(
         } else {
           bestDescription = incoming.description;
         }
+
+        const bestGeologicalPeriod =
+          !isGenericGeologicalPeriod(incoming.geologicalPeriod) &&
+          isGenericGeologicalPeriod(existingEntry.geologicalPeriod)
+            ? incoming.geologicalPeriod
+            : existingEntry.geologicalPeriod;
+
+        const bestTemporalRange =
+          !isGenericTemporalRange(incoming.temporalRange) &&
+          isGenericTemporalRange(existingEntry.temporalRange)
+            ? incoming.temporalRange
+            : existingEntry.temporalRange;
 
         let bestSynapomorphy: string;
         if (
@@ -1140,6 +1288,8 @@ export function createTaxonomyDatabase(
           imageUrl: bestImageUrl,
           isExtinct: existingEntry.isExtinct || incoming.isExtinct,
           extinctionTime: existingEntry.extinctionTime ?? incoming.extinctionTime,
+          geologicalPeriod: bestGeologicalPeriod,
+          temporalRange: bestTemporalRange,
           description: bestDescription,
           synapomorphy: bestSynapomorphy,
           parentId: bestParentId,

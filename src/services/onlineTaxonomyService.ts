@@ -8,8 +8,11 @@ import {
   isInvalidOrNonCladisticTaxonName,
   isPlaceholderImageUrl,
 } from '../domain/extinctionInference.ts';
+import { ageMaToGeologicalPeriod } from '../domain/geochronology.ts';
 import {
   getRankLabel,
+  isPlaceholderDescription,
+  isPlaceholderSynapomorphy,
   sanitizeVernacularCommonName,
   type TaxonomyDatabaseInstance,
   taxonomyDatabase,
@@ -142,6 +145,9 @@ interface PbdbTaxonSummaryRecord {
   is_extant?: string;
   firstapp_max_ma?: number;
   lastapp_min_ma?: number;
+  early_interval?: string;
+  late_interval?: string;
+  n_occs?: number;
 }
 
 interface PbdbTaxaListResponse {
@@ -159,6 +165,9 @@ interface PbdbChildTaxonInfo {
   readonly isSynonym: boolean;
   readonly earlyAgeMa: number | null;
   readonly lateAgeMa: number | null;
+  readonly earlyInterval: string | null;
+  readonly lateInterval: string | null;
+  readonly occurrenceCount: number | null;
 }
 
 interface WikiSummaryPayload {
@@ -533,6 +542,73 @@ function formatPbdbTemporalFields(
   return {
     extinctionTime: 'Fossil record (Prehistoric)',
     temporalRange: 'Fossil record',
+  };
+}
+
+function formatReadablePeriod(ageMa: number): string {
+  const period = ageMaToGeologicalPeriod(ageMa);
+  switch (period) {
+    case 'Ordovician-Silurian':
+      return 'Ordovician–Silurian';
+    case 'Paleogene-Neogene':
+      return 'Paleogene–Neogene';
+    case 'Quaternary-Modern':
+      return 'Quaternary';
+    default:
+      return period;
+  }
+}
+
+function formatPbdbChildStratigraphy(
+  pbdb: PbdbChildTaxonInfo | undefined,
+): { geologicalPeriod: string; summary: string } | null {
+  if (!pbdb || (pbdb.earlyAgeMa === null && !pbdb.earlyInterval)) {
+    return null;
+  }
+
+  const earlyPeriod =
+    pbdb.earlyAgeMa !== null ? formatReadablePeriod(pbdb.earlyAgeMa) : null;
+  const latePeriod =
+    pbdb.lateAgeMa !== null ? formatReadablePeriod(pbdb.lateAgeMa) : null;
+  const periodBase =
+    earlyPeriod &&
+    latePeriod &&
+    earlyPeriod !== latePeriod &&
+    (pbdb.lateAgeMa ?? 0) > 0.012
+      ? `${earlyPeriod} – ${latePeriod}`
+      : (earlyPeriod ?? 'Prehistoric');
+
+  const intervalParts: string[] = [];
+  if (pbdb.earlyInterval) intervalParts.push(pbdb.earlyInterval);
+  if (
+    pbdb.lateInterval &&
+    pbdb.lateInterval.toLowerCase() !== (pbdb.earlyInterval ?? '').toLowerCase()
+  ) {
+    intervalParts.push(pbdb.lateInterval);
+  }
+  const intervalLabel = intervalParts.join(' – ');
+  const geologicalPeriod =
+    intervalLabel &&
+    intervalLabel.toLowerCase() !== periodBase.toLowerCase() &&
+    !periodBase.toLowerCase().includes(intervalLabel.toLowerCase())
+      ? `${periodBase} (${intervalLabel})`
+      : periodBase;
+
+  const temporal = formatPbdbTemporalFields(pbdb);
+  const rangeSnippet =
+    temporal && temporal.temporalRange !== 'Fossil record'
+      ? ` (${temporal.temporalRange})`
+      : '';
+  const occSnippet =
+    pbdb.occurrenceCount !== null && pbdb.occurrenceCount > 0
+      ? ` • ${pbdb.occurrenceCount.toLocaleString('en-US')} PBDB ${
+          pbdb.occurrenceCount === 1 ? 'occurrence' : 'occurrences'
+        }`
+      : '';
+
+  return {
+    geologicalPeriod,
+    summary: `Fossil record from the ${geologicalPeriod}${rangeSnippet}${occSnippet}.`,
   };
 }
 
@@ -2008,7 +2084,7 @@ export class OnlineTaxonomyService implements OnlineTaxonomyRepositoryContract {
 
     // 4. Finalize Descendants & Siblings with full ancestorPathIds & extinction inheritance
     const targetIsExtinctClade = isExtinct && taxon.id !== 'luca';
-    const descendantNodes: TaxonNode[] = isTerminalSpeciesRank
+    const rawDescendantNodes: TaxonNode[] = isTerminalSpeciesRank
       ? []
       : Array.from(rawDescendants.values()).map((child) =>
           this.db.normalizeTaxonExtinction(
@@ -2024,6 +2100,10 @@ export class OnlineTaxonomyService implements OnlineTaxonomyRepositoryContract {
             [...hierarchyNames, child.scientificName],
           ),
         );
+    const descendantNodes =
+      rawDescendantNodes.length > 0
+        ? await this.enrichDescendantsFromWikipediaBatch(rawDescendantNodes, signal)
+        : rawDescendantNodes;
     const seedChildrenForTaxon = isSeedNode
       ? (this.db.findSeedByScientificName(taxon.scientificName)?.childrenIds ?? [])
       : [];
@@ -2665,6 +2745,12 @@ export class OnlineTaxonomyService implements OnlineTaxonomyRepositoryContract {
           isSynonym,
           earlyAgeMa,
           lateAgeMa,
+          earlyInterval: rec.early_interval?.trim() || null,
+          lateInterval: rec.late_interval?.trim() || null,
+          occurrenceCount:
+            typeof rec.n_occs === 'number' && Number.isFinite(rec.n_occs) && rec.n_occs > 0
+              ? rec.n_occs
+              : null,
         };
 
         const existing = map.get(normKey);
@@ -2681,6 +2767,142 @@ export class OnlineTaxonomyService implements OnlineTaxonomyRepositoryContract {
       return map;
     } catch {
       return null;
+    }
+  }
+
+  private async enrichDescendantsFromWikipediaBatch(
+    nodes: readonly TaxonNode[],
+    signal?: AbortSignal,
+  ): Promise<TaxonNode[]> {
+    const candidates = nodes
+      .filter(
+        (n) =>
+          !this.db.findSeedByScientificName(n.scientificName) &&
+          (isPlaceholderSynapomorphy(n.synapomorphy) || !n.imageUrl),
+      )
+      .slice(0, 20);
+    if (candidates.length === 0) {
+      return [...nodes];
+    }
+
+    interface MwBatchDetailPage {
+      title?: string;
+      missing?: boolean;
+      description?: string;
+      extract?: string;
+      thumbnail?: { source?: string };
+    }
+    interface MwBatchDetailResponse {
+      query?: {
+        normalized?: { from: string; to: string }[];
+        redirects?: { from: string; to: string }[];
+        pages?: MwBatchDetailPage[] | Record<string, MwBatchDetailPage>;
+      };
+    }
+
+    try {
+      const titles = candidates.map((n) => n.scientificName.trim()).join('|');
+      const params = new URLSearchParams({
+        action: 'query',
+        prop: 'description|extracts|pageimages',
+        exintro: '1',
+        exsentences: '1',
+        explaintext: '1',
+        exlimit: '20',
+        piprop: 'thumbnail',
+        pithumbsize: '500',
+        pilicense: 'free',
+        redirects: '1',
+        titles,
+        format: 'json',
+        formatversion: '2',
+        origin: '*',
+      });
+      const url = `https://en.wikipedia.org/w/api.php?${params.toString()}`;
+      const { data } = await auditedScientificFetch<MwBatchDetailResponse>(
+        'Wikipedia',
+        url,
+        'CC BY-SA / Public Domain (Wikimedia Commons)',
+        signal ? { signal } : undefined,
+      );
+
+      const normMap = new Map<string, string>();
+      for (const n of data.query?.normalized ?? []) {
+        normMap.set(n.from, n.to);
+      }
+      const redirMap = new Map<string, string>();
+      for (const r of data.query?.redirects ?? []) {
+        redirMap.set(r.from, r.to);
+      }
+      const resolveTitle = (raw: string): string => {
+        const s1 = normMap.get(raw) ?? raw;
+        return redirMap.get(s1) ?? s1;
+      };
+
+      const rawPages = data.query?.pages ?? [];
+      const pageList: MwBatchDetailPage[] = Array.isArray(rawPages)
+        ? rawPages
+        : Object.values(rawPages);
+      const pageByLowerTitle = new Map<string, MwBatchDetailPage>();
+      for (const page of pageList) {
+        if (!page || page.missing || !page.title) continue;
+        pageByLowerTitle.set(page.title.toLowerCase(), page);
+      }
+
+      const candidateIds = new Set(candidates.map((c) => c.id));
+      return nodes.map((node) => {
+        if (!candidateIds.has(node.id)) return node;
+        const resolvedTitle = resolveTitle(node.scientificName.trim()).toLowerCase();
+        const page =
+          pageByLowerTitle.get(resolvedTitle) ??
+          pageByLowerTitle.get(node.scientificName.trim().toLowerCase());
+        if (!page) return node;
+
+        const cleanExtract = page.extract?.trim() ?? '';
+        const cleanDesc = page.description?.trim() ?? '';
+        const wikiSummary =
+          cleanExtract ||
+          (cleanDesc.split(/\s+/).length >= 4 ? cleanDesc : '');
+
+        const shouldReplaceDescription =
+          wikiSummary.length > 0 &&
+          (isPlaceholderDescription(node.description) ||
+            node.description.startsWith('Fossil record from ') ||
+            node.description.endsWith('recorded on iNaturalist.'));
+
+        let nextImageUrl = node.imageUrl;
+        let nextMedia = node.media;
+        if (!nextImageUrl && page.thumbnail?.source) {
+          const normalizedThumb = normalizeWikimediaThumbStepUrl(page.thumbnail.source);
+          if (isAllowedMediaUrl(normalizedThumb)) {
+            const pageTitle = page.title || node.scientificName;
+            const wikiMedia: TaxonMediaAttribution = {
+              imageUrl: normalizedThumb,
+              source: 'Wikipedia',
+              license: 'CC BY-SA / Public Domain (Wikimedia Commons)',
+              attribution: `Wikipedia / Wikimedia Commons (${pageTitle})`,
+              sourcePageUrl: `https://en.wikipedia.org/wiki/${encodeURIComponent(pageTitle.replace(/ /g, '_'))}`,
+              isSilhouette: false,
+            };
+            this.setImageCache(node.scientificName.toLowerCase(), wikiMedia);
+            nextImageUrl = normalizedThumb;
+            nextMedia = wikiMedia;
+          }
+        }
+
+        if (!shouldReplaceDescription && nextImageUrl === node.imageUrl) {
+          return node;
+        }
+
+        return {
+          ...node,
+          description: shouldReplaceDescription ? wikiSummary : node.description,
+          imageUrl: nextImageUrl,
+          ...(nextMedia ? { media: nextMedia } : {}),
+        };
+      });
+    } catch {
+      return [...nodes];
     }
   }
 
@@ -2766,6 +2988,7 @@ export class OnlineTaxonomyService implements OnlineTaxonomyRepositoryContract {
       const cExtinct =
         cObj.extinct === true || parentIsExtinct || pbdbInfo?.isExtinct === true;
       const pbdbTemporal = cExtinct ? formatPbdbTemporalFields(pbdbInfo) : null;
+      const pbdbStrat = cExtinct ? formatPbdbChildStratigraphy(pbdbInfo) : null;
       const cMedia = toInatMediaAttribution(cObj.default_photo);
       if (cMedia) {
         this.setImageCache(normKey, cMedia);
@@ -2774,6 +2997,12 @@ export class OnlineTaxonomyService implements OnlineTaxonomyRepositoryContract {
       const nodeId = existingDbNode?.id ?? `online-inat-${cId}`;
       const mergedMedia = existingDbNode?.media ?? cMedia;
       const mergedImageUrl = existingDbNode?.imageUrl ?? cMedia?.imageUrl ?? null;
+      const obsCount =
+        typeof cObj.observations_count === 'number' &&
+        Number.isFinite(cObj.observations_count) &&
+        cObj.observations_count > 0
+          ? cObj.observations_count
+          : 0;
 
       const node = this.db.normalizeTaxonExtinction(
         {
@@ -2791,17 +3020,24 @@ export class OnlineTaxonomyService implements OnlineTaxonomyRepositoryContract {
           temporalRange: cExtinct
             ? (pbdbTemporal?.temporalRange ?? 'Fossil record')
             : 'Extant (Living)',
-          geologicalPeriod: cExtinct ? 'Prehistoric' : 'Holocene',
+          geologicalPeriod: cExtinct
+            ? (pbdbStrat?.geologicalPeriod ?? 'Prehistoric')
+            : 'Holocene',
           synapomorphy:
-            existingDbNode?.synapomorphy ??
-            (isSibling
-              ? `Sibling lineage sharing immediate ancestor ${parentSciName}`
-              : `Descendant sub-clade of ${parentSciName}`),
+            existingDbNode && !isPlaceholderSynapomorphy(existingDbNode.synapomorphy)
+              ? existingDbNode.synapomorphy
+              : isSibling
+                ? `Sibling lineage sharing immediate ancestor ${parentSciName}`
+                : `Descendant sub-clade of ${parentSciName}`,
           description:
-            existingDbNode?.description ??
-            (isSibling
-              ? `Sister taxon of the same parent clade (${parentSciName}).`
-              : `Daughter lineage of ${parentSciName}.`),
+            existingDbNode && !isPlaceholderDescription(existingDbNode.description)
+              ? existingDbNode.description
+              : (pbdbStrat?.summary ??
+                (!cExtinct && obsCount > 0
+                  ? `${obsCount.toLocaleString('en-US')} global observations recorded on iNaturalist.`
+                  : isSibling
+                    ? `Sister taxon of the same parent clade (${parentSciName}).`
+                    : `Daughter lineage of ${parentSciName}.`)),
           habitat: existingDbNode?.habitat ?? 'Worldwide',
           dietOrMetabolism: existingDbNode?.dietOrMetabolism ?? 'Heterotrophic / Autotrophic',
           imageUrl: mergedImageUrl,
@@ -2935,6 +3171,7 @@ export class OnlineTaxonomyService implements OnlineTaxonomyRepositoryContract {
       }
 
       const pbdbTemporal = inferredExtinct ? formatPbdbTemporalFields(pbdbInfo) : null;
+      const pbdbStrat = inferredExtinct ? formatPbdbChildStratigraphy(pbdbInfo) : null;
       const nodeId = existingInMap?.id ?? existingDbNode?.id ?? `online-${cKey}`;
       const mergedMedia = existingInMap?.media ?? existingDbNode?.media;
       const mergedImageUrl =
@@ -2961,17 +3198,22 @@ export class OnlineTaxonomyService implements OnlineTaxonomyRepositoryContract {
                 ? existingInMap.temporalRange
                 : 'Fossil record'))
             : 'Extant (Living)',
-          geologicalPeriod: inferredExtinct ? 'Prehistoric' : 'Holocene (Present)',
+          geologicalPeriod: inferredExtinct
+            ? (pbdbStrat?.geologicalPeriod ?? 'Prehistoric')
+            : 'Holocene (Present)',
           synapomorphy:
-            existingDbNode?.synapomorphy ??
-            (isSibling
-              ? `Sibling lineage sharing immediate ancestor ${parentSciName}`
-              : `Descendant sub-clade of ${parentSciName}`),
+            existingDbNode && !isPlaceholderSynapomorphy(existingDbNode.synapomorphy)
+              ? existingDbNode.synapomorphy
+              : isSibling
+                ? `Sibling lineage sharing immediate ancestor ${parentSciName}`
+                : `Descendant sub-clade of ${parentSciName}`,
           description:
-            existingDbNode?.description ??
-            (isSibling
-              ? `Sister taxon of the same parent clade (${parentSciName}).`
-              : `Daughter lineage of ${parentSciName}.`),
+            existingDbNode && !isPlaceholderDescription(existingDbNode.description)
+              ? existingDbNode.description
+              : (pbdbStrat?.summary ??
+                (isSibling
+                  ? `Sister taxon of the same parent clade (${parentSciName}).`
+                  : `Daughter lineage of ${parentSciName}.`)),
           habitat: existingDbNode?.habitat ?? 'Worldwide',
           dietOrMetabolism: existingDbNode?.dietOrMetabolism ?? 'Heterotrophic / Autotrophic',
           imageUrl: mergedImageUrl,
@@ -3024,6 +3266,7 @@ export class OnlineTaxonomyService implements OnlineTaxonomyRepositoryContract {
 
       const existingDbNode = this.db.findTaxonByScientificName(info.scientificName);
       const temporal = formatPbdbTemporalFields(info);
+      const strat = formatPbdbChildStratigraphy(info);
       const nodeId = existingDbNode?.id ?? `online-pbdb-${info.taxonNo}`;
 
       const node = this.db.normalizeTaxonExtinction(
@@ -3039,17 +3282,20 @@ export class OnlineTaxonomyService implements OnlineTaxonomyRepositoryContract {
             existingDbNode?.extinctionTime ??
             'Fossil record (Prehistoric)',
           temporalRange: temporal?.temporalRange ?? 'Fossil record',
-          geologicalPeriod: 'Prehistoric',
+          geologicalPeriod: strat?.geologicalPeriod ?? 'Prehistoric',
           synapomorphy:
-            existingDbNode?.synapomorphy ??
-            (isSibling
-              ? `Fossil sibling lineage sharing immediate ancestor ${parentSciName}`
-              : `Fossil descendant sub-clade of ${parentSciName}`),
+            existingDbNode && !isPlaceholderSynapomorphy(existingDbNode.synapomorphy)
+              ? existingDbNode.synapomorphy
+              : isSibling
+                ? `Fossil sibling lineage sharing immediate ancestor ${parentSciName}`
+                : `Fossil descendant sub-clade of ${parentSciName}`,
           description:
-            existingDbNode?.description ??
-            (isSibling
-              ? `Extinct sister taxon of the same parent clade (${parentSciName}), documented in the Paleobiology Database.`
-              : `Extinct daughter lineage of ${parentSciName}, documented in the Paleobiology Database.`),
+            existingDbNode && !isPlaceholderDescription(existingDbNode.description)
+              ? existingDbNode.description
+              : (strat?.summary ??
+                (isSibling
+                  ? `Extinct sister taxon of the same parent clade (${parentSciName}), documented in the Paleobiology Database.`
+                  : `Extinct daughter lineage of ${parentSciName}, documented in the Paleobiology Database.`)),
           habitat: existingDbNode?.habitat ?? 'Prehistoric environment',
           dietOrMetabolism: existingDbNode?.dietOrMetabolism ?? 'Heterotrophic / Autotrophic',
           imageUrl: existingDbNode?.imageUrl ?? null,

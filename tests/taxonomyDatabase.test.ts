@@ -20,10 +20,13 @@ import {
   getDomainMeta,
   getRankLabel,
   getRankLevel,
+  getTaxonCardSnippet,
   getTaxonDisplayName,
   getTaxonExtinctionSummary,
   getTaxonShortName,
   isGenericTaxonomicDescription,
+  isPlaceholderDescription,
+  isPlaceholderSynapomorphy,
   MAX_ABSORBED_TAXA_CACHE,
   NON_ROOT_DOMAINS,
   sanitizeVernacularCommonName,
@@ -1007,5 +1010,83 @@ describe('WS-2 TaxonomyDatabase & Extinction Inference', () => {
     assert.ok(styg);
     assert.equal(styg.commonName, null);
     assert.equal(getTaxonShortName(styg), 'Stygimoloch');
+  });
+
+  it('detects fossil placeholder text and formats informative card snippets', () => {
+    assert.equal(
+      isPlaceholderSynapomorphy('Fossil descendant sub-clade of Amniota'),
+      true,
+    );
+    assert.equal(
+      isPlaceholderDescription(
+        'Extinct daughter lineage of Amniota, documented in the Paleobiology Database.',
+      ),
+      true,
+    );
+
+    const mesosaurus = makeTaxon({
+      id: 'online-meso',
+      scientificName: 'Mesosaurus',
+      rank: 'genus',
+      isExtinct: true,
+      synapomorphy: 'Fossil descendant sub-clade of Amniota',
+      description:
+        'Mesosaurus (meaning "middle lizard") is an extinct genus of marine reptile from the late Early Permian.',
+    });
+    assert.equal(
+      getTaxonCardSnippet(mesosaurus),
+      'Extinct genus of marine reptile from the late Early Permian.',
+    );
+
+    const gnorhimo = makeTaxon({
+      id: 'online-gnorhimo',
+      scientificName: 'Gnorhimosuchus',
+      rank: 'genus',
+      isExtinct: true,
+      geologicalPeriod: 'Prehistoric',
+      temporalRange: '~277.3 – 274.4 Ma',
+      synapomorphy: 'Fossil descendant sub-clade of Amniota',
+      description:
+        'Extinct daughter lineage of Amniota, documented in the Paleobiology Database.',
+    });
+    assert.equal(getTaxonCardSnippet(gnorhimo), 'Permian • ~277.3 – 274.4 Ma');
+
+    const human = taxonomyDatabase.getTaxonById('homo-sapiens');
+    assert.ok(human);
+    assert.equal(getTaxonCardSnippet(human), human.synapomorphy.trim());
+
+    // Re-absorbing with richer Wikipedia description and stratigraphy upgrades PBDB-only node
+    const db = createTaxonomyDatabase(SEED_TAXA);
+    db.absorbTaxa([
+      makeTaxon({
+        id: 'online-upgrade-1',
+        scientificName: 'Kraterokheirodon',
+        rank: 'genus',
+        isExtinct: true,
+        geologicalPeriod: 'Prehistoric',
+        temporalRange: 'Fossil record',
+        synapomorphy: 'Fossil descendant sub-clade of Amniota',
+        description:
+          'Fossil record from the Triassic (Carnian) (~237 – 227.3 Ma) • 1 PBDB occurrence.',
+      }),
+    ]);
+    db.absorbTaxa([
+      makeTaxon({
+        id: 'online-upgrade-1',
+        scientificName: 'Kraterokheirodon',
+        rank: 'genus',
+        isExtinct: true,
+        geologicalPeriod: 'Triassic (Carnian)',
+        temporalRange: '~237 – 227.3 Ma',
+        synapomorphy: 'Fossil descendant sub-clade of Amniota',
+        description:
+          'Kraterokheirodon is an extinct genus of enigmatic tetrapod from the Late Triassic Chinle Formation of Arizona.',
+      }),
+    ]);
+    const upgraded = db.getTaxonById('online-upgrade-1');
+    assert.ok(upgraded);
+    assert.equal(upgraded.geologicalPeriod, 'Triassic (Carnian)');
+    assert.equal(upgraded.temporalRange, '~237 – 227.3 Ma');
+    assert.ok(upgraded.description.includes('Chinle Formation'));
   });
 });

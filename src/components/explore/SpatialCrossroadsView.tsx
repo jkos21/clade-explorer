@@ -3,6 +3,7 @@ import type { ReactElement } from 'react';
 import type { AncestryStep, TaxonNode } from '../../domain/contracts.ts';
 import {
   getRankLabel,
+  getTaxonCardSnippet,
   getTaxonDisplayName,
   getTaxonShortName,
   taxonomyDatabase,
@@ -123,21 +124,25 @@ export function SpatialCrossroadsView(props: SpatialCrossroadsViewProps): ReactE
 
       {/* 2. ↓ Diverging Daughter Lineages */}
       <section className="crossroads-section" data-section="descendants" aria-label="Diverging daughter lineages">
-        <div className="crossroads-section-header">
-          <h2 className="crossroads-section-title">
-            <span aria-hidden="true">↓</span>
-            <span>DIVERGING DAUGHTER LINEAGES ({directChildren.length})</span>
-          </h2>
-          {directChildren.length > 0 ? (
-            <div className="crossroads-counts">
-              {extantCount > 0 ? (
-                <span className="count-extant">{extantCount} Extant</span>
-              ) : null}
-              {extinctCount > 0 ? (
-                <span className="count-extinct">{extinctCount} Extinct</span>
-              ) : null}
-            </div>
-          ) : null}
+        <div className="crossroads-sticky-bar" data-testid="descendants_sticky_header">
+          <div className="crossroads-section-header crossroads-section-header--sticky">
+            <h2 className="crossroads-section-title">
+              <span aria-hidden="true">↓</span>
+              <span>
+                DIVERGING DAUGHTER LINEAGES OF {getTaxonShortName(selectedTaxon).toUpperCase()} ({directChildren.length})
+              </span>
+            </h2>
+            {directChildren.length > 0 ? (
+              <div className="crossroads-counts">
+                {extantCount > 0 ? (
+                  <span className="count-extant">{extantCount} Extant</span>
+                ) : null}
+                {extinctCount > 0 ? (
+                  <span className="count-extinct">{extinctCount} Extinct</span>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
         </div>
 
         {directChildren.length > 0 ? (
@@ -146,7 +151,7 @@ export function SpatialCrossroadsView(props: SpatialCrossroadsViewProps): ReactE
               const subCladeCount = resolveChildCount(child.id);
               const isExpanded = expandedChildIds.has(child.id);
               const grandChildren = isExpanded ? resolveChildNodes(child.id) : [];
-              const snippet = child.synapomorphy.trim() || child.description.trim();
+              const snippet = getTaxonCardSnippet(child, subCladeCount);
 
               return (
                 <div key={child.id} className="daughter-card-wrapper">

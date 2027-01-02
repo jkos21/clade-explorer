@@ -842,4 +842,46 @@ describe('PaleoMapSheet dynamic 2D atlas SSR rendering', () => {
     assert.ok(pachyCrossroadsHtml.includes('<span class="timelapse-current-rank">SPECIES</span>'));
     assert.equal(pachyCrossroadsHtml.includes('Species of pachycephalosaurid dinosaurs'), false);
   });
+
+  test('SpatialCrossroadsView renders sticky daughter header and informative card snippets', () => {
+    const amniota = SEED_TAXA_BY_ID['amniota']!;
+    const gnorhimo = {
+      ...amniota,
+      id: 'online-gnorhimo-ssr',
+      scientificName: 'Gnorhimosuchus',
+      commonName: null,
+      rank: 'genus' as const,
+      isExtinct: true,
+      geologicalPeriod: 'Permian (Kungurian)',
+      temporalRange: '~277.3 – 274.4 Ma',
+      synapomorphy: 'Fossil descendant sub-clade of Amniota',
+      description: 'Extinct daughter lineage of Amniota, documented in the Paleobiology Database.',
+      parentId: amniota.id,
+      childrenIds: [],
+    };
+    const html = renderToStaticMarkup(
+      createElement(SpatialCrossroadsView, {
+        selectedTaxon: amniota,
+        parentTaxon: taxonomyDatabase.getParentTaxon(amniota.id),
+        directChildren: [gnorhimo],
+        sisterTaxa: [],
+        ancestrySteps: taxonomyDatabase.getAncestryToLuca(amniota.id),
+        isLoadingDetails: false,
+        onSelectTaxon: noop,
+        onOpenLineageSheet: noop,
+        onOpenCompareWith: noop,
+      }),
+    );
+
+    assert.ok(html.includes('data-testid="descendants_sticky_header"'));
+    assert.ok(html.includes('DIVERGING DAUGHTER LINEAGES OF'));
+    assert.ok(html.includes('Permian (Kungurian) • ~277.3 – 274.4 Ma'));
+    assert.equal(html.includes('Fossil descendant sub-clade of Amniota'), false);
+
+    const css = readFileSync(resolve(import.meta.dirname, '..', 'src/styles/mobileTheme.css'), 'utf8');
+    const stickyMatch = css.match(/\.crossroads-sticky-bar\s*\{([^}]*)\}/);
+    assert.ok(stickyMatch, 'Expected .crossroads-sticky-bar rule in src/styles/mobileTheme.css');
+    assert.ok(stickyMatch[1]!.includes('position: sticky;'));
+    assert.ok(stickyMatch[1]!.includes('top: 0;'));
+  });
 });
