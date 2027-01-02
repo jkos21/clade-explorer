@@ -2895,6 +2895,87 @@ input[type="search"]::-webkit-search-cancel-button {
   color: var(--bio-on-surface-variant);
 }
 
+.paleomap-inspector-tag.is-tracked {
+  background-color: rgba(245, 158, 11, 0.2);
+  color: #fbbf24;
+}
+
+.paleomap-inspector-tag.is-dig-site {
+  background-color: rgba(245, 158, 11, 0.22);
+  color: #fde68a;
+}
+
+.paleomap-phase-status {
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--bio-outline-subtle);
+  background-color: var(--bio-surface);
+  color: var(--bio-on-surface);
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.paleomap-phase-status.is-extant {
+  border-color: rgba(16, 185, 129, 0.35);
+}
+
+.paleomap-phase-status.is-extinct {
+  border-color: rgba(245, 158, 11, 0.38);
+}
+
+.paleomap-phase-status.is-unoriginated {
+  border-color: rgba(148, 163, 184, 0.4);
+  color: var(--bio-on-surface-variant);
+}
+
+/* Smooth HD GPlates Cross-Fade & Pin Alignment Glide */
+.atlas-offline-land-layer {
+  opacity: 1;
+  transition: opacity 280ms ease-out;
+}
+
+.atlas-offline-land-layer.is-faded-out {
+  opacity: 0;
+}
+
+.gplates-overlay {
+  opacity: 0;
+  transition: opacity 280ms ease-out;
+  pointer-events: none;
+}
+
+.gplates-overlay.is-visible {
+  opacity: 1;
+}
+
+@starting-style {
+  .gplates-overlay.is-visible {
+    opacity: 0;
+  }
+}
+
+.paleomap-pin-cluster {
+  transition: transform 280ms ease-out;
+}
+
+.paleomap-svg-canvas.is-scrubbing .atlas-offline-land-layer,
+.paleomap-svg-canvas.is-scrubbing .gplates-overlay,
+.paleomap-svg-canvas.is-scrubbing .paleomap-pin-cluster {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .atlas-offline-land-layer,
+  .gplates-overlay {
+    transition-duration: 80ms;
+  }
+
+  .paleomap-pin-cluster {
+    transition: none;
+  }
+}
+
 .paleomap-inspector-sub {
   font-size: 0.72rem;
   color: var(--bio-on-surface-variant);

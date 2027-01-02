@@ -469,15 +469,58 @@ describe('PaleoMapSheet dynamic 2D atlas SSR rendering', () => {
     const toolbarIdx = cretaceousHtml.indexOf('paleomap-toolbar');
     assert.ok(canvasIdx !== -1 && toolbarIdx !== -1 && canvasIdx < toolbarIdx, 'Map canvas must render before toolbar controls');
     assert.ok(cretaceousHtml.includes('Maastrichtian'));
-    assert.ok(cretaceousHtml.includes('class="gplates-overlay"'));
+    assert.ok(cretaceousHtml.includes('gplates-overlay is-visible'));
+    assert.ok(cretaceousHtml.includes('atlas-offline-land-layer is-faded-out'));
+    assert.ok(cretaceousHtml.includes('atlas-labels-overlay'));
+    assert.ok(cretaceousHtml.includes('data-testid="paleomap_toggle_contemporaries"'));
+    assert.ok(cretaceousHtml.includes('aria-pressed="false"'));
+    assert.ok(cretaceousHtml.includes('data-testid="paleomap_phase_status"'));
     assert.ok(cretaceousHtml.includes('Tyrannosaurus rex'));
-    assert.equal(cretaceousHtml.includes('class="atlas-landmasses"'), false, 'Fresh GPlates land paths should hide offline landmasses');
+
+    const trexTrackedHtml = renderToStaticMarkup(
+      createElement(PaleoMapSheet, {
+        focalTaxon: trex,
+        scrubbedAgeMa: 30,
+        periodFilter: 'Paleogene-Neogene',
+        liveLocalities: SEED_PALEO_LOCALITIES,
+        gplatesLandPaths: [],
+        gplatesSvgPaths: [],
+        gplatesAgeMa: null,
+        onScrubAgeChange: noop,
+        onPeriodFilterChange: noop,
+        onFetchPbdbLocalities: noop,
+        onFetchGplatesCoastlines: noop,
+        onSelectLocality: noop,
+      }),
+    );
+    assert.ok(trexTrackedHtml.includes('data-pin-state="tracked-fossil"'));
+    assert.ok(trexTrackedHtml.includes('Tracking buried'));
+
+    const trexModernHtml = renderToStaticMarkup(
+      createElement(PaleoMapSheet, {
+        focalTaxon: trex,
+        scrubbedAgeMa: 0,
+        periodFilter: 'Quaternary-Modern',
+        liveLocalities: SEED_PALEO_LOCALITIES,
+        gplatesLandPaths: [],
+        gplatesSvgPaths: [],
+        gplatesAgeMa: null,
+        onScrubAgeChange: noop,
+        onPeriodFilterChange: noop,
+        onFetchPbdbLocalities: noop,
+        onFetchGplatesCoastlines: noop,
+        onSelectLocality: noop,
+      }),
+    );
+    assert.ok(trexModernHtml.includes('data-pin-state="modern-dig-site"'));
+    assert.ok(trexModernHtml.includes('Modern Found Location'));
 
     const permianInlineHtml = renderToStaticMarkup(
       createElement(PaleoMapSheet, {
         focalTaxon: human,
         scrubbedAgeMa: 280,
         periodFilter: 'Permian',
+        showContemporaries: true,
         liveLocalities: SEED_PALEO_LOCALITIES,
         gplatesLandPaths: [],
         gplatesSvgPaths: [],
@@ -495,7 +538,7 @@ describe('PaleoMapSheet dynamic 2D atlas SSR rendering', () => {
     assert.ok(permianInlineHtml.includes('data-testid="paleomap_inline_panel"'));
     assert.ok(permianInlineHtml.includes('Dimetrodon grandis'));
     assert.ok(permianInlineHtml.includes('class="atlas-landmasses"'));
-    assert.equal(permianInlineHtml.includes('class="gplates-overlay"'), false, 'Stale 67 Ma GPlates paths must not render at 280 Ma');
+    assert.equal(permianInlineHtml.includes('gplates-overlay is-visible'), false, 'Stale 67 Ma GPlates paths must not render at 280 Ma');
 
     const loadingEmptyHtml = renderToStaticMarkup(
       createElement(PaleoMapSheet, {
@@ -533,7 +576,7 @@ describe('PaleoMapSheet dynamic 2D atlas SSR rendering', () => {
       }),
     );
     assert.ok(idleEmptyHtml.includes('data-testid="paleomap_empty_horizon_status"'));
-    assert.ok(idleEmptyHtml.includes('No cataloged fossil sites in this narrow 27.9 Ma horizon'));
+    assert.ok(idleEmptyHtml.includes('had not evolved yet at 27.9 Ma'));
   });
 
   test('PaleoMapSheet evaluates temporal badge at exact scrubbedAgeMa instead of coarse periodFilter bucket', () => {

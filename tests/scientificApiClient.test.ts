@@ -9,6 +9,7 @@ import {
   auditedScientificFetch,
   clearScientificCache,
   fetchGplatesPaleogeography,
+  fetchGplatesReconstructedPoints,
   fetchMacrostratInterval,
   fetchPbdbHorizonLocalities,
   fetchPbdbPaleoLocalities,
@@ -934,18 +935,18 @@ describe('GPlates full-feature reconstruction, PBDB horizon & Macrostrat interva
         },
       };
     });
-    // Add an antimeridian-crossing equatorial polygon (must go to coastlinePaths, not closed landPolygonPaths)
+    // Add an antimeridian-crossing equatorial polygon (must split cleanly into filled landPolygonPaths)
     features.push({
       geometry: {
         type: 'Polygon',
         coordinates: [[[175, 0], [-175, 0], [-175, 5], [175, 5], [175, 0]]],
       },
     });
-    // Add a polar cap polygon crossing dateline (must stitch cleanly to pole y=360)
+    // Add a true circum-polar cap polygon encircling the South Pole across the dateline (must stitch cleanly to pole y=360)
     features.push({
       geometry: {
         type: 'Polygon',
-        coordinates: [[[170, -72], [-170, -72], [-160, -78], [160, -78], [170, -72]]],
+        coordinates: [[[170, -72], [-170, -72], [-90, -76], [0, -75], [90, -74], [170, -72]]],
       },
     });
 
@@ -960,8 +961,8 @@ describe('GPlates full-feature reconstruction, PBDB horizon & Macrostrat interva
     assert.equal(result.ageMa, 67);
     assert.equal(calls.length, 1);
     assert.ok(calls[0]!.url.includes('https://gws.gplates.org/reconstruct/coastlines/?time=67&model=MERDITH2021'));
-    assert.ok(result.landPolygonPaths.length >= 411, `Expected >410 land polygons, got ${result.landPolygonPaths.length}`);
-    assert.equal(result.coastlinePaths.length, 1, 'Expected non-polar dateline-crossing polygon in coastlinePaths');
+    assert.ok(result.landPolygonPaths.length >= 412, `Expected >=412 filled land polygons including split dateline polygon, got ${result.landPolygonPaths.length}`);
+    assert.equal(result.coastlinePaths.length, 0, 'Closed polygons crossing dateline should stay filled via buildProjectedLandPaths');
     assert.ok(
       result.landPolygonPaths.some((p) => p.includes(',360')),
       'Expected polar cap ring to stitch to south pole y=360',
@@ -1151,5 +1152,102 @@ describe('GPlates full-feature reconstruction, PBDB horizon & Macrostrat interva
     assert.equal(results.length, 1, 'Non-overlapping 12–5 Ma outlier must be dropped');
     assert.equal(results[0]!.taxonName, 'Equus ferus');
     assert.equal(results[0]!.ageMa, 0.5, 'Wide 5.333–0 Ma bin must clamp to 0–1 Ma bucket midpoint (0.5 Ma)');
+  });
+});
+
+describe('GPlates dateline polygon stitching & point reconstruction', () => {
+  test('fetchGplatesPaleogeography keeps non-polar dateline-crossing polygons filled in landPolygons', async () => {
+    installMockFetch(() =>
+      new Response(
+        JSON.stringify({
+          type: 'FeatureCollection',
+          features: [
+            {
+              type: 'Feature',
+              geometry: {
+                type: 'Polygon',
+                coordinates: [
+                  [
+                    [170, 20],
+                    [-170, 20],
+                    [-170, 40],
+                    [170, 40],
+                    [170, 20],
+                  ],
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    const res = await fetchGplatesPaleogeography(66);
+    assert.ok(res.landPolygons.length >= 2, 'Expected split filled polygons across ±180°');
+    assert.equal(res.landPolygons.length, res.landPolygonPaths.length);
+    assert.equal(res.coastlinePaths.length, 0, 'Closed polygons must not drop into hollow coastline strokes');
+    assert.ok(res.landPolygons.every((p) => p.d.endsWith('Z') && Number.isFinite(p.absLat)));
+  });
+
+  test('fetchGplatesReconstructedPoints shortcuts at 0 Ma and handles null points in batches', async () => {
+    const calls = installMockFetch(() =>
+      new Response(
+        JSON.stringify({
+          type: 'MultiPoint',
+          coordinates: [[-67.67, 54.38], null],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    const atModern = await fetchGplatesReconstructedPoints([[-106.9, 47.5]], 0);
+    assert.equal(calls.length, 0, '0 Ma must not trigger network fetch');
+    assert.deepEqual(atModern.get('-106.9,47.5'), [-106.9, 47.5]);
+
+    const at66 = await fetchGplatesReconstructedPoints(
+      [
+        [-106.9, 47.5],
+        [174.0, -40.7],
+        [-106.9, 47.5], // duplicate should dedupe
+      ],
+      66,
+    );
+    assert.equal(calls.length, 1);
+    assert.ok(calls[0]!.url.includes('https://gws.gplates.org/reconstruct/reconstruct_points/?'));
+    assert.ok(calls[0]!.url.includes('model=MERDITH2021'));
+    assert.ok(calls[0]!.url.includes('return_null_points'));
+    assert.deepEqual(at66.get('-106.9,47.5'), [-67.67, 54.38]);
+    assert.equal(at66.get('174,-40.7'), null);
+  });
+
+  test('fetchPbdbPaleoLocalities parses string-typed modern lat/lng from PBDB v1.2 JSON', async () => {
+    installMockFetch(() =>
+      new Response(
+        JSON.stringify({
+          records: [
+            {
+              occurrence_no: '139292',
+              accepted_name: 'Tyrannosaurus rex',
+              lat: '51.906399',
+              lng: '-113.028900',
+              paleolat: 64.06,
+              paleolng: -68.22,
+              max_ma: 70.6,
+              min_ma: 66.0,
+              formation: 'Scollard',
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    const results = await fetchPbdbPaleoLocalities('Tyrannosaurus rex');
+    assert.equal(results.length, 1);
+    assert.equal(results[0]!.modernLat, 51.906399);
+    assert.equal(results[0]!.modernLng, -113.0289);
+    assert.equal(results[0]!.paleoLat, 64.06);
+    assert.equal(results[0]!.paleoLng, -68.22);
   });
 });

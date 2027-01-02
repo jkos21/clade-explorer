@@ -23,11 +23,14 @@ import {
 } from '../../domain/paleoProjection.ts';
 import { getTaxonDisplayName } from '../../domain/taxonomyDatabase.ts';
 import {
-  getTaxonRepresentativeAgeMa,
+  getTaxonMapDefaultAgeMa,
   toCladeTemporalShape,
 } from '../../domain/urlState.ts';
 import { recordDiagnosticBreadcrumb } from '../../services/crashDiagnostics.ts';
-import type { MacrostratIntervalSummary } from '../../services/scientificApiClient.ts';
+import type {
+  GplatesLandPolygon,
+  MacrostratIntervalSummary,
+} from '../../services/scientificApiClient.ts';
 import type {
   GeologicalPeriodFilter,
   PaleoLocality,
@@ -37,9 +40,11 @@ import {
   MAP_WIDTH,
   buildDriftArcSvgPath,
   clusterProjectedLocalities,
-  filterLocalitiesForHorizon,
+  getBiomeFillForLatitude,
   getPaleogeographyEraData,
-  type LocalityFilterMode,
+  selectMapLocalitiesForView,
+  type MapPinState,
+  type MapPresentationContext,
 } from '../../views/paleoOutlines.ts';
 
 export interface PaleoMapSheetProps {
@@ -47,8 +52,12 @@ export interface PaleoMapSheetProps {
   scrubbedAgeMa: number;
   periodFilter: GeologicalPeriodFilter;
   liveLocalities: readonly PaleoLocality[];
+  descendantTaxonIds?: ReadonlySet<string>;
+  showContemporaries?: boolean;
+  gplatesLandPolygons?: readonly GplatesLandPolygon[];
   gplatesLandPaths?: readonly string[];
   gplatesSvgPaths: readonly string[];
+  gplatesReconstructedPoints?: ReadonlyMap<string, readonly [number, number] | null>;
   gplatesAgeMa: number | null;
   macrostratInterval?: MacrostratIntervalSummary | null;
   isLoadingPbdb?: boolean;
@@ -56,6 +65,8 @@ export interface PaleoMapSheetProps {
   isInlinePanel?: boolean;
   onScrubAgeChange: (ageMa: number) => void;
   onPeriodFilterChange: (period: GeologicalPeriodFilter) => void;
+  onToggleContemporaries?: () => void;
+  onScrubInteractionChange?: (isScrubbing: boolean) => void;
   onFetchPbdbLocalities: () => void;
   onFetchGplatesCoastlines: () => void;
   onSelectLocality: (locality: PaleoLocality) => void;
@@ -89,8 +100,12 @@ interface PaleoMapInnerProps {
   scrubbedAgeMa: number;
   periodFilter: GeologicalPeriodFilter;
   liveLocalities: readonly PaleoLocality[];
+  descendantTaxonIds?: ReadonlySet<string>;
+  showContemporariesProp?: boolean;
+  gplatesLandPolygons: readonly GplatesLandPolygon[];
   gplatesLandPaths: readonly string[];
   gplatesSvgPaths: readonly string[];
+  gplatesReconstructedPoints?: ReadonlyMap<string, readonly [number, number] | null>;
   gplatesAgeMa: number | null;
   macrostratInterval: MacrostratIntervalSummary | null;
   isLoadingPbdb: boolean;
@@ -102,16 +117,33 @@ interface PaleoMapInnerProps {
   onToggleFullscreen: () => void;
   onScrubAgeChange: (ageMa: number) => void;
   onPeriodFilterChange: (period: GeologicalPeriodFilter) => void;
+  onToggleContemporaries?: () => void;
+  onScrubInteractionChange?: (isScrubbing: boolean) => void;
   onFetchPbdbLocalities: () => void;
   onFetchGplatesCoastlines: () => void;
   onSelectLocality: (locality: PaleoLocality) => void;
   onDismiss?: () => void;
 }
 
+const EMPTY_GPLATES_POINTS: ReadonlyMap<string, readonly [number, number] | null> = new Map();
+
 function formatCoord(lat: number, lng: number): string {
   const ns = lat >= 0 ? 'N' : 'S';
   const ew = lng >= 0 ? 'E' : 'W';
   return `${Math.abs(lat).toFixed(1)}°${ns}, ${Math.abs(lng).toFixed(1)}°${ew}`;
+}
+
+function getPinStateTag(pinState: MapPinState): { label: string; className: string } {
+  switch (pinState) {
+    case 'focal-living':
+      return { label: 'Extinction / Living Horizon', className: 'is-focal' };
+    case 'tracked-fossil':
+      return { label: 'Tracked Fossil (Drifting)', className: 'is-tracked' };
+    case 'modern-dig-site':
+      return { label: 'Modern Found Location', className: 'is-dig-site' };
+    case 'contemporary':
+      return { label: 'Contemporary', className: '' };
+  }
 }
 
 function clientToSvg(
@@ -136,8 +168,12 @@ function PaleoMapInnerContent({
   scrubbedAgeMa,
   periodFilter,
   liveLocalities,
+  descendantTaxonIds,
+  showContemporariesProp,
+  gplatesLandPolygons,
   gplatesLandPaths,
   gplatesSvgPaths,
+  gplatesReconstructedPoints = EMPTY_GPLATES_POINTS,
   gplatesAgeMa,
   macrostratInterval,
   isLoadingPbdb,
@@ -149,6 +185,8 @@ function PaleoMapInnerContent({
   onToggleFullscreen,
   onScrubAgeChange,
   onPeriodFilterChange,
+  onToggleContemporaries,
+  onScrubInteractionChange,
   onFetchPbdbLocalities,
   onFetchGplatesCoastlines,
   onSelectLocality,
@@ -159,10 +197,12 @@ function PaleoMapInnerContent({
   const canvasWrapRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
 
-  const [localityMode, setLocalityMode] = useState<LocalityFilterMode>('horizon');
+  const [localShowContemporaries, setLocalShowContemporaries] = useState(false);
+  const effectiveShowContemporaries = showContemporariesProp ?? localShowContemporaries;
   const [showDriftVectors, setShowDriftVectors] = useState(true);
   const [useGplatesLayer, setUseGplatesLayer] = useState(true);
   const [isAnimating, setIsAnimating] = useState(false);
+  const [isScrubSettling, setIsScrubSettling] = useState(false);
   const [selectedOccurrenceId, setSelectedOccurrenceId] = useState<string | null>(null);
   const [fullscreenInspectorOpen, setFullscreenInspectorOpen] = useState(false);
   const [zoom, setZoom] = useState(1);
@@ -171,6 +211,70 @@ function PaleoMapInnerContent({
     cy: MAP_HEIGHT / 2,
   });
   const [containerAspect, setContainerAspect] = useState(MAP_WIDTH / MAP_HEIGHT);
+
+  const isSliderPointerDownRef = useRef(false);
+  const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearSettleTimer = useCallback((): void => {
+    if (settleTimerRef.current !== null) {
+      clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleScrubSettle = useCallback((): void => {
+    clearSettleTimer();
+    settleTimerRef.current = setTimeout(() => {
+      settleTimerRef.current = null;
+      if (!isSliderPointerDownRef.current) {
+        setIsScrubSettling(false);
+      }
+    }, 260);
+  }, [clearSettleTimer]);
+
+  useEffect(() => {
+    return () => {
+      clearSettleTimer();
+      onScrubInteractionChange?.(false);
+    };
+  }, [clearSettleTimer, onScrubInteractionChange]);
+
+  const handleSliderPointerDown = useCallback((): void => {
+    isSliderPointerDownRef.current = true;
+    clearSettleTimer();
+    setIsScrubSettling(true);
+
+    if (typeof window === 'undefined') return;
+    const handlePointerRelease = (): void => {
+      if (!isSliderPointerDownRef.current) return;
+      isSliderPointerDownRef.current = false;
+      window.removeEventListener('pointerup', handlePointerRelease);
+      window.removeEventListener('pointercancel', handlePointerRelease);
+      window.removeEventListener('blur', handlePointerRelease);
+      scheduleScrubSettle();
+    };
+    window.addEventListener('pointerup', handlePointerRelease);
+    window.addEventListener('pointercancel', handlePointerRelease);
+    window.addEventListener('blur', handlePointerRelease);
+  }, [clearSettleTimer, scheduleScrubSettle]);
+
+  const handleToggleContemporaries = useCallback((): void => {
+    recordDiagnosticBreadcrumb('paleomap_toggle_contemporaries', {
+      next: !effectiveShowContemporaries,
+      ageMa: scrubbedAgeMa,
+    });
+    if (onToggleContemporaries) {
+      onToggleContemporaries();
+    } else {
+      setLocalShowContemporaries((prev) => !prev);
+    }
+  }, [effectiveShowContemporaries, onToggleContemporaries, scrubbedAgeMa]);
+
+  const isActivelyMoving = isScrubSettling || isAnimating;
+
+  useEffect(() => {
+    onScrubInteractionChange?.(isActivelyMoving);
+  }, [isActivelyMoving, onScrubInteractionChange]);
 
   const maxZoom = isMapFullscreen ? 6 : 4;
   const activeAspect = isMapFullscreen ? containerAspect : MAP_WIDTH / MAP_HEIGHT;
@@ -255,38 +359,36 @@ function PaleoMapInnerContent({
     };
   }, [isAnimating, onScrubAgeChange]);
 
-  const hasGplatesGeometry = gplatesLandPaths.length > 0 || gplatesSvgPaths.length > 0;
-  const gplatesIsExact =
+  const hasGplatesLand = gplatesLandPolygons.length > 0 || gplatesLandPaths.length > 0;
+  const hasGplatesGeometry = hasGplatesLand || gplatesSvgPaths.length > 0;
+  const hdVisible =
     useGplatesLayer &&
-    !isAnimating &&
+    !isActivelyMoving &&
     gplatesAgeMa !== null &&
     scrubbedAgeMa <= 750 &&
-    Math.abs(gplatesAgeMa - scrubbedAgeMa) <= 3 &&
+    Math.abs(gplatesAgeMa - Math.round(scrubbedAgeMa)) <= 1 &&
     hasGplatesGeometry;
-  const gplatesHoldWhileSyncing =
-    useGplatesLayer &&
-    !isAnimating &&
-    isLoadingGplates &&
-    gplatesAgeMa !== null &&
-    scrubbedAgeMa <= 750 &&
-    Math.abs(gplatesAgeMa - scrubbedAgeMa) <= 18 &&
-    hasGplatesGeometry;
-  const gplatesVisible = gplatesIsExact || gplatesHoldWhileSyncing;
   const showGplatesSyncPill =
-    useGplatesLayer && isLoadingGplates && !isAnimating && scrubbedAgeMa <= 750;
+    useGplatesLayer && isLoadingGplates && !isActivelyMoving && scrubbedAgeMa <= 750;
 
   const eraData = useMemo(
     () =>
       getPaleogeographyEraData(scrubbedAgeMa, {
-        hideOfflineLandmasses: gplatesVisible && gplatesLandPaths.length > 0,
+        fadeOfflineLandmasses: hdVisible && hasGplatesLand,
+        separateLabelsLayer: true,
+        hdReconstructedPoints: hdVisible ? gplatesReconstructedPoints : undefined,
         showBiomes: true,
         showGraticule: true,
       }),
-    [scrubbedAgeMa, gplatesVisible, gplatesLandPaths.length],
+    [scrubbedAgeMa, hdVisible, hasGplatesLand, gplatesReconstructedPoints],
   );
   const eraSvgMarkup = useMemo(
     () => ({ __html: eraData.svgContent }),
     [eraData.svgContent],
+  );
+  const eraLabelsMarkup = useMemo(
+    () => ({ __html: eraData.labelsSvgContent }),
+    [eraData.labelsSvgContent],
   );
 
   const cladeShape = useMemo(() => toCladeTemporalShape(focalTaxon), [focalTaxon]);
@@ -294,8 +396,8 @@ function PaleoMapInnerContent({
     periodFilter: 'all',
     scrubbedAgeMa,
   });
-  const focalRepAgeMa = useMemo(
-    () => getTaxonRepresentativeAgeMa(focalTaxon),
+  const focalSnapAgeMa = useMemo(
+    () => getTaxonMapDefaultAgeMa(focalTaxon),
     [focalTaxon],
   );
   const sliderValue = ageMaToSlider(scrubbedAgeMa);
@@ -306,65 +408,88 @@ function PaleoMapInnerContent({
     '--control-value': String(sliderValue),
   } as CSSProperties;
 
-  const horizonItems = useMemo(
+  const presentation = useMemo<MapPresentationContext>(
     () =>
-      filterLocalitiesForHorizon(liveLocalities, {
-        scrubbedAgeMa,
-        periodFilter,
-        focalTaxon,
-        mode: 'horizon',
-      }),
-    [liveLocalities, scrubbedAgeMa, periodFilter, focalTaxon],
+      hdVisible
+        ? { mode: 'gplates-hd', reconstructedPoints: gplatesReconstructedPoints }
+        : { mode: 'offline' },
+    [hdVisible, gplatesReconstructedPoints],
   );
 
-  const focalItems = useMemo(
+  const selectedItems = useMemo(
     () =>
-      filterLocalitiesForHorizon(liveLocalities, {
+      selectMapLocalitiesForView(liveLocalities, {
         scrubbedAgeMa,
-        periodFilter,
         focalTaxon,
-        mode: 'focal',
+        focalEarlyAgeMa: cladeShape.stratigraphy.earlyAgeMa,
+        focalLateAgeMa: cladeShape.stratigraphy.lateAgeMa,
+        descendantTaxonIds,
+        showContemporaries: effectiveShowContemporaries,
+        presentation,
       }),
-    [liveLocalities, scrubbedAgeMa, periodFilter, focalTaxon],
+    [
+      liveLocalities,
+      scrubbedAgeMa,
+      focalTaxon,
+      cladeShape.stratigraphy.earlyAgeMa,
+      cladeShape.stratigraphy.lateAgeMa,
+      descendantTaxonIds,
+      effectiveShowContemporaries,
+      presentation,
+    ],
   );
 
-  const allItems = useMemo(
-    () =>
-      filterLocalitiesForHorizon(liveLocalities, {
-        scrubbedAgeMa,
-        periodFilter,
-        focalTaxon,
-        mode: 'all',
-      }),
-    [liveLocalities, scrubbedAgeMa, periodFilter, focalTaxon],
+  const focalItemsCount = useMemo(
+    () => selectedItems.filter((i) => i.isFocalMatch).length,
+    [selectedItems],
+  );
+  const contemporaryCount = useMemo(
+    () => selectedItems.filter((i) => i.pinState === 'contemporary').length,
+    [selectedItems],
   );
 
-  const filteredItems =
-    localityMode === 'horizon'
-      ? horizonItems
-      : localityMode === 'focal'
-        ? focalItems
-        : allItems;
+  const availableContemporariesCount = useMemo(() => {
+    if (effectiveShowContemporaries) return contemporaryCount;
+    return selectMapLocalitiesForView(liveLocalities, {
+      scrubbedAgeMa,
+      focalTaxon,
+      focalEarlyAgeMa: cladeShape.stratigraphy.earlyAgeMa,
+      focalLateAgeMa: cladeShape.stratigraphy.lateAgeMa,
+      descendantTaxonIds,
+      showContemporaries: true,
+      presentation,
+    }).filter((i) => i.pinState === 'contemporary').length;
+  }, [
+    effectiveShowContemporaries,
+    contemporaryCount,
+    liveLocalities,
+    scrubbedAgeMa,
+    focalTaxon,
+    cladeShape.stratigraphy.earlyAgeMa,
+    cladeShape.stratigraphy.lateAgeMa,
+    descendantTaxonIds,
+    presentation,
+  ]);
 
   const clusters = useMemo(
     () =>
       clusterProjectedLocalities(
-        filteredItems,
+        selectedItems,
         zoom >= 2.5 ? 8 : zoom >= 1.5 ? 12 : 16,
         zoom >= 2 ? 14 : 8,
       ),
-    [filteredItems, zoom],
+    [selectedItems, zoom],
   );
 
   const activeItem = useMemo(() => {
     if (selectedOccurrenceId) {
-      const found =
-        filteredItems.find((i) => i.locality.occurrenceId === selectedOccurrenceId) ??
-        allItems.find((i) => i.locality.occurrenceId === selectedOccurrenceId);
+      const found = selectedItems.find(
+        (i) => i.locality.occurrenceId === selectedOccurrenceId,
+      );
       if (found) return found;
     }
-    return filteredItems[0] ?? null;
-  }, [selectedOccurrenceId, filteredItems, allItems]);
+    return selectedItems[0] ?? null;
+  }, [selectedOccurrenceId, selectedItems]);
 
   const activeCluster = useMemo(() => {
     if (!activeItem) return null;
@@ -384,6 +509,27 @@ function PaleoMapInnerContent({
       activeItem.projected.modernY,
     );
   }, [showDriftVectors, activeItem]);
+
+  const isPreOrigin = scrubbedAgeMa > cladeShape.stratigraphy.earlyAgeMa + 0.05 && focalItemsCount === 0;
+  const earlyMa = cladeShape.stratigraphy.earlyAgeMa;
+  const lateMa = cladeShape.stratigraphy.lateAgeMa;
+
+  const phaseStatusText = useMemo(() => {
+    const name = getTaxonDisplayName(focalTaxon);
+    if (isPreOrigin) {
+      return `⏳ Before ${name} evolved (appears ~${earlyMa} Ma)`;
+    }
+    if (focalTaxon.isExtinct && lateMa > 0 && Math.abs(scrubbedAgeMa - lateMa) <= 0.15) {
+      return `☄️ Extinction Horizon (${lateMa} Ma) — scrub right toward 0 Ma to track buried fossils to modern found sites`;
+    }
+    if (focalTaxon.isExtinct && scrubbedAgeMa <= 0.02) {
+      return `⛏️ Present Day (0 Ma) — modern found / excavation locations of ${name}`;
+    }
+    if (focalTaxon.isExtinct && scrubbedAgeMa < lateMa - 0.15) {
+      return `🦴 Tracking buried ${name} fossils across drifting plates toward present-day found locations`;
+    }
+    return `● ${name} living range (${earlyMa}–${lateMa} Ma)`;
+  }, [focalTaxon, isPreOrigin, earlyMa, lateMa, scrubbedAgeMa]);
 
   const focalStartSlider = ageMaToSlider(cladeShape.stratigraphy.earlyAgeMa);
   const focalEndSlider = ageMaToSlider(cladeShape.stratigraphy.lateAgeMa);
@@ -482,7 +628,7 @@ function PaleoMapInnerContent({
       from: zoom,
       to: nextZoom,
       ageMa: scrubbedAgeMa,
-      gplatesFresh: gplatesVisible,
+      gplatesFresh: hdVisible,
       fullscreen: isMapFullscreen,
       clusters: clusters.length,
     });
@@ -758,10 +904,15 @@ function PaleoMapInnerContent({
             step={1}
             value={sliderValue}
             style={sliderStyle}
+            onPointerDown={handleSliderPointerDown}
             onChange={(e) => {
               setIsAnimating(false);
+              setIsScrubSettling(true);
               const nextAge = sliderToAgeMa(Number(e.target.value));
               onScrubAgeChange(nextAge);
+              if (!isSliderPointerDownRef.current) {
+                scheduleScrubSettle();
+              }
             }}
             aria-label="Geological time scrubber from 4,200 Ma to 0 Ma"
             aria-valuetext={`${scrubbedAgeMa} million years ago, ${eraData.epochLabel}`}
@@ -804,13 +955,22 @@ function PaleoMapInnerContent({
           </div>
         </div>
 
+        <div
+          className={`paleomap-phase-status is-${temporalStatus.status}`}
+          data-testid="paleomap_phase_status"
+          role="status"
+          aria-live="polite"
+        >
+          {phaseStatusText}
+        </div>
+
         <div className="paleomap-playback-row">
           <button
             type="button"
             className={`paleomap-chip-btn${isAnimating ? ' is-active' : ''}`}
             onClick={() => {
               if (!isAnimating && scrubbedAgeMa <= 0.1) {
-                onScrubAgeChange(541);
+                onScrubAgeChange(focalSnapAgeMa > 0.5 ? focalSnapAgeMa : 541);
               }
               setIsAnimating((prev) => !prev);
             }}
@@ -819,17 +979,32 @@ function PaleoMapInnerContent({
             {isAnimating ? '⏸ Pause Drift' : '▶ Animate Drift'}
           </button>
 
-          {Math.abs(scrubbedAgeMa - focalRepAgeMa) > 1 && (
+          {Math.abs(scrubbedAgeMa - focalSnapAgeMa) > 0.25 && (
             <button
               type="button"
               className="paleomap-chip-btn"
               onClick={() => {
                 setIsAnimating(false);
-                onScrubAgeChange(focalRepAgeMa);
+                onScrubAgeChange(focalSnapAgeMa);
               }}
               data-testid="paleomap_snap_focal_button"
             >
-              🎯 Snap to {taxonShortName} ({focalRepAgeMa} Ma)
+              🎯 Snap to {taxonShortName}
+              {focalTaxon.isExtinct && focalSnapAgeMa > 0 ? ' Extinction' : ''} ({focalSnapAgeMa} Ma)
+            </button>
+          )}
+
+          {focalTaxon.isExtinct && focalSnapAgeMa > 0.5 && scrubbedAgeMa > 0.25 && (
+            <button
+              type="button"
+              className="paleomap-chip-btn"
+              onClick={() => {
+                setIsAnimating(false);
+                onScrubAgeChange(0);
+              }}
+              data-testid="paleomap_jump_modern_button"
+            >
+              ⛏️ Found Location (0 Ma)
             </button>
           )}
         </div>
@@ -896,7 +1071,7 @@ function PaleoMapInnerContent({
           preserveAspectRatio="xMidYMid meet"
           role="img"
           aria-label={`Natural Earth paleogeographic world map at ${scrubbedAgeMa} Ma showing ${clusters.length} fossil locality markers`}
-          className={`paleomap-svg-canvas${zoom > 1 ? ' is-zoomed' : ''}`}
+          className={`paleomap-svg-canvas${zoom > 1 ? ' is-zoomed' : ''}${isActivelyMoving ? ' is-scrubbing' : ''}`}
           style={{ touchAction: isMapFullscreen || zoom > 1 ? 'none' : 'pan-y' }}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
@@ -905,36 +1080,55 @@ function PaleoMapInnerContent({
         >
           <g dangerouslySetInnerHTML={eraSvgMarkup} />
 
-          {/* Live GPlates MERDITH2021 Filled Land Polygons & Coastlines (harmonized & flicker-free while scrubbing) */}
-          {gplatesVisible && (
+          {/* Live GPlates MERDITH2021 Filled Land Polygons & Coastlines (smooth opacity cross-fade after scrubbing settles) */}
+          {hasGplatesGeometry && (
             <g
-              className="gplates-overlay"
+              className={`gplates-overlay${hdVisible ? ' is-visible' : ''}`}
               clipPath="url(#atlasWorldClip)"
-              opacity={gplatesIsExact ? 1 : 0.78}
+              aria-hidden={!hdVisible}
             >
-              {gplatesLandPaths.map((d, idx) => (
-                <path
-                  key={`gl-${idx}`}
-                  d={d}
-                  fill="#234857"
-                  stroke="#38bdf8"
-                  strokeWidth={(0.65 * markerScale).toFixed(2)}
-                  strokeOpacity="0.72"
-                  fillOpacity="0.92"
-                />
-              ))}
+              {gplatesLandPolygons.length > 0
+                ? gplatesLandPolygons.map((poly, idx) => (
+                    <path
+                      key={`glp-${idx}`}
+                      d={poly.d}
+                      fill={getBiomeFillForLatitude(poly.absLat, scrubbedAgeMa, true)}
+                      stroke="#7dd3fc"
+                      strokeWidth={(0.48 * markerScale).toFixed(2)}
+                      strokeOpacity="0.28"
+                      fillOpacity="0.96"
+                    />
+                  ))
+                : gplatesLandPaths.map((d, idx) => (
+                    <path
+                      key={`gl-${idx}`}
+                      d={d}
+                      fill={getBiomeFillForLatitude(30, scrubbedAgeMa, true)}
+                      stroke="#7dd3fc"
+                      strokeWidth={(0.48 * markerScale).toFixed(2)}
+                      strokeOpacity="0.28"
+                      fillOpacity="0.96"
+                    />
+                  ))}
               {gplatesSvgPaths.map((d, idx) => (
                 <path
                   key={`gc-${idx}`}
                   d={d}
                   fill="none"
                   stroke="#7dd3fc"
-                  strokeWidth={(0.85 * markerScale).toFixed(2)}
-                  strokeOpacity="0.88"
+                  strokeWidth={(0.8 * markerScale).toFixed(2)}
+                  strokeOpacity="0.72"
                 />
               ))}
             </g>
           )}
+
+          {/* Contextual continent & ocean labels stay visible above both offline and HD layers */}
+          <g
+            className="atlas-labels-overlay"
+            pointerEvents="none"
+            dangerouslySetInnerHTML={eraLabelsMarkup}
+          />
 
           {/* Continental Drift Trajectory Vector for Active Locality */}
           {driftArcPath && activeItem && (
@@ -966,38 +1160,46 @@ function PaleoMapInnerContent({
             </g>
           )}
 
-          {/* Clustered Locality Pins with Collision-Free Labels */}
+          {/* Clustered Locality Pins with smooth alignment glide on HD cross-fade */}
           {clusters.map((cluster) => {
             const loc = cluster.primary.locality;
+            const pinState = cluster.primary.pinState;
             const isSelected = activeCluster?.id === cluster.id;
+            const isFocalLiving = pinState === 'focal-living';
+            const isTrackedOrDig = pinState === 'tracked-fossil' || pinState === 'modern-dig-site';
             const isFocal = cluster.hasFocal;
-            const isRelict = cluster.primary.temporalStatus === 'relict-fossil';
-            const radius = (isFocal ? 5.8 : isSelected ? 5.4 : cluster.count > 1 ? 5.2 : 4.2) * markerScale;
-            const fillColor = isFocal
+            const radius = (isFocal ? 5.6 : isSelected ? 5.0 : cluster.count > 1 ? 4.8 : 3.9) * markerScale;
+            const fillColor = isFocalLiving
               ? '#fb7185'
-              : isRelict
-                ? '#64748b'
-                : '#fbbf24';
-            const strokeColor = isSelected ? '#ffffff' : isFocal ? '#ffe4e6' : '#0f172a';
+              : isTrackedOrDig
+                ? '#f59e0b'
+                : '#38bdf8';
+            const strokeColor = isSelected ? '#ffffff' : isFocalLiving ? '#ffe4e6' : '#0f172a';
             const labelText =
               cluster.count > 1
                 ? `${loc.taxonName} (+${cluster.count - 1})`
                 : `${loc.taxonName} (${loc.ageMa} Ma)`;
-            const fontSize = (isFocal || isSelected ? 7.8 : 6.9) * markerScale;
-            const labelOffset = radius + 3.5 * markerScale;
+            const fontSize = (isFocal || isSelected ? 7.8 : 6.7) * markerScale;
+            const labelOffset = radius + 3.8 * markerScale;
 
             return (
               <g
                 key={cluster.id}
                 role="button"
                 tabIndex={0}
+                className="paleomap-pin-cluster"
+                style={{
+                  cursor: 'pointer',
+                  transform: `translate(${cluster.x.toFixed(1)}px, ${cluster.y.toFixed(1)}px)`,
+                }}
                 data-pin-interactive="true"
-                style={{ cursor: 'pointer' }}
+                data-pin-state={pinState}
                 onClick={() => {
                   recordDiagnosticBreadcrumb('paleomap_select_pin', {
                     taxon: loc.taxonName,
                     ageMa: loc.ageMa,
                     count: cluster.count,
+                    pinState,
                   });
                   setSelectedOccurrenceId(loc.occurrenceId);
                   setFullscreenInspectorOpen(true);
@@ -1011,31 +1213,41 @@ function PaleoMapInnerContent({
                 }}
               >
                 <title>
-                  {`${loc.taxonName} (${loc.ageMa} Ma)${loc.formation ? ` — ${loc.formation}` : ''} • At ${scrubbedAgeMa} Ma: ${formatCoord(cluster.primary.projected.lat, cluster.primary.projected.lng)} • Drift: ${cluster.primary.projected.driftKm.toLocaleString()} km`}
+                  {`${loc.taxonName} (${loc.ageMa} Ma)${loc.formation ? ` — ${loc.formation}` : ''} • ${getPinStateTag(pinState).label} • At ${scrubbedAgeMa} Ma: ${formatCoord(cluster.primary.projected.lat, cluster.primary.projected.lng)} • Drift to found site: ${cluster.primary.projected.driftKm.toLocaleString()} km`}
                 </title>
                 {(isFocal || isSelected) && (
                   <circle
-                    cx={cluster.x.toFixed(1)}
-                    cy={cluster.y.toFixed(1)}
+                    cx={0}
+                    cy={0}
                     r={(radius + 3.6 * markerScale).toFixed(1)}
                     fill="none"
                     stroke={isSelected ? '#38bdf8' : '#fb7185'}
                     strokeWidth={(1.2 * markerScale).toFixed(2)}
-                    opacity="0.72"
+                    strokeDasharray={isTrackedOrDig ? `${(2.6 * markerScale).toFixed(1)} ${(1.8 * markerScale).toFixed(1)}` : undefined}
+                    opacity="0.82"
                   />
                 )}
                 <circle
-                  cx={cluster.x.toFixed(1)}
-                  cy={cluster.y.toFixed(1)}
+                  cx={0}
+                  cy={0}
                   r={radius.toFixed(1)}
                   fill={fillColor}
                   stroke={strokeColor}
                   strokeWidth={(1.3 * markerScale).toFixed(2)}
                 />
+                {isTrackedOrDig && cluster.count === 1 && (
+                  <circle
+                    cx={0}
+                    cy={0}
+                    r={(radius * 0.42).toFixed(1)}
+                    fill="#0f172a"
+                    pointerEvents="none"
+                  />
+                )}
                 {cluster.count > 1 && (
                   <text
-                    x={cluster.x.toFixed(1)}
-                    y={(cluster.y + 2.4 * markerScale).toFixed(1)}
+                    x={0}
+                    y={(2.4 * markerScale).toFixed(1)}
                     fill="#0f172a"
                     fontSize={(5.8 * markerScale).toFixed(1)}
                     fontWeight="800"
@@ -1047,14 +1259,10 @@ function PaleoMapInnerContent({
                 )}
                 {(cluster.labelSide !== 'none' || isSelected) && (
                   <text
-                    x={(
-                      cluster.labelSide === 'left'
-                        ? cluster.x - labelOffset
-                        : cluster.x + labelOffset
-                    ).toFixed(1)}
-                    y={(cluster.y + 2.5 * markerScale).toFixed(1)}
+                    x={(cluster.labelSide === 'left' ? -labelOffset : labelOffset).toFixed(1)}
+                    y={(2.5 * markerScale).toFixed(1)}
                     textAnchor={cluster.labelSide === 'left' ? 'end' : 'start'}
-                    fill={isFocal || isSelected ? '#ffffff' : '#e2e8f0'}
+                    fill={isFocal || isSelected ? '#ffffff' : '#bae6fd'}
                     fontSize={fontSize.toFixed(1)}
                     fontWeight={isFocal || isSelected ? '700' : '600'}
                     stroke="#020617"
@@ -1071,8 +1279,8 @@ function PaleoMapInnerContent({
         </svg>
       </div>
 
-      {/* Honest Empty-Horizon Status Banner */}
-      {filteredItems.length === 0 && (
+      {/* Honest Empty-Horizon / Pre-Origin Banner */}
+      {selectedItems.length === 0 && (
         <div
           className="paleomap-empty-banner"
           role="status"
@@ -1084,26 +1292,32 @@ function PaleoMapInnerContent({
               ? `⏳ Loading PBDB fossils for ${scrubbedAgeMa} Ma…`
               : scrubbedAgeMa > 3800
                 ? `🌋 Hadean–Eoarchean pre-fossil horizon (${scrubbedAgeMa} Ma) — predates preserved fossil localities.`
-                : `No cataloged fossil sites in this narrow ${scrubbedAgeMa} Ma horizon — try Focal Lineage or scrub through time.`}
+                : isPreOrigin
+                  ? `⏳ ${getTaxonDisplayName(focalTaxon)} had not evolved yet at ${scrubbedAgeMa} Ma (lived ${earlyMa}–${lateMa} Ma).`
+                  : `No cataloged fossil sites for ${getTaxonDisplayName(focalTaxon)} at ${scrubbedAgeMa} Ma — refresh PBDB or enable Contemporaries.`}
           </span>
-          {localityMode === 'horizon' && (focalItems.length > 0 || allItems.length > 0) && (
+          {(isPreOrigin || (!effectiveShowContemporaries && availableContemporariesCount > 0)) && (
             <div className="paleomap-empty-actions">
-              {focalItems.length > 0 && (
+              {isPreOrigin && (
                 <button
                   type="button"
                   className="paleomap-chip-btn"
-                  onClick={() => setLocalityMode('focal')}
+                  onClick={() => {
+                    setIsAnimating(false);
+                    onScrubAgeChange(focalSnapAgeMa);
+                  }}
                 >
-                  Focal Lineage ({focalItems.length})
+                  🎯 Snap to {taxonShortName}
+                  {focalTaxon.isExtinct && focalSnapAgeMa > 0 ? ' Extinction' : ''} ({focalSnapAgeMa} Ma)
                 </button>
               )}
-              {allItems.length > 0 && (
+              {!effectiveShowContemporaries && availableContemporariesCount > 0 && (
                 <button
                   type="button"
                   className="paleomap-chip-btn"
-                  onClick={() => setLocalityMode('all')}
+                  onClick={handleToggleContemporaries}
                 >
-                  All Eras ({allItems.length})
+                  Show Contemporaries ({availableContemporariesCount})
                 </button>
               )}
             </div>
@@ -1124,19 +1338,9 @@ function PaleoMapInnerContent({
                 📍 {activeItem.locality.taxonName} ({activeItem.locality.ageMa} Ma)
               </strong>
               <span
-                className={`paleomap-inspector-tag${
-                  activeItem.isFocalMatch
-                    ? ' is-focal'
-                    : activeItem.temporalStatus === 'relict-fossil'
-                      ? ' is-relict'
-                      : ''
-                }`}
+                className={`paleomap-inspector-tag ${getPinStateTag(activeItem.pinState).className}`.trim()}
               >
-                {activeItem.isFocalMatch
-                  ? 'Focal Lineage'
-                  : activeItem.temporalStatus === 'relict-fossil'
-                    ? 'Older Fossil'
-                    : 'Horizon Site'}
+                {getPinStateTag(activeItem.pinState).label}
               </span>
               {isMapFullscreen && (
                 <button
@@ -1159,11 +1363,11 @@ function PaleoMapInnerContent({
             )}
             <div className="paleomap-inspector-coords">
               <span>
-                Paleo: {formatCoord(activeItem.locality.paleoLat, activeItem.locality.paleoLng)}
+                At {scrubbedAgeMa} Ma: {formatCoord(activeItem.projected.lat, activeItem.projected.lng)}
               </span>
               <span aria-hidden="true">→</span>
               <span>
-                Modern: {formatCoord(activeItem.locality.modernLat, activeItem.locality.modernLng)}
+                Found: {formatCoord(activeItem.locality.modernLat, activeItem.locality.modernLng)}
               </span>
               {activeItem.projected.driftKm >= 50 && (
                 <span className="paleomap-drift-km">
@@ -1201,41 +1405,17 @@ function PaleoMapInnerContent({
         </section>
       )}
 
-      {/* Locality Lens & Layer Toolbar */}
+      {/* Layer & Contemporaries Toolbar */}
       <div className="paleomap-toolbar">
-        <div className="paleomap-toolbar-group" role="group" aria-label="Locality filter">
+        <div className="paleomap-toolbar-group" role="group" aria-label="Fossil pin filters">
           <button
             type="button"
-            className={`paleomap-chip-btn${localityMode === 'horizon' ? ' is-active' : ''}`}
-            onClick={() => {
-              recordDiagnosticBreadcrumb('paleomap_mode', { mode: 'horizon', ageMa: scrubbedAgeMa });
-              setLocalityMode('horizon');
-            }}
-            data-testid="paleomap_mode_horizon"
+            className={`paleomap-chip-btn${effectiveShowContemporaries ? ' is-active' : ''}`}
+            onClick={handleToggleContemporaries}
+            aria-pressed={effectiveShowContemporaries}
+            data-testid="paleomap_toggle_contemporaries"
           >
-            Active Horizon ({horizonItems.length})
-          </button>
-          <button
-            type="button"
-            className={`paleomap-chip-btn${localityMode === 'focal' ? ' is-active' : ''}`}
-            onClick={() => {
-              recordDiagnosticBreadcrumb('paleomap_mode', { mode: 'focal', ageMa: scrubbedAgeMa });
-              setLocalityMode('focal');
-            }}
-            data-testid="paleomap_mode_focal"
-          >
-            Focal Lineage ({focalItems.length})
-          </button>
-          <button
-            type="button"
-            className={`paleomap-chip-btn${localityMode === 'all' ? ' is-active' : ''}`}
-            onClick={() => {
-              recordDiagnosticBreadcrumb('paleomap_mode', { mode: 'all', ageMa: scrubbedAgeMa });
-              setLocalityMode('all');
-            }}
-            data-testid="paleomap_mode_all"
-          >
-            All Eras ({allItems.length})
+            Contemporaries{effectiveShowContemporaries ? ` (${contemporaryCount})` : ''}
           </button>
         </div>
 
@@ -1253,8 +1433,9 @@ function PaleoMapInnerContent({
             className={`paleomap-chip-btn${useGplatesLayer ? ' is-active' : ''}`}
             onClick={() => setUseGplatesLayer((prev) => !prev)}
             aria-pressed={useGplatesLayer}
+            data-testid="paleomap_toggle_hd"
           >
-            GPlates {gplatesVisible ? `${gplatesAgeMa} Ma` : 'MERDITH2021'}
+            HD Coastlines ({hdVisible ? `${gplatesAgeMa} Ma` : 'GPlates'})
           </button>
         </div>
       </div>
@@ -1295,20 +1476,19 @@ function PaleoMapInnerContent({
       <div className="paleomap-legend-row">
         <span>
           <strong>Configuration:</strong> {eraData.configurationName}
-          {gplatesVisible ? ` • GPlates MERDITH2021 (${gplatesAgeMa} Ma)` : ''}
+          {hdVisible ? ` • GPlates MERDITH2021 (${gplatesAgeMa} Ma)` : ''}
         </span>
         <div className="paleomap-legend-items">
-          <span>🔴 Focal</span>
-          <span>🟡 Active ({horizonItems.length})</span>
-          <span>⚪ Older Relic</span>
-          <span>🔵 GPlates</span>
+          <span>🔴 Living / Extinction</span>
+          <span>🟠 Tracked / Found Site</span>
+          {effectiveShowContemporaries && <span>🔵 Contemporary ({contemporaryCount})</span>}
         </div>
       </div>
 
       {/* Dynamic Quick-Jump Locality Pills (updates with slider!) */}
-      {filteredItems.length > 0 && (
+      {selectedItems.length > 0 && (
         <div className="paleomap-pill-strip" aria-label="Locations at current horizon">
-          {filteredItems.slice(0, 14).map((item) => {
+          {selectedItems.slice(0, 14).map((item) => {
             const loc = item.locality;
             const isSelected = activeItem?.locality.occurrenceId === loc.occurrenceId;
             return (
@@ -1319,6 +1499,7 @@ function PaleoMapInnerContent({
                   recordDiagnosticBreadcrumb('paleomap_select_pill', {
                     taxon: loc.taxonName,
                     ageMa: loc.ageMa,
+                    pinState: item.pinState,
                   });
                   setSelectedOccurrenceId(loc.occurrenceId);
                   setFullscreenInspectorOpen(true);
@@ -1341,8 +1522,12 @@ export function PaleoMapSheet({
   scrubbedAgeMa,
   periodFilter,
   liveLocalities,
+  descendantTaxonIds,
+  showContemporaries,
+  gplatesLandPolygons = [],
   gplatesLandPaths = [],
   gplatesSvgPaths,
+  gplatesReconstructedPoints,
   gplatesAgeMa,
   macrostratInterval = null,
   isLoadingPbdb = false,
@@ -1350,6 +1535,8 @@ export function PaleoMapSheet({
   isInlinePanel = false,
   onScrubAgeChange,
   onPeriodFilterChange,
+  onToggleContemporaries,
+  onScrubInteractionChange,
   onFetchPbdbLocalities,
   onFetchGplatesCoastlines,
   onSelectLocality,
@@ -1445,8 +1632,12 @@ export function PaleoMapSheet({
           scrubbedAgeMa={scrubbedAgeMa}
           periodFilter={periodFilter}
           liveLocalities={liveLocalities}
+          descendantTaxonIds={descendantTaxonIds}
+          showContemporariesProp={showContemporaries}
+          gplatesLandPolygons={gplatesLandPolygons}
           gplatesLandPaths={gplatesLandPaths}
           gplatesSvgPaths={gplatesSvgPaths}
+          gplatesReconstructedPoints={gplatesReconstructedPoints}
           gplatesAgeMa={gplatesAgeMa}
           macrostratInterval={macrostratInterval}
           isLoadingPbdb={isLoadingPbdb}
@@ -1458,6 +1649,8 @@ export function PaleoMapSheet({
           onToggleFullscreen={toggleFullscreen}
           onScrubAgeChange={onScrubAgeChange}
           onPeriodFilterChange={onPeriodFilterChange}
+          onToggleContemporaries={onToggleContemporaries}
+          onScrubInteractionChange={onScrubInteractionChange}
           onFetchPbdbLocalities={onFetchPbdbLocalities}
           onFetchGplatesCoastlines={onFetchGplatesCoastlines}
           onSelectLocality={onSelectLocality}
@@ -1491,8 +1684,12 @@ export function PaleoMapSheet({
         scrubbedAgeMa={scrubbedAgeMa}
         periodFilter={periodFilter}
         liveLocalities={liveLocalities}
+        descendantTaxonIds={descendantTaxonIds}
+        showContemporariesProp={showContemporaries}
+        gplatesLandPolygons={gplatesLandPolygons}
         gplatesLandPaths={gplatesLandPaths}
         gplatesSvgPaths={gplatesSvgPaths}
+        gplatesReconstructedPoints={gplatesReconstructedPoints}
         gplatesAgeMa={gplatesAgeMa}
         macrostratInterval={macrostratInterval}
         isLoadingPbdb={isLoadingPbdb}
@@ -1504,6 +1701,8 @@ export function PaleoMapSheet({
         onToggleFullscreen={toggleFullscreen}
         onScrubAgeChange={onScrubAgeChange}
         onPeriodFilterChange={onPeriodFilterChange}
+        onToggleContemporaries={onToggleContemporaries}
+        onScrubInteractionChange={onScrubInteractionChange}
         onFetchPbdbLocalities={onFetchPbdbLocalities}
         onFetchGplatesCoastlines={onFetchGplatesCoastlines}
         onSelectLocality={onSelectLocality}

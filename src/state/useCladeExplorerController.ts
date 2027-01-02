@@ -35,7 +35,7 @@ import {
 import {
   DEFAULT_PWA_ROUTE_STATE,
   formatUrlSearch,
-  getTaxonRepresentativeAgeMa,
+  getTaxonMapDefaultAgeMa,
   parseSearchQueryParam,
   parseUrlSearch,
   resolveBackAction,
@@ -52,12 +52,15 @@ import {
   ALLOWED_SCIENTIFIC_HOSTS,
   clearScientificCache,
   fetchGplatesPaleogeography,
+  fetchGplatesReconstructedPoints,
   fetchMacrostratInterval,
   fetchPbdbHorizonLocalities,
   fetchPbdbPaleoLocalities,
   getProvenanceLedger,
+  type GplatesLandPolygon,
   type MacrostratIntervalSummary,
 } from '../services/scientificApiClient.ts';
+import { CONTINENT_LABEL_ANCHORS } from '../views/paleoOutlines.ts';
 import { clearThumbnailCache } from '../services/thumbnailService.ts';
 import type {
   GeologicalPeriodFilter,
@@ -301,9 +304,14 @@ export interface CladeExplorerController {
   // PaleoMap State
   readonly effectiveScrubbedAgeMa: number;
   readonly periodFilter: GeologicalPeriodFilter;
+  readonly showContemporaries: boolean;
+  readonly isAtlasScrubbing: boolean;
+  readonly descendantTaxonIds: ReadonlySet<string>;
   readonly liveLocalities: readonly PaleoLocality[];
+  readonly gplatesLandPolygons: readonly GplatesLandPolygon[];
   readonly gplatesLandPaths: readonly string[];
   readonly gplatesSvgPaths: readonly string[];
+  readonly gplatesReconstructedPoints: ReadonlyMap<string, readonly [number, number] | null>;
   readonly gplatesAgeMa: number | null;
   readonly macrostratInterval: MacrostratIntervalSummary | null;
   readonly isLoadingPbdb: boolean;
@@ -378,6 +386,8 @@ export interface CladeExplorerController {
   // PaleoMap & Cache Actions
   readonly setScrubbedAgeMa: (ageMa: number) => void;
   readonly setPeriodFilter: (period: GeologicalPeriodFilter) => void;
+  readonly toggleShowContemporaries: () => void;
+  readonly setAtlasScrubbing: (scrubbing: boolean) => void;
   readonly fetchPbdbLocalitiesForFocal: () => void;
   readonly fetchGplatesCoastlinesForAge: () => void;
   readonly selectLocality: (locality: PaleoLocality) => void;
@@ -451,10 +461,16 @@ export function useCladeExplorerController(): CladeExplorerController {
   });
 
   // PaleoMap state (separate slices so live queries never wipe multi-era seed localities)
+  const [showContemporaries, setShowContemporaries] = useState(false);
+  const [isAtlasScrubbing, setIsAtlasScrubbing] = useState(false);
   const [focalPbdbLocalities, setFocalPbdbLocalities] = useState<readonly PaleoLocality[]>([]);
   const [horizonPbdbLocalities, setHorizonPbdbLocalities] = useState<readonly PaleoLocality[]>([]);
+  const [gplatesLandPolygons, setGplatesLandPolygons] = useState<readonly GplatesLandPolygon[]>([]);
   const [gplatesLandPaths, setGplatesLandPaths] = useState<readonly string[]>([]);
   const [gplatesSvgPaths, setGplatesSvgPaths] = useState<readonly string[]>([]);
+  const [gplatesReconstructedPoints, setGplatesReconstructedPoints] = useState<
+    ReadonlyMap<string, readonly [number, number] | null>
+  >(() => new Map());
   const [gplatesAgeMa, setGplatesAgeMa] = useState<number | null>(null);
   const [macrostratInterval, setMacrostratInterval] =
     useState<MacrostratIntervalSummary | null>(null);
@@ -463,6 +479,7 @@ export function useCladeExplorerController(): CladeExplorerController {
   const [isLoadingGplates, setIsLoadingGplates] = useState(false);
   const gplatesAgeMaRef = useRef<number | null>(null);
   gplatesAgeMaRef.current = gplatesAgeMa;
+  const gplatesSyncKeyRef = useRef<string>('');
 
   // Cancellation & URL sync refs
   const detailAbortRef = useRef<AbortController | null>(null);
@@ -889,9 +906,23 @@ export function useCladeExplorerController(): CladeExplorerController {
   );
 
   const effectiveScrubbedAgeMa = useMemo(
-    () => routeState.scrubbedAgeMa ?? getTaxonRepresentativeAgeMa(selectedTaxon),
+    () => routeState.scrubbedAgeMa ?? getTaxonMapDefaultAgeMa(selectedTaxon),
     [routeState.scrubbedAgeMa, selectedTaxon],
   );
+
+  const descendantTaxonIds = useMemo<ReadonlySet<string>>(() => {
+    if (selectedTaxon.rank === 'species') return new Set<string>();
+    const set = new Set<string>();
+    for (const taxon of allTaxa) {
+      if (
+        taxon.id !== selectedTaxon.id &&
+        taxon.ancestorPathIds.includes(selectedTaxon.id)
+      ) {
+        set.add(taxon.id);
+      }
+    }
+    return set;
+  }, [allTaxa, selectedTaxon.id, selectedTaxon.rank]);
 
   const liveLocalities = useMemo<readonly PaleoLocality[]>(() => {
     const merged = new Map<string, PaleoLocality>();
@@ -903,17 +934,44 @@ export function useCladeExplorerController(): CladeExplorerController {
         merged.set(loc.occurrenceId, loc);
       }
     }
-    for (const loc of horizonPbdbLocalities) {
-      if (!merged.has(loc.occurrenceId)) {
-        merged.set(loc.occurrenceId, loc);
+    if (showContemporaries) {
+      for (const loc of horizonPbdbLocalities) {
+        if (!merged.has(loc.occurrenceId)) {
+          merged.set(loc.occurrenceId, loc);
+        }
       }
     }
     return Array.from(merged.values());
-  }, [focalPbdbLocalities, horizonPbdbLocalities]);
+  }, [focalPbdbLocalities, horizonPbdbLocalities, showContemporaries]);
+
+  const collectModernCoordsForGplates = useCallback((): (readonly [number, number])[] => {
+    const coords: (readonly [number, number])[] = [];
+    for (const anchor of Object.values(CONTINENT_LABEL_ANCHORS)) {
+      coords.push(anchor);
+    }
+    const sources: readonly (readonly PaleoLocality[])[] = showContemporaries
+      ? [focalPbdbLocalities, SEED_PALEO_LOCALITIES, horizonPbdbLocalities]
+      : [focalPbdbLocalities, SEED_PALEO_LOCALITIES];
+    for (const list of sources) {
+      for (const loc of list) {
+        const lng = Number.isFinite(loc.modernLng) ? loc.modernLng : loc.paleoLng;
+        const lat = Number.isFinite(loc.modernLat) ? loc.modernLat : loc.paleoLat;
+        if (Number.isFinite(lng) && Number.isFinite(lat)) {
+          coords.push([lng, lat]);
+        }
+      }
+    }
+    return coords;
+  }, [focalPbdbLocalities, horizonPbdbLocalities, showContemporaries]);
 
   const isAtlasOpen =
     routeState.activeSheet === 'paleomap' ||
     (routeState.mode === 'explore' && isInlinePaleoMapOpen);
+
+  // Reset scrubbing flag when atlas closes or focal taxon changes
+  useEffect(() => {
+    setIsAtlasScrubbing(false);
+  }, [isAtlasOpen, selectedTaxon.id]);
 
   // Auto-sync PBDB focal localities when atlas is open and focal taxon changes
   useEffect(() => {
@@ -971,9 +1029,14 @@ export function useCladeExplorerController(): CladeExplorerController {
     selectedTaxon.stratigraphy?.lateAgeMa,
   ]);
 
-  // Auto-sync GPlates coastlines, PBDB horizon occurrences & Macrostrat ICS metadata on scrub
+  // Auto-sync HD GPlates coastlines + reconstructed points atomically when scrubbing settles
   useEffect(() => {
-    if (!isAtlasOpen) {
+    if (!isAtlasOpen || isAtlasScrubbing) {
+      if (isAtlasScrubbing) {
+        gplatesAbortRef.current?.abort();
+        pbdbHorizonAbortRef.current?.abort();
+        macrostratAbortRef.current?.abort();
+      }
       setIsLoadingHorizonPbdb(false);
       setIsLoadingGplates(false);
       return;
@@ -984,13 +1047,23 @@ export function useCladeExplorerController(): CladeExplorerController {
         ? Math.max(0, Math.min(750, Math.round(effectiveScrubbedAgeMa)))
         : null;
 
+    const coordsForSync = targetGplatesAge !== null ? collectModernCoordsForGplates() : [];
+    const syncKey =
+      targetGplatesAge !== null ? `${targetGplatesAge}|${coordsForSync.length}` : 'none';
+
     if (targetGplatesAge === null) {
       gplatesAbortRef.current?.abort();
+      gplatesSyncKeyRef.current = 'none';
+      setGplatesLandPolygons([]);
       setGplatesLandPaths([]);
       setGplatesSvgPaths([]);
+      setGplatesReconstructedPoints(new Map());
       setGplatesAgeMa(null);
       setIsLoadingGplates(false);
-    } else if (gplatesAgeMaRef.current !== targetGplatesAge) {
+    } else if (
+      gplatesAgeMaRef.current !== targetGplatesAge ||
+      gplatesSyncKeyRef.current !== syncKey
+    ) {
       setIsLoadingGplates(true);
     } else {
       gplatesAbortRef.current?.abort();
@@ -998,29 +1071,43 @@ export function useCladeExplorerController(): CladeExplorerController {
     }
 
     const shouldFetchHorizon =
-      effectiveScrubbedAgeMa >= 0.02 && effectiveScrubbedAgeMa <= 580;
+      showContemporaries &&
+      effectiveScrubbedAgeMa >= 0.02 &&
+      effectiveScrubbedAgeMa <= 580;
 
     if (!shouldFetchHorizon) {
       pbdbHorizonAbortRef.current?.abort();
-      setHorizonPbdbLocalities([]);
       setIsLoadingHorizonPbdb(false);
     } else {
       setIsLoadingHorizonPbdb(true);
     }
 
     const timer = setTimeout(() => {
-      if (targetGplatesAge !== null && gplatesAgeMaRef.current !== targetGplatesAge) {
+      if (
+        targetGplatesAge !== null &&
+        (gplatesAgeMaRef.current !== targetGplatesAge || gplatesSyncKeyRef.current !== syncKey)
+      ) {
         gplatesAbortRef.current?.abort();
         const gpController = new AbortController();
         gplatesAbortRef.current = gpController;
         setIsLoadingGplates(true);
 
-        void fetchGplatesPaleogeography(targetGplatesAge, gpController.signal)
-          .then((result) => {
+        void Promise.all([
+          fetchGplatesPaleogeography(targetGplatesAge, gpController.signal),
+          fetchGplatesReconstructedPoints(
+            coordsForSync,
+            targetGplatesAge,
+            gpController.signal,
+          ).catch(() => new Map<string, readonly [number, number] | null>()),
+        ])
+          .then(([geo, pts]) => {
             if (gpController.signal.aborted) return;
-            setGplatesLandPaths(result.landPolygonPaths);
-            setGplatesSvgPaths(result.coastlinePaths);
-            setGplatesAgeMa(result.ageMa);
+            gplatesSyncKeyRef.current = syncKey;
+            setGplatesLandPolygons(geo.landPolygons);
+            setGplatesLandPaths(geo.landPolygonPaths);
+            setGplatesSvgPaths(geo.coastlinePaths);
+            setGplatesReconstructedPoints(pts);
+            setGplatesAgeMa(geo.ageMa);
             setTopologyRevision((rev) => rev + 1);
           })
           .catch((error: unknown) => {
@@ -1066,12 +1153,18 @@ export function useCladeExplorerController(): CladeExplorerController {
         .catch((error: unknown) => {
           if (isAbortError(error)) return;
         });
-    }, 320);
+    }, 160);
 
     return () => {
       clearTimeout(timer);
     };
-  }, [isAtlasOpen, effectiveScrubbedAgeMa]);
+  }, [
+    isAtlasOpen,
+    isAtlasScrubbing,
+    showContemporaries,
+    effectiveScrubbedAgeMa,
+    collectModernCoordsForGplates,
+  ]);
 
   // Actions
   const selectTaxon = useCallback(
@@ -1625,13 +1718,23 @@ export function useCladeExplorerController(): CladeExplorerController {
     setIsLoadingGplates(true);
 
     const targetAge = Math.min(750, Math.round(effectiveScrubbedAgeMa));
+    const coords = collectModernCoordsForGplates();
+    const syncKey = `${targetAge}|${coords.length}`;
 
-    void fetchGplatesPaleogeography(targetAge, controller.signal)
-      .then((result) => {
+    void Promise.all([
+      fetchGplatesPaleogeography(targetAge, controller.signal),
+      fetchGplatesReconstructedPoints(coords, targetAge, controller.signal).catch(
+        () => new Map<string, readonly [number, number] | null>(),
+      ),
+    ])
+      .then(([geo, pts]) => {
         if (controller.signal.aborted) return;
-        setGplatesLandPaths(result.landPolygonPaths);
-        setGplatesSvgPaths(result.coastlinePaths);
-        setGplatesAgeMa(result.ageMa);
+        gplatesSyncKeyRef.current = syncKey;
+        setGplatesLandPolygons(geo.landPolygons);
+        setGplatesLandPaths(geo.landPolygonPaths);
+        setGplatesSvgPaths(geo.coastlinePaths);
+        setGplatesReconstructedPoints(pts);
+        setGplatesAgeMa(geo.ageMa);
         setTopologyRevision((rev) => rev + 1);
       })
       .catch((error: unknown) => {
@@ -1642,7 +1745,7 @@ export function useCladeExplorerController(): CladeExplorerController {
           setIsLoadingGplates(false);
         }
       });
-  }, [effectiveScrubbedAgeMa]);
+  }, [effectiveScrubbedAgeMa, collectModernCoordsForGplates]);
 
   const selectLocality = useCallback(
     (locality: PaleoLocality) => {
@@ -1709,8 +1812,11 @@ export function useCladeExplorerController(): CladeExplorerController {
     clearThumbnailCache();
     void clearServiceWorkerRuntimeCaches();
     taxonomyDatabase.clearDynamicCacheForTesting();
+    gplatesSyncKeyRef.current = '';
+    setGplatesLandPolygons([]);
     setGplatesLandPaths([]);
     setGplatesSvgPaths([]);
+    setGplatesReconstructedPoints(new Map());
     setGplatesAgeMa(null);
     setMacrostratInterval(null);
     setFocalPbdbLocalities([]);
@@ -1821,9 +1927,14 @@ export function useCladeExplorerController(): CladeExplorerController {
 
     effectiveScrubbedAgeMa,
     periodFilter: routeState.periodFilter,
+    showContemporaries,
+    isAtlasScrubbing,
+    descendantTaxonIds,
     liveLocalities,
+    gplatesLandPolygons,
     gplatesLandPaths,
     gplatesSvgPaths,
+    gplatesReconstructedPoints,
     gplatesAgeMa,
     macrostratInterval,
     isLoadingPbdb: isLoadingFocalPbdb || isLoadingHorizonPbdb,
@@ -1886,6 +1997,8 @@ export function useCladeExplorerController(): CladeExplorerController {
 
     setScrubbedAgeMa,
     setPeriodFilter,
+    toggleShowContemporaries: () => setShowContemporaries((prev) => !prev),
+    setAtlasScrubbing: setIsAtlasScrubbing,
     fetchPbdbLocalitiesForFocal,
     fetchGplatesCoastlinesForAge,
     selectLocality,

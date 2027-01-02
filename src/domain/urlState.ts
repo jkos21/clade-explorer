@@ -507,6 +507,23 @@ export function getTaxonRepresentativeAgeMa(taxon: TaxonNode): number {
   return taxon.isExtinct ? 66 : 0;
 }
 
+/**
+ * Default map horizon age when opening PaleoMap for a taxon:
+ * - Extinct taxa snap to their extinction time (`lateAgeMa`).
+ * - Extant species or shallow clades (`<= 10 Ma`) snap to Present Day (`0 Ma`).
+ * - Deep extant clades snap to their origination age (`earlyAgeMa`).
+ */
+export function getTaxonMapDefaultAgeMa(taxon: TaxonNode): number {
+  const shape = toCladeTemporalShape(taxon);
+  if (taxon.isExtinct) {
+    return shape.stratigraphy.lateAgeMa;
+  }
+  if (taxon.rank === 'species' || shape.stratigraphy.earlyAgeMa <= 10) {
+    return 0;
+  }
+  return shape.stratigraphy.earlyAgeMa;
+}
+
 export function toCladeTemporalShape(taxon: TaxonNode): CladeNode {
   let stratigraphy: StratigraphicInterval;
 

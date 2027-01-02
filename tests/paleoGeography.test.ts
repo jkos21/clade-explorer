@@ -19,6 +19,8 @@ import {
   filterLocalitiesForHorizon,
   getPaleogeographyEraData,
   projectLocalityAtAge,
+  projectLocalityForPresentation,
+  selectMapLocalitiesForView,
 } from '../src/views/paleoOutlines.ts';
 
 describe('Continuous multi-keyframe paleogeographic atlas', () => {
@@ -378,5 +380,104 @@ describe('Dynamic locality projection, filtering, and clustering', () => {
     );
     assert.equal(z5.viewX, 0);
     assert.equal(z5.viewY, 0);
+  });
+
+  test('selectMapLocalitiesForView defaults to focal fossils only, tracks post-extinction to 0 Ma, and hides pre-origin', () => {
+    const trex = SEED_TAXA_BY_ID['tyrannosaurus-rex']!;
+
+    const atExtinction = selectMapLocalitiesForView(SEED_PALEO_LOCALITIES, {
+      scrubbedAgeMa: 66,
+      focalTaxon: trex,
+      focalEarlyAgeMa: 68,
+      focalLateAgeMa: 66,
+      showContemporaries: false,
+      presentation: { mode: 'offline' },
+    });
+    assert.equal(atExtinction.length, 1);
+    assert.equal(atExtinction[0]!.locality.taxonName, 'Tyrannosaurus rex');
+    assert.equal(atExtinction[0]!.pinState, 'focal-living');
+
+    const at35 = selectMapLocalitiesForView(SEED_PALEO_LOCALITIES, {
+      scrubbedAgeMa: 35,
+      focalTaxon: trex,
+      focalEarlyAgeMa: 68,
+      focalLateAgeMa: 66,
+      showContemporaries: false,
+      presentation: { mode: 'offline' },
+    });
+    assert.equal(at35.length, 1);
+    assert.equal(at35[0]!.pinState, 'tracked-fossil');
+
+    const atModern = selectMapLocalitiesForView(SEED_PALEO_LOCALITIES, {
+      scrubbedAgeMa: 0,
+      focalTaxon: trex,
+      focalEarlyAgeMa: 68,
+      focalLateAgeMa: 66,
+      showContemporaries: false,
+      presentation: { mode: 'offline' },
+    });
+    assert.equal(atModern.length, 1);
+    assert.equal(atModern[0]!.pinState, 'modern-dig-site');
+    assert.equal(atModern[0]!.projected.lat, 47.5);
+    assert.equal(atModern[0]!.projected.lng, -106.9);
+
+    const preOrigin = selectMapLocalitiesForView(SEED_PALEO_LOCALITIES, {
+      scrubbedAgeMa: 100,
+      focalTaxon: trex,
+      focalEarlyAgeMa: 68,
+      focalLateAgeMa: 66,
+      showContemporaries: false,
+      presentation: { mode: 'offline' },
+    });
+    assert.equal(preOrigin.length, 0, 'Unoriginated T. rex must not appear at 100 Ma');
+
+    const withContemporaries = selectMapLocalitiesForView(SEED_PALEO_LOCALITIES, {
+      scrubbedAgeMa: 66,
+      focalTaxon: trex,
+      focalEarlyAgeMa: 68,
+      focalLateAgeMa: 66,
+      showContemporaries: true,
+      presentation: { mode: 'offline' },
+    });
+    assert.ok(withContemporaries.some((i) => i.pinState === 'contemporary' && i.locality.taxonName === 'Triceratops horridus'));
+
+    const postKpgContemporaries = selectMapLocalitiesForView(SEED_PALEO_LOCALITIES, {
+      scrubbedAgeMa: 63,
+      focalTaxon: trex,
+      focalEarlyAgeMa: 68,
+      focalLateAgeMa: 66,
+      showContemporaries: true,
+      presentation: { mode: 'offline' },
+    });
+    assert.equal(
+      postKpgContemporaries.some((i) => i.locality.taxonName === 'Triceratops horridus'),
+      false,
+      'Cretaceous contemporaries must not leak across K-Pg boundary into 63 Ma Paleogene',
+    );
+  });
+
+  test('projectLocalityForPresentation aligns pins to offline plate transform and HD GPlates MERDITH2021 coords', () => {
+    const hellCreek = SEED_PALEO_LOCALITIES.find((l) => l.occurrenceId === 'seed_hell_creek_trex')!;
+    assert.ok(hellCreek);
+
+    const offline66 = projectLocalityForPresentation(hellCreek, 66, { mode: 'offline' });
+    const offline35 = projectLocalityForPresentation(hellCreek, 35, { mode: 'offline' });
+    const offline0 = projectLocalityForPresentation(hellCreek, 0, { mode: 'offline' });
+
+    assert.equal(offline0.lat, 47.5);
+    assert.equal(offline0.lng, -106.9);
+    assert.ok(offline35.lng < offline66.lng && offline35.lng > offline0.lng, 'Offline pin must drift smoothly westward from 66 -> 35 -> 0 Ma');
+
+    const hdMap = new Map<string, readonly [number, number] | null>([
+      ['-106.9,47.5', [-67.67, 54.38]],
+    ]);
+    const hd66 = projectLocalityForPresentation(hellCreek, 66, {
+      mode: 'gplates-hd',
+      reconstructedPoints: hdMap,
+    });
+    assert.equal(hd66.lng, -67.67);
+    assert.equal(hd66.lat, 54.38);
+    assert.equal(hd66.paleoX, hd66.x);
+    assert.equal(hd66.paleoY, hd66.y);
   });
 });

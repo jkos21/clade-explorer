@@ -315,6 +315,48 @@ function subdivideSphericalRing(ring: readonly [number, number][], maxArcDeg = 8
   return out;
 }
 
+export function makeCoordLookupKey(lng: number, lat: number): string {
+  return `${Number(normalizeLng(lng).toFixed(2))},${Number(clamp(lat, -90, 90).toFixed(2))}`;
+}
+
+/**
+ * Rigidly transforms a single `[lng, lat]` point across the 3D unit sphere
+ * from `(anchorLng, anchorLat)` to `pose`, matching the exact Rodrigues rotation
+ * and spherical scaling applied to plate polygons.
+ */
+export function transformPointSpherical(
+  lng: number,
+  lat: number,
+  anchorLng: number,
+  anchorLat: number,
+  pose: SphericalPose,
+): [number, number] {
+  const anchorVec = lngLatToVec3(anchorLng, anchorLat);
+  const targetVec = lngLatToVec3(pose.lng, pose.lat);
+  const rotRad = -pose.rotDeg * DEG_TO_RAD;
+
+  const moveDot = clamp(dot(anchorVec, targetVec), -1, 1);
+  const moveAngle = Math.acos(moveDot);
+  const moveAxisRaw = cross(anchorVec, targetVec);
+  const moveAxisLen = Math.hypot(moveAxisRaw[0], moveAxisRaw[1], moveAxisRaw[2]);
+
+  let v = lngLatToVec3(lng, lat);
+  if (Math.abs(pose.scale - 1) > 1e-6) {
+    v = scaleFromAnchor(v, anchorVec, pose.scale);
+  }
+  if (Math.abs(rotRad) > 1e-6) {
+    v = rotateAroundAxis(v, anchorVec, rotRad);
+  }
+  if (moveAngle > 1e-6 && moveAxisLen > 1e-6) {
+    v = rotateAroundAxis(v, moveAxisRaw, moveAngle);
+  } else if (moveAngle > Math.PI - 1e-5) {
+    // Antipodal fallback: rotate 180° around any orthogonal axis
+    const ortho: Vec3 = Math.abs(anchorVec[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0];
+    v = rotateAroundAxis(v, cross(anchorVec, ortho), Math.PI);
+  }
+  return vec3ToLngLat(v);
+}
+
 /**
  * Rigidly transforms a polygon's `[lng, lat]` coordinates across the 3D unit sphere
  * from `(anchorLng, anchorLat)` to `pose`, scaling spherically if `pose.scale !== 1`,
@@ -330,32 +372,9 @@ export function transformPlatePolygonSpherical(
 ): [number, number][] {
   if (coords.length < 3) return [];
 
-  const anchorVec = lngLatToVec3(anchorLng, anchorLat);
-  const targetVec = lngLatToVec3(pose.lng, pose.lat);
-  const rotRad = -pose.rotDeg * DEG_TO_RAD;
-
-  const moveDot = clamp(dot(anchorVec, targetVec), -1, 1);
-  const moveAngle = Math.acos(moveDot);
-  const moveAxisRaw = cross(anchorVec, targetVec);
-  const moveAxisLen = Math.hypot(moveAxisRaw[0], moveAxisRaw[1], moveAxisRaw[2]);
-
-  const transformed: [number, number][] = coords.map(([lng, lat]) => {
-    let v = lngLatToVec3(lng, lat);
-    if (Math.abs(pose.scale - 1) > 1e-6) {
-      v = scaleFromAnchor(v, anchorVec, pose.scale);
-    }
-    if (Math.abs(rotRad) > 1e-6) {
-      v = rotateAroundAxis(v, anchorVec, rotRad);
-    }
-    if (moveAngle > 1e-6 && moveAxisLen > 1e-6) {
-      v = rotateAroundAxis(v, moveAxisRaw, moveAngle);
-    } else if (moveAngle > Math.PI - 1e-5) {
-      // Antipodal fallback: rotate 180° around any orthogonal axis
-      const ortho: Vec3 = Math.abs(anchorVec[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0];
-      v = rotateAroundAxis(v, cross(anchorVec, ortho), Math.PI);
-    }
-    return vec3ToLngLat(v);
-  });
+  const transformed: [number, number][] = coords.map(([lng, lat]) =>
+    transformPointSpherical(lng, lat, anchorLng, anchorLat, pose),
+  );
 
   return subdivideSphericalRing(transformed, 8);
 }

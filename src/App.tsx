@@ -265,8 +265,12 @@ export function App(): ReactElement {
             scrubbedAgeMa={controller.effectiveScrubbedAgeMa}
             periodFilter={controller.periodFilter}
             liveLocalities={controller.liveLocalities}
+            descendantTaxonIds={controller.descendantTaxonIds}
+            showContemporaries={controller.showContemporaries}
+            gplatesLandPolygons={controller.gplatesLandPolygons}
             gplatesLandPaths={controller.gplatesLandPaths}
             gplatesSvgPaths={controller.gplatesSvgPaths}
+            gplatesReconstructedPoints={controller.gplatesReconstructedPoints}
             gplatesAgeMa={controller.gplatesAgeMa}
             macrostratInterval={controller.macrostratInterval}
             isLoadingPbdb={controller.isLoadingPbdb}
@@ -274,6 +278,8 @@ export function App(): ReactElement {
             isInlinePanel={true}
             onScrubAgeChange={controller.setScrubbedAgeMa}
             onPeriodFilterChange={controller.setPeriodFilter}
+            onToggleContemporaries={controller.toggleShowContemporaries}
+            onScrubInteractionChange={controller.setAtlasScrubbing}
             onFetchPbdbLocalities={controller.fetchPbdbLocalitiesForFocal}
             onFetchGplatesCoastlines={controller.fetchGplatesCoastlinesForAge}
             onSelectLocality={controller.selectLocality}
@@ -344,8 +350,12 @@ export function App(): ReactElement {
           scrubbedAgeMa={controller.effectiveScrubbedAgeMa}
           periodFilter={controller.periodFilter}
           liveLocalities={controller.liveLocalities}
+          descendantTaxonIds={controller.descendantTaxonIds}
+          showContemporaries={controller.showContemporaries}
+          gplatesLandPolygons={controller.gplatesLandPolygons}
           gplatesLandPaths={controller.gplatesLandPaths}
           gplatesSvgPaths={controller.gplatesSvgPaths}
+          gplatesReconstructedPoints={controller.gplatesReconstructedPoints}
           gplatesAgeMa={controller.gplatesAgeMa}
           macrostratInterval={controller.macrostratInterval}
           isLoadingPbdb={controller.isLoadingPbdb}
@@ -353,6 +363,8 @@ export function App(): ReactElement {
           isInlinePanel={false}
           onScrubAgeChange={controller.setScrubbedAgeMa}
           onPeriodFilterChange={controller.setPeriodFilter}
+          onToggleContemporaries={controller.toggleShowContemporaries}
+          onScrubInteractionChange={controller.setAtlasScrubbing}
           onFetchPbdbLocalities={controller.fetchPbdbLocalitiesForFocal}
           onFetchGplatesCoastlines={controller.fetchGplatesCoastlinesForAge}
           onSelectLocality={controller.selectLocality}

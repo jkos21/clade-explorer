@@ -5,6 +5,7 @@ import {
   MAP_WIDTH,
   buildGlobeOutlinePath,
   buildProjectedLandPaths,
+  makeCoordLookupKey,
   naturalEarthWidthFactor,
   normalizeLng,
   projectGeoToSvg,
@@ -13,6 +14,7 @@ import {
   toSvgX,
   toSvgY,
   transformPlatePolygonSpherical,
+  transformPointSpherical,
 } from '../domain/paleoProjection.ts';
 import type {
   GeologicalPeriodFilter,
@@ -31,6 +33,9 @@ export { MAP_HEIGHT, MAP_WIDTH, projectGeoToSvg, toSvgX, toSvgY };
 
 export interface PaleogeographyRenderOptions {
   readonly hideOfflineLandmasses?: boolean;
+  readonly fadeOfflineLandmasses?: boolean;
+  readonly separateLabelsLayer?: boolean;
+  readonly hdReconstructedPoints?: ReadonlyMap<string, readonly [number, number] | null>;
   readonly showBiomes?: boolean;
   readonly showGraticule?: boolean;
 }
@@ -44,10 +49,32 @@ export interface PaleogeographyEraData {
   readonly climateState: string;
   readonly seaLevelLabel: string;
   readonly svgContent: string;
+  readonly labelsSvgContent: string;
 }
 
 export type LocalityFilterMode = 'horizon' | 'focal' | 'all';
 export type LocalityTemporalStatus = 'contemporaneous' | 'relict-fossil' | 'associated';
+export type MapPinState = 'focal-living' | 'tracked-fossil' | 'modern-dig-site' | 'contemporary';
+
+export type MapPresentationContext =
+  | { readonly mode: 'offline' }
+  | {
+      readonly mode: 'gplates-hd';
+      readonly reconstructedPoints?: ReadonlyMap<string, readonly [number, number] | null>;
+    };
+
+export const CONTINENT_LABEL_ANCHORS: Readonly<Record<string, readonly [number, number]>> = {
+  laramidia: [-114, 48],
+  appalachia: [-84, 42],
+  north_america: [-98, 44],
+  greenland: [-42, 72],
+  south_america: [-60, -18],
+  africa: [20, 4],
+  eurasia: [56, 51],
+  india: [78, 20],
+  australia: [134, -25],
+  antarctica: [20, -76],
+};
 
 export interface ProjectedLocality {
   readonly lat: number;
@@ -76,12 +103,26 @@ export interface FilteredLocalityItem {
   readonly ageDeltaMa: number;
 }
 
-export interface LocalityCluster {
+export interface SelectedMapLocalityItem extends FilteredLocalityItem {
+  readonly pinState: MapPinState;
+}
+
+export interface MapLocalitySelectionOptions {
+  readonly scrubbedAgeMa: number;
+  readonly focalTaxon: Pick<TaxonNode, 'id' | 'scientificName' | 'rank' | 'isExtinct' | 'ancestorPathIds' | 'stratigraphy'>;
+  readonly focalEarlyAgeMa: number;
+  readonly focalLateAgeMa: number;
+  readonly descendantTaxonIds?: ReadonlySet<string>;
+  readonly showContemporaries: boolean;
+  readonly presentation: MapPresentationContext;
+}
+
+export interface LocalityCluster<T extends FilteredLocalityItem = FilteredLocalityItem> {
   readonly id: string;
   readonly x: number;
   readonly y: number;
-  readonly primary: FilteredLocalityItem;
-  readonly members: readonly FilteredLocalityItem[];
+  readonly primary: T;
+  readonly members: readonly T[];
   readonly count: number;
   readonly hasFocal: boolean;
   readonly labelSide: 'right' | 'left' | 'none';
@@ -339,16 +380,16 @@ export function filterLocalitiesForHorizon(
   });
 }
 
-export function clusterProjectedLocalities(
-  items: readonly FilteredLocalityItem[],
+export function clusterProjectedLocalities<T extends FilteredLocalityItem>(
+  items: readonly T[],
   cellSizePx = 16,
   maxLabels = 8,
-): LocalityCluster[] {
+): LocalityCluster<T>[] {
   const clusterRadius = Math.max(4, cellSizePx);
   const groups: {
     sumX: number;
     sumY: number;
-    members: FilteredLocalityItem[];
+    members: T[];
   }[] = [];
 
   for (const item of items) {
@@ -1070,7 +1111,7 @@ function interpolatePose(plate: PlateDefinition, ageMa: number): Required<PlateP
   };
 }
 
-function getBiomeFillForLatitude(absLat: number, ageMa: number, showBiomes: boolean): string {
+export function getBiomeFillForLatitude(absLat: number, ageMa: number, showBiomes = true): string {
   if (!showBiomes) return '#273a4c';
   if (ageMa > 500) {
     // Barren Precambrian / Early Paleozoic crust (reddish/basaltic cratons)
@@ -1089,6 +1130,331 @@ function getBiomeFillForLatitude(absLat: number, ageMa: number, showBiomes: bool
   if (absLat < 33) return '#64593f'; // Subtropical arid belt
   if (absLat < 56) return '#385149'; // Temperate forest/steppe
   return '#4b5b6b'; // Boreal/polar highland
+}
+
+function isPointInRing(lng: number, lat: number, ring: readonly LonLat[]): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const xi = ring[i]![0];
+    const yi = ring[i]![1];
+    const xj = ring[j]![0];
+    const yj = ring[j]![1];
+    const intersects =
+      yi > lat !== yj > lat &&
+      lng < ((xj - xi) * (lat - yi)) / (yj - yi) + xi;
+    if (intersects) inside = !inside;
+  }
+  return inside;
+}
+
+function findHostOfflinePlate(
+  modernLng: number,
+  modernLat: number,
+  ageMa: number,
+): PlateDefinition | null {
+  const normLng = normalizeLng(modernLng);
+  const clampedLat = clamp(modernLat, -89.8, 89.8);
+
+  if (clampedLat <= -63) {
+    const antarctica = PLATES.find((p) => p.id === 'antarctica');
+    if (antarctica && interpolatePose(antarctica, ageMa).opacity > 0.05) {
+      return antarctica;
+    }
+  }
+
+  // First pass: exact point-in-polygon against 0 Ma continental plates
+  for (const plate of PLATES) {
+    if (plate.id === 'antarctica') continue;
+    if (interpolatePose(plate, ageMa).opacity <= 0.05) continue;
+    for (const poly of plate.polygons) {
+      if (isPointInRing(normLng, clampedLat, poly)) {
+        return plate;
+      }
+    }
+  }
+
+  // Second pass: nearest plate polygon vertex or edge midpoint (within 1,600 km)
+  let bestPlate: PlateDefinition | null = null;
+  let bestDistKm = 1600;
+  for (const plate of PLATES) {
+    if (interpolatePose(plate, ageMa).opacity <= 0.05) continue;
+    for (const poly of plate.polygons) {
+      for (let i = 0; i < poly.length; i++) {
+        const a = poly[i]!;
+        const b = poly[(i + 1) % poly.length]!;
+        const dVert = computeGreatCircleDriftKm(clampedLat, normLng, a[1], a[0]);
+        if (dVert < bestDistKm) {
+          bestDistKm = dVert;
+          bestPlate = plate;
+        }
+        const midLat = (a[1] + b[1]) / 2;
+        const midLng = interpolateLng(a[0], b[0], 0.5);
+        const dMid = computeGreatCircleDriftKm(clampedLat, normLng, midLat, midLng);
+        if (dMid < bestDistKm) {
+          bestDistKm = dMid;
+          bestPlate = plate;
+        }
+      }
+    }
+  }
+
+  return bestPlate;
+}
+
+function projectPointOnOfflinePlate(
+  modernLng: number,
+  modernLat: number,
+  ageMa: number,
+  fallbackPaleo?: { paleoLng: number; paleoLat: number; originAgeMa: number },
+): [number, number] {
+  const normModernLng = normalizeLng(modernLng);
+  const clampedModernLat = clamp(modernLat, -89.8, 89.8);
+  if (ageMa <= 0.02) {
+    return [normModernLng, clampedModernLat];
+  }
+
+  const plate = findHostOfflinePlate(normModernLng, clampedModernLat, ageMa);
+  if (plate) {
+    const pose = interpolatePose(plate, ageMa);
+    return transformPointSpherical(
+      normModernLng,
+      clampedModernLat,
+      plate.anchorLng,
+      plate.anchorLat,
+      pose,
+    );
+  }
+
+  if (fallbackPaleo) {
+    const u = clamp(ageMa / Math.max(0.1, fallbackPaleo.originAgeMa), 0, 1);
+    return [
+      interpolateLng(normModernLng, fallbackPaleo.paleoLng, u),
+      lerp(clampedModernLat, fallbackPaleo.paleoLat, u),
+    ];
+  }
+
+  return [normModernLng, clampedModernLat];
+}
+
+/**
+ * Projects a fossil/evolutionary locality onto the exact coordinate frame of the
+ * active map presentation (`offline` 15-plate Rodrigues transform vs `gplates-hd`
+ * EarthByte `MERDITH2021` reconstructed coordinates).
+ */
+export function projectLocalityForPresentation(
+  loc: PaleoLocality,
+  scrubbedAgeMa: number,
+  presentation: MapPresentationContext,
+): ProjectedLocality {
+  const hasModern =
+    Number.isFinite(loc.modernLat) &&
+    Number.isFinite(loc.modernLng) &&
+    Math.abs(loc.modernLat) <= 90 &&
+    Math.abs(loc.modernLng) <= 180;
+  const modernLat = clamp(hasModern ? loc.modernLat : loc.paleoLat, -89.8, 89.8);
+  const modernLng = normalizeLng(hasModern ? loc.modernLng : loc.paleoLng);
+  const paleoLat = clamp(loc.paleoLat, -89.8, 89.8);
+  const paleoLng = normalizeLng(loc.paleoLng);
+
+  const [originLng, originLat] = projectPointOnOfflinePlate(
+    modernLng,
+    modernLat,
+    Math.max(0, loc.ageMa),
+    { paleoLng, paleoLat, originAgeMa: loc.ageMa },
+  );
+
+  let lng = modernLng;
+  let lat = modernLat;
+
+  if (scrubbedAgeMa > 0.02) {
+    if (presentation.mode === 'gplates-hd') {
+      const key = makeCoordLookupKey(modernLng, modernLat);
+      const hdCoord = presentation.reconstructedPoints?.get(key);
+      if (hdCoord) {
+        lng = hdCoord[0];
+        lat = hdCoord[1];
+      } else if (
+        (!presentation.reconstructedPoints || presentation.reconstructedPoints.size === 0) &&
+        Math.abs(scrubbedAgeMa - loc.ageMa) <= 5
+      ) {
+        lng = paleoLng;
+        lat = paleoLat;
+      } else {
+        [lng, lat] = projectPointOnOfflinePlate(modernLng, modernLat, scrubbedAgeMa, {
+          paleoLng,
+          paleoLat,
+          originAgeMa: loc.ageMa,
+        });
+      }
+    } else {
+      [lng, lat] = projectPointOnOfflinePlate(modernLng, modernLat, scrubbedAgeMa, {
+        paleoLng,
+        paleoLat,
+        originAgeMa: loc.ageMa,
+      });
+    }
+  }
+
+  const [x, y] = projectGeoToSvg(lng, lat);
+  const [modernX, modernY] = projectGeoToSvg(modernLng, modernLat);
+  const [originX, originY] = projectGeoToSvg(originLng, originLat);
+  const usePinAsArcStart =
+    scrubbedAgeMa >= loc.ageMa - 0.5 || presentation.mode === 'gplates-hd';
+  const paleoX = usePinAsArcStart ? x : originX;
+  const paleoY = usePinAsArcStart ? y : originY;
+
+  return {
+    lat: Number(lat.toFixed(2)),
+    lng: Number(lng.toFixed(2)),
+    x,
+    y,
+    paleoX,
+    paleoY,
+    modernX,
+    modernY,
+    driftKm: computeGreatCircleDriftKm(lat, lng, modernLat, modernLng),
+  };
+}
+
+/**
+ * Selects visible focal-taxon pins and optional contemporaneous sites for PaleoMap:
+ * - Pre-origin (`scrubbedAgeMa > maxFocalLocAge`): hides focal pins (no unoriginated dots).
+ * - During living range / extinction snap: renders `focal-living` pins.
+ * - Post-extinction (`0 < scrubbedAgeMa < focalLateAgeMa`): tracks buried fossils as `tracked-fossil`.
+ * - Present day (`scrubbedAgeMa <= 0.02`): renders modern discovery locations (`modern-dig-site` for fossils).
+ * - Contemporaries (`showContemporaries: true`): adds non-focal horizon sites without crossing K-Pg/P-T extinctions.
+ */
+export function selectMapLocalitiesForView(
+  localities: readonly PaleoLocality[],
+  options: MapLocalitySelectionOptions,
+): SelectedMapLocalityItem[] {
+  const {
+    scrubbedAgeMa,
+    focalTaxon,
+    focalEarlyAgeMa,
+    focalLateAgeMa,
+    descendantTaxonIds,
+    showContemporaries,
+    presentation,
+  } = options;
+
+  const validLocalities = localities.filter(
+    (loc) =>
+      Boolean(loc) &&
+      typeof loc.taxonName === 'string' &&
+      loc.taxonName.trim().length > 0 &&
+      Number.isFinite(loc.ageMa) &&
+      Number.isFinite(loc.paleoLat) &&
+      Number.isFinite(loc.paleoLng),
+  );
+
+  const rawFocalSci = typeof focalTaxon.scientificName === 'string' ? focalTaxon.scientificName : '';
+  const sciLower = rawFocalSci.split('(')[0]?.trim().toLowerCase() ?? '';
+  const genusToken = (sciLower.split(/\s+/)[0] ?? '').toLowerCase();
+  const isSpecificName = focalTaxon.rank === 'species' || sciLower.includes(' ');
+
+  const isFocalLocality = (loc: PaleoLocality): boolean => {
+    if (loc.cladeId) {
+      const resolved = resolveLegacyTaxonId(loc.cladeId);
+      if (loc.cladeId === focalTaxon.id || resolved === focalTaxon.id) {
+        return true;
+      }
+      if (focalTaxon.rank !== 'species' && descendantTaxonIds?.has(resolved)) {
+        return true;
+      }
+      return false;
+    }
+
+    const locLower = loc.taxonName.trim().toLowerCase();
+    if (!sciLower) return false;
+    if (isSpecificName) {
+      return locLower === sciLower || locLower.startsWith(`${sciLower} `);
+    }
+    return (
+      locLower === sciLower ||
+      (genusToken.length >= 4 &&
+        (locLower === genusToken || locLower.startsWith(`${genusToken} `)))
+    );
+  };
+
+  const focalLocs: PaleoLocality[] = [];
+  const otherLocs: PaleoLocality[] = [];
+  for (const loc of validLocalities) {
+    if (isFocalLocality(loc)) {
+      focalLocs.push(loc);
+    } else {
+      otherLocs.push(loc);
+    }
+  }
+
+  const results: SelectedMapLocalityItem[] = [];
+  const maxFocalLocAge =
+    focalLocs.length > 0
+      ? Math.max(focalEarlyAgeMa, ...focalLocs.map((l) => l.ageMa))
+      : focalEarlyAgeMa;
+
+  // Focal taxon pins (hidden strictly before origin)
+  if (scrubbedAgeMa <= maxFocalLocAge + 0.05) {
+    for (const loc of focalLocs) {
+      let pinState: MapPinState;
+      let temporalStatus: LocalityTemporalStatus;
+
+      if (scrubbedAgeMa <= 0.02) {
+        const isFossilSite = focalTaxon.isExtinct || loc.ageMa > 0.05;
+        pinState = isFossilSite ? 'modern-dig-site' : 'focal-living';
+        temporalStatus = isFossilSite ? 'relict-fossil' : 'contemporaneous';
+      } else if (scrubbedAgeMa < focalLateAgeMa - 0.05) {
+        if (loc.ageMa < scrubbedAgeMa - 0.5) continue;
+        pinState = 'tracked-fossil';
+        temporalStatus = 'relict-fossil';
+      } else if (!focalTaxon.isExtinct && scrubbedAgeMa < loc.ageMa - 0.5) {
+        pinState = 'tracked-fossil';
+        temporalStatus = 'relict-fossil';
+      } else {
+        pinState = 'focal-living';
+        temporalStatus = 'contemporaneous';
+      }
+
+      results.push({
+        locality: loc,
+        projected: projectLocalityForPresentation(loc, scrubbedAgeMa, presentation),
+        isFocalMatch: true,
+        temporalStatus,
+        ageDeltaMa: Math.abs(loc.ageMa - scrubbedAgeMa),
+        pinState,
+      });
+    }
+  }
+
+  // Optional contemporaneous non-focal sites
+  if (showContemporaries) {
+    const contempWindowMa =
+      scrubbedAgeMa <= 541
+        ? Math.max(0.35, Math.min(18, scrubbedAgeMa * 0.12 + 0.25))
+        : Math.max(80, scrubbedAgeMa * 0.25);
+
+    for (const loc of otherLocs) {
+      // Do not leak pre-extinction fauna across major mass extinction boundaries
+      if (loc.ageMa >= 66.0 && scrubbedAgeMa < 65.95) continue;
+      if (loc.ageMa >= 251.9 && scrubbedAgeMa < 251.85) continue;
+      const ageDeltaMa = Math.abs(loc.ageMa - scrubbedAgeMa);
+      if (ageDeltaMa > contempWindowMa) continue;
+
+      results.push({
+        locality: loc,
+        projected: projectLocalityForPresentation(loc, scrubbedAgeMa, presentation),
+        isFocalMatch: false,
+        temporalStatus: 'contemporaneous',
+        ageDeltaMa,
+        pinState: 'contemporary',
+      });
+    }
+  }
+
+  return results.sort((a, b) => {
+    if (a.isFocalMatch !== b.isFocalMatch) return a.isFocalMatch ? -1 : 1;
+    return a.ageDeltaMa - b.ageDeltaMa;
+  });
 }
 
 function getEraMetadata(ageMa: number): {
@@ -1133,7 +1499,7 @@ function getEraMetadata(ageMa: number): {
       seaLevelLabel: 'Extreme Lowstand (−150 m)',
     };
   }
-  if (ageMa > 541) {
+  if (ageMa >= 541) {
     return {
       configurationName: 'Ediacaran Pannotia & Early Cratonic Seas (541–635 Ma)',
       eraSummary: 'Post-Snowball warming around fragmenting Pannotia hosting early soft-bodied animals',
@@ -1144,7 +1510,7 @@ function getEraMetadata(ageMa: number): {
       seaLevelLabel: 'Rising Shelves (+60 m)',
     };
   }
-  if (ageMa > 485) {
+  if (ageMa >= 485) {
     return {
       configurationName: 'Cambrian Iapetus Ocean & Gondwana Shelves (485–541 Ma)',
       eraSummary: 'Laurentia, Baltica & Siberia scattered equatorially while Gondwana spans the south',
@@ -1155,7 +1521,7 @@ function getEraMetadata(ageMa: number): {
       seaLevelLabel: 'High (+140 m)',
     };
   }
-  if (ageMa > 419) {
+  if (ageMa >= 419) {
     return {
       configurationName: 'Ordovician–Silurian Closing Iapetus & Gondwana (419–485 Ma)',
       eraSummary: 'Baltica & Laurentia converge to form Euramerica across the closing Iapetus Ocean',
@@ -1166,7 +1532,7 @@ function getEraMetadata(ageMa: number): {
       seaLevelLabel: 'Very High (+180 m)',
     };
   }
-  if (ageMa > 358.9) {
+  if (ageMa >= 358.9) {
     return {
       configurationName: 'Devonian Euramerica ("Age of Fishes") & Gondwana (359–419 Ma)',
       eraSummary: 'Newly fused Euramerica near the equator separated from southern Gondwana by the Rheic Ocean',
@@ -1177,7 +1543,7 @@ function getEraMetadata(ageMa: number): {
       seaLevelLabel: 'High (+120 m)',
     };
   }
-  if (ageMa > 298.9) {
+  if (ageMa >= 298.9) {
     return {
       configurationName: 'Carboniferous Assembly of Pangaea & Coal Forests (299–359 Ma)',
       eraSummary: 'Gondwana collides with Euramerica, raising the Central Pangaean Mountains',
@@ -1188,7 +1554,7 @@ function getEraMetadata(ageMa: number): {
       seaLevelLabel: 'Fluctuating Glacio-eustatic',
     };
   }
-  if (ageMa > 251.9) {
+  if (ageMa >= 251.9) {
     return {
       configurationName: 'Late Paleozoic Supercontinent Pangaea & Panthalassa Superocean (252–299 Ma)',
       eraSummary: 'C-shaped Pangaea uniting Earth’s landmasses, indented by the tropical Paleo-Tethys Ocean',
@@ -1199,7 +1565,7 @@ function getEraMetadata(ageMa: number): {
       seaLevelLabel: 'Lowstand (−40 m)',
     };
   }
-  if (ageMa > 201.4) {
+  if (ageMa >= 201.4) {
     return {
       configurationName: 'Triassic Pangaea at Peak Unity & Expanding Tethys (201–252 Ma)',
       eraSummary: 'Unified supercontinent beginning early Atlantic rifting alongside a vast tropical Tethys',
@@ -1210,7 +1576,7 @@ function getEraMetadata(ageMa: number): {
       seaLevelLabel: 'Low (+10 m)',
     };
   }
-  if (ageMa > 145) {
+  if (ageMa >= 145) {
     return {
       configurationName: 'Jurassic Laurasia & Gondwana Split by Tethys Sea (145–201 Ma)',
       eraSummary: 'Central Atlantic opens between North America and Africa as Laurasia and Gondwana divide',
@@ -1221,7 +1587,7 @@ function getEraMetadata(ageMa: number): {
       seaLevelLabel: 'High (+100 m)',
     };
   }
-  if (ageMa > 66) {
+  if (ageMa >= 66) {
     return {
       configurationName: 'Late Cretaceous Island Continents & Seaways (66–145 Ma)',
       eraSummary: 'Laramidia & Appalachia divided by Western Interior Seaway; South Atlantic unzipping',
@@ -1232,7 +1598,7 @@ function getEraMetadata(ageMa: number): {
       seaLevelLabel: 'Peak Highstand (+200 m)',
     };
   }
-  if (ageMa > 23) {
+  if (ageMa >= 23) {
     return {
       configurationName: 'Paleogene Drifting Continents & Closing Tethys (23–66 Ma)',
       eraSummary: 'India races north to collide with Eurasia; Australia separates from Antarctica',
@@ -1243,7 +1609,7 @@ function getEraMetadata(ageMa: number): {
       seaLevelLabel: 'Falling (+50 m)',
     };
   }
-  if (ageMa > 2.58) {
+  if (ageMa >= 2.58) {
     return {
       configurationName: 'Neogene Modernizing Continents & Himalayan Rise (2.6–23 Ma)',
       eraSummary: 'Panama Isthmus forms; Mediterranean and Alpine-Himalayan belts reshape global circulation',
@@ -1400,11 +1766,24 @@ function renderContextualLabels(
   ageMa: number,
   poses: ReadonlyMap<string, Required<PlatePose>>,
   hideOfflineLandmasses: boolean,
+  hdReconstructedPoints?: ReadonlyMap<string, readonly [number, number] | null>,
 ): string {
   const labels: string[] = [];
   const labelAt = (lng: number, lat: number, attrs: string, text: string): string => {
     const [x, y] = projectGeoToSvg(lng, lat);
     return `<text x="${x}" y="${y}" ${attrs}>${text}</text>`;
+  };
+  const resolveAnchor = (
+    anchorKey: string,
+    fallbackLng: number,
+    fallbackLat: number,
+  ): readonly [number, number] => {
+    const modern = CONTINENT_LABEL_ANCHORS[anchorKey];
+    if (modern && hdReconstructedPoints && hdReconstructedPoints.size > 0) {
+      const hit = hdReconstructedPoints.get(makeCoordLookupKey(modern[0], modern[1]));
+      if (hit) return hit;
+    }
+    return [fallbackLng, fallbackLat];
   };
 
   if (ageMa > 800) {
@@ -1415,7 +1794,8 @@ function renderContextualLabels(
     if (!hideOfflineLandmasses) {
       const laur = poses.get('appalachia');
       if (laur) {
-        labels.push(labelAt(laur.lng, laur.lat, 'fill="#f8fafc" font-size="8" font-weight="700" text-anchor="middle"', 'Laurentia'));
+        const [lx, ly] = resolveAnchor('appalachia', laur.lng, laur.lat);
+        labels.push(labelAt(lx, ly, 'fill="#f8fafc" font-size="8" font-weight="700" text-anchor="middle"', 'Laurentia'));
       }
     }
   } else if (ageMa > 541) {
@@ -1427,20 +1807,20 @@ function renderContextualLabels(
       labelAt(-116, 8, 'fill="#67a6d6" font-size="10" font-style="italic" font-weight="700" text-anchor="middle" opacity="0.78"', 'Panthalassa Ocean'),
       labelAt(69, -1, 'fill="#5eead4" font-size="8.5" font-style="italic" font-weight="700" text-anchor="middle" opacity="0.82"', 'Rheic / Tethys'),
     );
-  } else if (ageMa > 251.9) {
+  } else if (ageMa >= 251.9) {
     labels.push(
       labelAt(-122, 0, 'fill="#67a6d6" font-size="10.5" font-style="italic" font-weight="700" text-anchor="middle" opacity="0.82"', 'PANTHALASSA'),
       labelAt(85, -8, 'fill="#5eead4" font-size="9" font-style="italic" font-weight="700" text-anchor="middle" opacity="0.85"', 'Paleo-Tethys'),
       labelAt(0, 15, 'fill="#f8fafc" font-size="11.5" font-weight="800" text-anchor="middle" letter-spacing="0.12em" opacity="0.86"', 'PANGAEA'),
     );
-  } else if (ageMa > 145) {
+  } else if (ageMa >= 145) {
     labels.push(
       labelAt(-124, -2, 'fill="#67a6d6" font-size="10" font-style="italic" font-weight="700" text-anchor="middle" opacity="0.8"', 'Panthalassa Ocean'),
       labelAt(64, 2, 'fill="#5eead4" font-size="9" font-style="italic" font-weight="700" text-anchor="middle" opacity="0.86"', 'Tethys Sea'),
       labelAt(16, 33, 'fill="#f8fafc" font-size="9.5" font-weight="800" text-anchor="middle" letter-spacing="0.1em" opacity="0.84"', 'LAURASIA'),
       labelAt(10, -38, 'fill="#f8fafc" font-size="9.5" font-weight="800" text-anchor="middle" letter-spacing="0.1em" opacity="0.84"', 'GONDWANA'),
     );
-  } else if (ageMa > 66) {
+  } else if (ageMa >= 66) {
     labels.push(
       labelAt(59, 9, 'fill="#5eead4" font-size="9" font-style="italic" font-weight="700" text-anchor="middle" opacity="0.84"', 'Tethys Ocean'),
       labelAt(143, -6, 'fill="#67a6d6" font-size="8.5" font-style="italic" font-weight="600" text-anchor="middle" opacity="0.72"', 'Pacific'),
@@ -1463,44 +1843,56 @@ function renderContextualLabels(
     const aus = poses.get('australia');
     const ant = poses.get('antarctica');
 
-    if (ageMa > 66) {
+    if (ageMa >= 66) {
       if (lar) {
-        labels.push(labelAt(lar.lng, lar.lat, 'fill="#e2e8f0" font-size="7.5" font-weight="700" text-anchor="middle"', 'Laramidia'));
+        const [lx, ly] = resolveAnchor('laramidia', lar.lng, lar.lat);
+        labels.push(labelAt(lx, ly, 'fill="#e2e8f0" font-size="7.5" font-weight="700" text-anchor="middle"', 'Laramidia'));
       }
       if (app) {
-        labels.push(labelAt(app.lng, app.lat, 'fill="#e2e8f0" font-size="7.5" font-weight="700" text-anchor="middle"', 'Appalachia'));
+        const [lx, ly] = resolveAnchor('appalachia', app.lng, app.lat);
+        labels.push(labelAt(lx, ly, 'fill="#e2e8f0" font-size="7.5" font-weight="700" text-anchor="middle"', 'Appalachia'));
       }
       if (ind) {
-        labels.push(labelAt(ind.lng, ind.lat, 'fill="#f3e8ff" font-size="6.8" font-weight="700" text-anchor="middle"', 'India (Drifting)'));
+        const [lx, ly] = resolveAnchor('india', ind.lng, ind.lat);
+        labels.push(labelAt(lx, ly, 'fill="#f3e8ff" font-size="6.8" font-weight="700" text-anchor="middle"', 'India (Drifting)'));
       }
     } else {
       if (app) {
-        labels.push(labelAt(app.lng - 12, app.lat - 2, 'fill="#e2e8f0" font-size="8.2" font-weight="700" text-anchor="middle"', 'North America'));
+        const [lx, ly] = resolveAnchor('north_america', app.lng - 12, app.lat - 2);
+        labels.push(labelAt(lx, ly, 'fill="#e2e8f0" font-size="8.2" font-weight="700" text-anchor="middle"', 'North America'));
       }
       if (ind) {
-        labels.push(labelAt(ind.lng, ind.lat, 'fill="#e2e8f0" font-size="6.8" font-weight="700" text-anchor="middle"', 'India'));
+        const [lx, ly] = resolveAnchor('india', ind.lng, ind.lat);
+        labels.push(labelAt(lx, ly, 'fill="#e2e8f0" font-size="6.8" font-weight="700" text-anchor="middle"', 'India'));
       }
       const grn = poses.get('greenland');
       if (grn) {
-        labels.push(labelAt(grn.lng, grn.lat, 'fill="#cbd5e1" font-size="6.4" font-weight="600" text-anchor="middle"', 'Greenland'));
+        const [lx, ly] = resolveAnchor('greenland', grn.lng, grn.lat);
+        labels.push(labelAt(lx, ly, 'fill="#cbd5e1" font-size="6.4" font-weight="600" text-anchor="middle"', 'Greenland'));
       }
     }
 
     if (sa) {
-      labels.push(labelAt(sa.lng, sa.lat, 'fill="#e2e8f0" font-size="7.8" font-weight="700" text-anchor="middle"', 'South America'));
+      const [lx, ly] = resolveAnchor('south_america', sa.lng, sa.lat);
+      labels.push(labelAt(lx, ly, 'fill="#e2e8f0" font-size="7.8" font-weight="700" text-anchor="middle"', 'South America'));
     }
     if (af) {
-      labels.push(labelAt(af.lng, af.lat, 'fill="#e2e8f0" font-size="8.5" font-weight="700" text-anchor="middle"', 'Africa'));
+      const [lx, ly] = resolveAnchor('africa', af.lng, af.lat);
+      labels.push(labelAt(lx, ly, 'fill="#e2e8f0" font-size="8.5" font-weight="700" text-anchor="middle"', 'Africa'));
     }
     if (eur) {
-      labels.push(labelAt(eur.lng + 38, eur.lat - 1, 'fill="#e2e8f0" font-size="8.5" font-weight="700" text-anchor="middle"', 'Eurasia'));
+      const [lx, ly] = resolveAnchor('eurasia', eur.lng + 38, eur.lat - 1);
+      labels.push(labelAt(lx, ly, 'fill="#e2e8f0" font-size="8.5" font-weight="700" text-anchor="middle"', 'Eurasia'));
     }
     if (aus) {
-      labels.push(labelAt(aus.lng, aus.lat, 'fill="#e2e8f0" font-size="7.6" font-weight="700" text-anchor="middle"', 'Australia'));
+      const [lx, ly] = resolveAnchor('australia', aus.lng, aus.lat);
+      labels.push(labelAt(lx, ly, 'fill="#e2e8f0" font-size="7.6" font-weight="700" text-anchor="middle"', 'Australia'));
     }
     if (ant) {
-      const antLat = Math.max(-80, ant.lat);
-      const [ax, ay] = projectGeoToSvg(ageMa <= 95 ? 25 : ant.lng, antLat);
+      const fallbackAntLng = ageMa <= 95 ? 25 : ant.lng;
+      const fallbackAntLat = Math.max(-80, ant.lat);
+      const [lx, ly] = resolveAnchor('antarctica', fallbackAntLng, fallbackAntLat);
+      const [ax, ay] = projectGeoToSvg(lx, Math.max(-80, ly));
       labels.push(
         `<text x="${ax}" y="${Math.min(MAP_HEIGHT - 10, ay)}" fill="#e2e8f0" font-size="7.6" font-weight="700" text-anchor="middle">Antarctica</text>`,
       );
@@ -1516,6 +1908,8 @@ export function getPaleogeographyEraData(
 ): PaleogeographyEraData {
   const safeAge = Number.isFinite(ageMa) ? clamp(ageMa, 0, 4200) : 0;
   const hideOfflineLandmasses = options.hideOfflineLandmasses ?? false;
+  const fadeOfflineLandmasses = options.fadeOfflineLandmasses ?? false;
+  const separateLabelsLayer = options.separateLabelsLayer ?? false;
   const showBiomes = options.showBiomes ?? true;
   const showGraticule = options.showGraticule ?? true;
 
@@ -1580,24 +1974,39 @@ export function getPaleogeographyEraData(
     </clipPath>
   </defs>`;
 
+  const offlineLandGroup = hideOfflineLandmasses
+    ? ''
+    : `<g class="atlas-offline-land-layer${fadeOfflineLandmasses ? ' is-faded-out' : ''}">` +
+      `<g class="atlas-shelves">${plateShelfPaths.join('')}</g>` +
+      `<g class="atlas-landmasses">${plateLandPaths.join('')}${plateStrokePaths.join('')}</g>` +
+      renderOrogenicBelts(safeAge) +
+      renderDynamicSeaways(safeAge) +
+      `</g>`;
+
+  const labelsSvgContent = renderContextualLabels(
+    safeAge,
+    poses,
+    hideOfflineLandmasses,
+    options.hdReconstructedPoints,
+  );
+
   const svgContent = [
     defs,
     `<rect x="0" y="0" width="${MAP_WIDTH}" height="${MAP_HEIGHT}" fill="#030914" />`,
     `<path d="${globeOutlinePath}" fill="url(#atlasOceanGrad)" />`,
     `<g clip-path="url(#atlasWorldClip)">`,
     showGraticule ? renderGraticule() : '',
-    hideOfflineLandmasses ? '' : `<g class="atlas-shelves">${plateShelfPaths.join('')}</g>`,
-    hideOfflineLandmasses ? '' : `<g class="atlas-landmasses">${plateLandPaths.join('')}${plateStrokePaths.join('')}</g>`,
-    hideOfflineLandmasses ? '' : renderOrogenicBelts(safeAge),
-    renderDynamicSeaways(safeAge),
+    offlineLandGroup,
+    hideOfflineLandmasses ? renderDynamicSeaways(safeAge) : '',
     renderIceSheets(safeAge),
     `</g>`,
     `<path d="${globeOutlinePath}" fill="none" stroke="#1e3a5f" stroke-width="1.2" pointer-events="none" />`,
-    renderContextualLabels(safeAge, poses, hideOfflineLandmasses),
+    separateLabelsLayer ? '' : labelsSvgContent,
   ].join('');
 
   return {
     ...meta,
     svgContent,
+    labelsSvgContent,
   };
 }

@@ -10,6 +10,7 @@ import type { PwaRouteState } from '../src/domain/routeContracts.ts';
 import {
   DEFAULT_PWA_ROUTE_STATE,
   formatUrlSearch,
+  getTaxonMapDefaultAgeMa,
   getTaxonRepresentativeAgeMa,
   parseSearchQueryParam,
   parseUrlSearch,
@@ -196,6 +197,35 @@ describe('PWA URL-State Codec & Temporal Adapters (WS-5)', () => {
       scrubbedAgeMa: 0,
     });
     assert.equal(statusAt0.status, 'extinct');
+  });
+
+  test('getTaxonMapDefaultAgeMa snaps extinct taxa to extinction age and extant species to 0 Ma', () => {
+    const trex = SEED_TAXA_BY_ID['tyrannosaurus-rex']!;
+    const human = SEED_TAXA_BY_ID['homo-sapiens']!;
+    const luca = SEED_TAXA_BY_ID['luca']!;
+
+    assert.equal(getTaxonMapDefaultAgeMa(trex), 66);
+    assert.equal(getTaxonMapDefaultAgeMa(human), 0);
+    assert.ok(getTaxonMapDefaultAgeMa(luca) >= 3800 && getTaxonMapDefaultAgeMa(luca) <= 4200);
+
+    const australopithecus: TaxonNode = {
+      ...trex,
+      id: 'australopithecus-afarensis-test',
+      isExtinct: true,
+      stratigraphy: undefined,
+      temporalRange: '3.9 – 2.9 Million Years Ago',
+    };
+    assert.equal(getTaxonMapDefaultAgeMa(australopithecus), 2.9);
+
+    const sphenodon: TaxonNode = {
+      ...human,
+      id: 'sphenodon-test',
+      rank: 'species',
+      isExtinct: false,
+      stratigraphy: undefined,
+      temporalRange: '~25 Ma – Present',
+    };
+    assert.equal(getTaxonMapDefaultAgeMa(sphenodon), 0);
   });
 
   test('toCladeTemporalShape parses Million/Billion Years Ago and mixed Ma/BCE ranges accurately', () => {
