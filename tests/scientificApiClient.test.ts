@@ -921,6 +921,97 @@ describe('OnlineTaxonomyService 3-source extinction reconciliation & hygiene', (
     assert.ok(gnorhimo.description.includes('277.3 – 274.4 Ma'));
     assert.ok(gnorhimo.description.includes('1 PBDB occurrence'));
   });
+
+  test('OnlineTaxonomyService populates enrichment on curated seed taxa without clobbering seed prose', async () => {
+    const db = createTaxonomyDatabase();
+    const service = new OnlineTaxonomyService(db);
+    const seedTherapsida = db.getTaxonById('therapsida');
+    assert.ok(seedTherapsida);
+
+    installMockFetch((url) => {
+      const json = (body: unknown) =>
+        new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      if (url.startsWith('https://api.inaturalist.org/v1/taxa?q=Therapsida')) {
+        return json({ results: [{ id: 123456, name: 'Therapsida', rank: 'order' }] });
+      }
+      if (url === 'https://api.inaturalist.org/v1/taxa/123456') {
+        return json({
+          results: [
+            {
+              id: 123456,
+              name: 'Therapsida',
+              rank: 'order',
+              observations_count: 987654,
+            },
+          ],
+        });
+      }
+      if (url.startsWith('https://api.gbif.org/v1/species/match?name=Therapsida')) {
+        return json({ usageKey: 7654321 });
+      }
+      if (url === 'https://api.gbif.org/v1/species/7654321') {
+        return json({
+          key: 7654321,
+          canonicalName: 'Therapsida',
+          rank: 'ORDER',
+          numDescendants: 6500,
+          habitats: ['TERRESTRIAL'],
+          threatStatuses: ['LC'],
+        });
+      }
+      if (url.includes('en.wikipedia.org/api/rest_v1/page/summary/Therapsida')) {
+        return json({
+          title: 'Therapsida',
+          description: 'Major group of eupelycosaurian synapsids',
+          extract:
+            'Therapsida is a major group of eupelycosaurian synapsids that includes mammals and their ancestors.',
+          content_urls: {
+            desktop: { page: 'https://en.wikipedia.org/wiki/Therapsida' },
+          },
+        });
+      }
+      if (url.includes('paleobiodb.org/data1.2/taxa/list.json') && url.includes('name=Synapsida')) {
+        return json({
+          records: [
+            {
+              taxon_no: 38939,
+              taxon_name: 'Therapsida',
+              taxon_rank: 'order',
+              is_extant: 'extant',
+              n_occs: 4210,
+              early_interval: 'Roadian',
+              late_interval: 'Holocene',
+            },
+          ],
+        });
+      }
+      if (url.includes('paleobiodb.org/data1.2/taxa/list.json') && url.includes('name=Therapsida')) {
+        return json({
+          records: [
+            { taxon_no: 38940, taxon_name: 'Dinocephalia', taxon_rank: 'suborder', is_extant: 'extinct' },
+            { taxon_no: 38941, taxon_name: 'Anomodontia', taxon_rank: 'suborder', is_extant: 'extinct' },
+          ],
+        });
+      }
+      return json({ results: [], records: [] });
+    });
+
+    const result = await service.resolveTaxonDetails(seedTherapsida);
+    const resolved = result.resolvedTaxon;
+    assert.equal(resolved.description, seedTherapsida.description);
+    assert.equal(resolved.pbdbTaxonNo, 38939);
+    assert.ok(resolved.enrichment?.wikiExtract?.includes('eupelycosaurian synapsids'));
+    assert.equal(resolved.enrichment?.wikipediaUrl, 'https://en.wikipedia.org/wiki/Therapsida');
+    assert.equal(resolved.enrichment?.inatObservationCount, 987654);
+    assert.equal(resolved.enrichment?.gbifDescendantCount, 6500);
+    assert.equal(resolved.enrichment?.pbdbOccurrenceCount, 4210);
+    assert.equal(resolved.enrichment?.pbdbChildTaxaCount, 2);
+    assert.equal(resolved.enrichment?.pbdbEarlyInterval, 'Roadian');
+    assert.equal(resolved.enrichment?.pbdbLateInterval, 'Holocene');
+  });
 });
 
 describe('GPlates full-feature reconstruction, PBDB horizon & Macrostrat intervals', () => {

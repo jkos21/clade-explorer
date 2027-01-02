@@ -5,9 +5,11 @@ import type {
   DomainId,
   ExtinctionInferenceInput,
   MrcaComparisonResult,
+  TaxonEnrichmentMetadata,
   TaxonMediaAttribution,
   TaxonNode,
   TaxonRankId,
+  TaxonStratigraphy,
   TaxonomyDatabaseContract,
 } from './contracts.ts';
 import {
@@ -509,6 +511,170 @@ function areMediaEqual(
   );
 }
 
+function areOptionalStringArraysEqual(
+  a: readonly string[] | undefined,
+  b: readonly string[] | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return areStringArraysEqual(a, b);
+}
+
+function areStratigraphiesEqual(
+  a: TaxonStratigraphy | undefined,
+  b: TaxonStratigraphy | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.era === b.era &&
+    a.period === b.period &&
+    a.epoch === b.epoch &&
+    a.stage === b.stage &&
+    a.earlyAgeMa === b.earlyAgeMa &&
+    a.lateAgeMa === b.lateAgeMa &&
+    a.icsColorHex === b.icsColorHex
+  );
+}
+
+function areEnrichmentsEqual(
+  a: TaxonEnrichmentMetadata | undefined,
+  b: TaxonEnrichmentMetadata | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.wikiExtract === b.wikiExtract &&
+    a.wikiShortDescription === b.wikiShortDescription &&
+    a.wikipediaUrl === b.wikipediaUrl &&
+    a.inatId === b.inatId &&
+    a.inatObservationCount === b.inatObservationCount &&
+    a.gbifKey === b.gbifKey &&
+    a.gbifDescendantCount === b.gbifDescendantCount &&
+    areOptionalStringArraysEqual(a.gbifThreatStatuses, b.gbifThreatStatuses) &&
+    areOptionalStringArraysEqual(a.gbifHabitats, b.gbifHabitats) &&
+    a.pbdbOccurrenceCount === b.pbdbOccurrenceCount &&
+    a.pbdbChildTaxaCount === b.pbdbChildTaxaCount &&
+    a.pbdbEarlyInterval === b.pbdbEarlyInterval &&
+    a.pbdbLateInterval === b.pbdbLateInterval
+  );
+}
+
+function sanitizePositiveFiniteNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+    ? value
+    : undefined;
+}
+
+function sanitizeNonEmptyString(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function sanitizeNonEmptyStringArray(value: unknown): readonly string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const cleaned: string[] = [];
+  for (const item of value) {
+    if (typeof item === 'string') {
+      const trimmed = item.trim();
+      if (trimmed.length > 0 && !cleaned.includes(trimmed)) {
+        cleaned.push(trimmed);
+      }
+    }
+  }
+  return cleaned.length > 0 ? cleaned : undefined;
+}
+
+function sanitizeTaxonEnrichment(raw: unknown): TaxonEnrichmentMetadata | undefined {
+  if (typeof raw !== 'object' || raw === null) return undefined;
+  const rec = raw as Record<string, unknown>;
+  const wikiExtract = sanitizeNonEmptyString(rec['wikiExtract']);
+  const wikiShortDescription = sanitizeNonEmptyString(rec['wikiShortDescription']);
+  const rawWikiUrl = sanitizeNonEmptyString(rec['wikipediaUrl']);
+  const wikipediaUrl =
+    rawWikiUrl && rawWikiUrl.startsWith('https://en.wikipedia.org/')
+      ? rawWikiUrl
+      : undefined;
+  const inatId = sanitizePositiveFiniteNumber(rec['inatId']);
+  const inatObservationCount = sanitizePositiveFiniteNumber(rec['inatObservationCount']);
+  const gbifKey = sanitizePositiveFiniteNumber(rec['gbifKey']);
+  const gbifDescendantCount = sanitizePositiveFiniteNumber(rec['gbifDescendantCount']);
+  const gbifThreatStatuses = sanitizeNonEmptyStringArray(rec['gbifThreatStatuses']);
+  const gbifHabitats = sanitizeNonEmptyStringArray(rec['gbifHabitats']);
+  const pbdbOccurrenceCount = sanitizePositiveFiniteNumber(rec['pbdbOccurrenceCount']);
+  const pbdbChildTaxaCount = sanitizePositiveFiniteNumber(rec['pbdbChildTaxaCount']);
+  const pbdbEarlyInterval = sanitizeNonEmptyString(rec['pbdbEarlyInterval']);
+  const pbdbLateInterval = sanitizeNonEmptyString(rec['pbdbLateInterval']);
+
+  const merged: TaxonEnrichmentMetadata = {
+    ...(wikiExtract !== undefined ? { wikiExtract } : {}),
+    ...(wikiShortDescription !== undefined ? { wikiShortDescription } : {}),
+    ...(wikipediaUrl !== undefined ? { wikipediaUrl } : {}),
+    ...(inatId !== undefined ? { inatId } : {}),
+    ...(inatObservationCount !== undefined ? { inatObservationCount } : {}),
+    ...(gbifKey !== undefined ? { gbifKey } : {}),
+    ...(gbifDescendantCount !== undefined ? { gbifDescendantCount } : {}),
+    ...(gbifThreatStatuses !== undefined ? { gbifThreatStatuses } : {}),
+    ...(gbifHabitats !== undefined ? { gbifHabitats } : {}),
+    ...(pbdbOccurrenceCount !== undefined ? { pbdbOccurrenceCount } : {}),
+    ...(pbdbChildTaxaCount !== undefined ? { pbdbChildTaxaCount } : {}),
+    ...(pbdbEarlyInterval !== undefined ? { pbdbEarlyInterval } : {}),
+    ...(pbdbLateInterval !== undefined ? { pbdbLateInterval } : {}),
+  };
+
+  return Object.keys(merged).length > 0 ? merged : undefined;
+}
+
+function mergeTaxonEnrichment(
+  existing: TaxonEnrichmentMetadata | undefined,
+  incoming: TaxonEnrichmentMetadata | undefined,
+): TaxonEnrichmentMetadata | undefined {
+  const cleanExisting = sanitizeTaxonEnrichment(existing);
+  const cleanIncoming = sanitizeTaxonEnrichment(incoming);
+  if (!cleanExisting && !cleanIncoming) return undefined;
+  if (!cleanExisting) return cleanIncoming;
+  if (!cleanIncoming) return cleanExisting;
+
+  const wikiExtract = cleanIncoming.wikiExtract ?? cleanExisting.wikiExtract;
+  const wikiShortDescription =
+    cleanIncoming.wikiShortDescription ?? cleanExisting.wikiShortDescription;
+  const wikipediaUrl = cleanIncoming.wikipediaUrl ?? cleanExisting.wikipediaUrl;
+  const inatId = cleanIncoming.inatId ?? cleanExisting.inatId;
+  const inatObservationCount =
+    cleanIncoming.inatObservationCount ?? cleanExisting.inatObservationCount;
+  const gbifKey = cleanIncoming.gbifKey ?? cleanExisting.gbifKey;
+  const gbifDescendantCount =
+    cleanIncoming.gbifDescendantCount ?? cleanExisting.gbifDescendantCount;
+  const gbifThreatStatuses =
+    cleanIncoming.gbifThreatStatuses ?? cleanExisting.gbifThreatStatuses;
+  const gbifHabitats = cleanIncoming.gbifHabitats ?? cleanExisting.gbifHabitats;
+  const pbdbOccurrenceCount =
+    cleanIncoming.pbdbOccurrenceCount ?? cleanExisting.pbdbOccurrenceCount;
+  const pbdbChildTaxaCount =
+    cleanIncoming.pbdbChildTaxaCount ?? cleanExisting.pbdbChildTaxaCount;
+  const pbdbEarlyInterval =
+    cleanIncoming.pbdbEarlyInterval ?? cleanExisting.pbdbEarlyInterval;
+  const pbdbLateInterval =
+    cleanIncoming.pbdbLateInterval ?? cleanExisting.pbdbLateInterval;
+
+  return {
+    ...(wikiExtract !== undefined ? { wikiExtract } : {}),
+    ...(wikiShortDescription !== undefined ? { wikiShortDescription } : {}),
+    ...(wikipediaUrl !== undefined ? { wikipediaUrl } : {}),
+    ...(inatId !== undefined ? { inatId } : {}),
+    ...(inatObservationCount !== undefined ? { inatObservationCount } : {}),
+    ...(gbifKey !== undefined ? { gbifKey } : {}),
+    ...(gbifDescendantCount !== undefined ? { gbifDescendantCount } : {}),
+    ...(gbifThreatStatuses !== undefined ? { gbifThreatStatuses } : {}),
+    ...(gbifHabitats !== undefined ? { gbifHabitats } : {}),
+    ...(pbdbOccurrenceCount !== undefined ? { pbdbOccurrenceCount } : {}),
+    ...(pbdbChildTaxaCount !== undefined ? { pbdbChildTaxaCount } : {}),
+    ...(pbdbEarlyInterval !== undefined ? { pbdbEarlyInterval } : {}),
+    ...(pbdbLateInterval !== undefined ? { pbdbLateInterval } : {}),
+  };
+}
+
 function areTaxonNodesEqual(a: TaxonNode, b: TaxonNode): boolean {
   if (a === b) return true;
   return (
@@ -531,8 +697,10 @@ function areTaxonNodesEqual(a: TaxonNode, b: TaxonNode): boolean {
     areStringArraysEqual(a.childrenIds, b.childrenIds) &&
     areStringArraysEqual(a.ancestorPathIds, b.ancestorPathIds) &&
     a.fossilOrDiscoveryLocation === b.fossilOrDiscoveryLocation &&
+    areStratigraphiesEqual(a.stratigraphy, b.stratigraphy) &&
     a.pbdbTaxonNo === b.pbdbTaxonNo &&
-    a.ottId === b.ottId
+    a.ottId === b.ottId &&
+    areEnrichmentsEqual(a.enrichment, b.enrichment)
   );
 }
 
@@ -1102,6 +1270,13 @@ export function createTaxonomyDatabase(
             .filter((cid) => cid !== matchingSeed.id),
         );
 
+        const bestSeedEnrichment = mergeTaxonEnrichment(
+          currentSeedState.enrichment,
+          incoming.enrichment,
+        );
+        const bestSeedPbdbTaxonNo = currentSeedState.pbdbTaxonNo ?? incoming.pbdbTaxonNo;
+        const bestSeedOttId = currentSeedState.ottId ?? incoming.ottId;
+
         const enrichedSeed: TaxonNode = {
           ...currentSeedState,
           isExtinct: matchingSeed.isExtinct,
@@ -1110,6 +1285,9 @@ export function createTaxonomyDatabase(
           ancestorPathIds: bestSeedAncestors,
           imageUrl: bestSeedImage,
           ...(bestSeedMedia ? { media: bestSeedMedia } : {}),
+          ...(bestSeedPbdbTaxonNo !== undefined ? { pbdbTaxonNo: bestSeedPbdbTaxonNo } : {}),
+          ...(bestSeedOttId !== undefined ? { ottId: bestSeedOttId } : {}),
+          ...(bestSeedEnrichment ? { enrichment: bestSeedEnrichment } : {}),
         };
 
         if (!areTaxonNodesEqual(enrichedSeed, currentSeedState)) {
@@ -1154,9 +1332,10 @@ export function createTaxonomyDatabase(
             ? normalizedParentId
             : null;
         const safeChildrenIds = normalizedChildrenIds.filter((cid) => cid !== canonicalId);
+        const incomingEnrichment = sanitizeTaxonEnrichment(incoming.enrichment);
         newlyAdded++;
         newlyDiscoveredInSession.add(canonicalId);
-        merged = normalizeTaxonExtinction({
+        const baseNewNode: TaxonNode = {
           ...incoming,
           id: canonicalId,
           commonName: incomingCommon,
@@ -1164,7 +1343,12 @@ export function createTaxonomyDatabase(
           parentId: safeParentId,
           childrenIds: safeChildrenIds,
           ancestorPathIds: finalAncestorIds,
-        });
+          ...(incomingEnrichment ? { enrichment: incomingEnrichment } : { enrichment: undefined }),
+        };
+        if (!incomingEnrichment) {
+          delete (baseNewNode as { enrichment?: TaxonEnrichmentMetadata }).enrichment;
+        }
+        merged = normalizeTaxonExtinction(baseNewNode);
       } else {
         const mergedChildren = dedupeStrings(
           [...existingEntry.childrenIds, ...normalizedChildrenIds]
@@ -1277,6 +1461,10 @@ export function createTaxonomyDatabase(
         const bestStratigraphy = existingEntry.stratigraphy ?? incoming.stratigraphy;
         const bestPbdbTaxonNo = existingEntry.pbdbTaxonNo ?? incoming.pbdbTaxonNo;
         const bestOttId = existingEntry.ottId ?? incoming.ottId;
+        const bestEnrichment = mergeTaxonEnrichment(
+          existingEntry.enrichment,
+          incoming.enrichment,
+        );
 
         const existingCommon = seedTaxa.has(canonicalId)
           ? existingEntry.commonName
@@ -1299,6 +1487,7 @@ export function createTaxonomyDatabase(
           ...(bestStratigraphy ? { stratigraphy: bestStratigraphy } : {}),
           ...(bestPbdbTaxonNo !== undefined ? { pbdbTaxonNo: bestPbdbTaxonNo } : {}),
           ...(bestOttId !== undefined ? { ottId: bestOttId } : {}),
+          ...(bestEnrichment ? { enrichment: bestEnrichment } : {}),
         };
 
         merged = normalizeTaxonExtinction(candidateNode);
@@ -1940,19 +2129,65 @@ export function createTaxonomyDatabase(
       const resolvedCommonName = seedNode
         ? (seedNode.commonName ?? sanitizedRawCommon)
         : sanitizedRawCommon;
+      const resolvedEnrichment = sanitizeTaxonEnrichment(rawNode.enrichment);
+      const resolvedPbdbTaxonNo =
+        seedNode?.pbdbTaxonNo ?? sanitizePositiveFiniteNumber(rawNode.pbdbTaxonNo);
+      const resolvedOttId =
+        seedNode?.ottId ?? sanitizePositiveFiniteNumber(rawNode.ottId);
 
-      const cleanedNode: TaxonNode = {
-        ...rawNode,
-        commonName: resolvedCommonName,
-        imageUrl: resolvedImageUrl,
-        ...(resolvedMedia ? { media: resolvedMedia } : { media: undefined }),
-        childrenIds: cleanedChildrenIds,
-        ancestorPathIds: Array.isArray(rawNode.ancestorPathIds)
-          ? rawNode.ancestorPathIds.filter((a: unknown): a is string => typeof a === 'string' && a.length > 0)
-          : [],
-      };
+      const cleanedNode: TaxonNode = seedNode
+        ? {
+            ...rawNode,
+            commonName: resolvedCommonName,
+            isExtinct: seedNode.isExtinct,
+            extinctionTime: seedNode.extinctionTime,
+            temporalRange: seedNode.temporalRange,
+            geologicalPeriod: seedNode.geologicalPeriod,
+            synapomorphy: seedNode.synapomorphy,
+            description: seedNode.description,
+            habitat: seedNode.habitat,
+            dietOrMetabolism: seedNode.dietOrMetabolism,
+            fossilOrDiscoveryLocation:
+              seedNode.fossilOrDiscoveryLocation ?? rawNode.fossilOrDiscoveryLocation ?? null,
+            imageUrl: resolvedImageUrl,
+            ...(resolvedMedia ? { media: resolvedMedia } : { media: undefined }),
+            ...(seedNode.stratigraphy ?? rawNode.stratigraphy
+              ? { stratigraphy: seedNode.stratigraphy ?? rawNode.stratigraphy }
+              : {}),
+            ...(resolvedPbdbTaxonNo !== undefined ? { pbdbTaxonNo: resolvedPbdbTaxonNo } : {}),
+            ...(resolvedOttId !== undefined ? { ottId: resolvedOttId } : {}),
+            ...(resolvedEnrichment
+              ? { enrichment: resolvedEnrichment }
+              : { enrichment: undefined }),
+            childrenIds: cleanedChildrenIds,
+            ancestorPathIds: Array.isArray(rawNode.ancestorPathIds)
+              ? rawNode.ancestorPathIds.filter(
+                  (a: unknown): a is string => typeof a === 'string' && a.length > 0,
+                )
+              : [],
+          }
+        : {
+            ...rawNode,
+            commonName: resolvedCommonName,
+            imageUrl: resolvedImageUrl,
+            ...(resolvedMedia ? { media: resolvedMedia } : { media: undefined }),
+            ...(resolvedPbdbTaxonNo !== undefined ? { pbdbTaxonNo: resolvedPbdbTaxonNo } : {}),
+            ...(resolvedOttId !== undefined ? { ottId: resolvedOttId } : {}),
+            ...(resolvedEnrichment
+              ? { enrichment: resolvedEnrichment }
+              : { enrichment: undefined }),
+            childrenIds: cleanedChildrenIds,
+            ancestorPathIds: Array.isArray(rawNode.ancestorPathIds)
+              ? rawNode.ancestorPathIds.filter(
+                  (a: unknown): a is string => typeof a === 'string' && a.length > 0,
+                )
+              : [],
+          };
       if (!resolvedMedia) {
         delete (cleanedNode as { media?: TaxonMediaAttribution }).media;
+      }
+      if (!resolvedEnrichment) {
+        delete (cleanedNode as { enrichment?: TaxonEnrichmentMetadata }).enrichment;
       }
 
       setAbsorbedEntry(cleanedNode.id, cleanedNode);

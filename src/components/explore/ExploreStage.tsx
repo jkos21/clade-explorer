@@ -65,6 +65,7 @@ export function ExploreStage(props: ExploreStageProps): ReactElement {
       <SpeciesSpotlightCard
         taxon={selectedTaxon}
         stepCountToLuca={Math.max(0, ancestrySteps.length - 1)}
+        directChildrenCount={directChildren.length}
         isBookmarked={isBookmarked}
         isLoadingDetails={isLoadingDetails}
         canNavigateBack={canNavigateBack}

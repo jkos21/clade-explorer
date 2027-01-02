@@ -1,5 +1,6 @@
 import type {
   DomainId,
+  TaxonEnrichmentMetadata,
   TaxonMediaAttribution,
   TaxonNode,
   TaxonRankId,
@@ -2178,6 +2179,92 @@ export class OnlineTaxonomyService implements OnlineTaxonomyRepositoryContract {
       }
     }
 
+    const inatObservationCount =
+      inatObj &&
+      typeof inatObj.observations_count === 'number' &&
+      Number.isFinite(inatObj.observations_count) &&
+      inatObj.observations_count > 0
+        ? inatObj.observations_count
+        : undefined;
+    const gbifDescendantCount =
+      gbifObj &&
+      typeof gbifObj.numDescendants === 'number' &&
+      Number.isFinite(gbifObj.numDescendants) &&
+      gbifObj.numDescendants > 0
+        ? gbifObj.numDescendants
+        : undefined;
+    const gbifThreatStatuses =
+      gbifObj && Array.isArray(gbifObj.threatStatuses)
+        ? (() => {
+            const list = gbifObj.threatStatuses
+              .filter((s): s is string => typeof s === 'string')
+              .map((s) => s.trim())
+              .filter(Boolean);
+            return list.length > 0 ? Array.from(new Set(list)) : undefined;
+          })()
+        : undefined;
+    const gbifHabitats =
+      gbifObj && Array.isArray(gbifObj.habitats)
+        ? (() => {
+            const list = gbifObj.habitats
+              .filter((s): s is string => typeof s === 'string')
+              .map((s) => s.trim())
+              .filter(Boolean);
+            return list.length > 0 ? Array.from(new Set(list)) : undefined;
+          })()
+        : undefined;
+    const wikiExtractForEnrichment = wikiObj?.extract?.trim() || undefined;
+    const wikiShortDescription = wikiObj?.description?.trim() || undefined;
+    const rawWikiPageUrl = wikiObj?.content_urls?.desktop?.page?.trim();
+    const wikipediaUrl =
+      rawWikiPageUrl && rawWikiPageUrl.startsWith('https://en.wikipedia.org/')
+        ? rawWikiPageUrl
+        : undefined;
+
+    const pbdbSelf = pbdbSibMap?.get(scientificName.toLowerCase()) ?? null;
+    const validPbdbSelf = pbdbSelf && !pbdbSelf.isHardInvalid ? pbdbSelf : null;
+    const parsedPbdbNo = validPbdbSelf ? Number.parseInt(validPbdbSelf.taxonNo, 10) : Number.NaN;
+    const resolvedPbdbTaxonNo =
+      taxon.pbdbTaxonNo ??
+      (Number.isFinite(parsedPbdbNo) && parsedPbdbNo > 0 ? parsedPbdbNo : undefined);
+    const pbdbOccurrenceCount =
+      validPbdbSelf?.occurrenceCount && validPbdbSelf.occurrenceCount > 0
+        ? validPbdbSelf.occurrenceCount
+        : undefined;
+    const pbdbEarlyInterval = validPbdbSelf?.earlyInterval ?? undefined;
+    const pbdbLateInterval = validPbdbSelf?.lateInterval ?? undefined;
+    let pbdbChildTaxaCount: number | undefined;
+    if (pbdbDescMap) {
+      let acceptedCount = 0;
+      for (const info of pbdbDescMap.values()) {
+        if (!info.isHardInvalid && !info.isSynonym) {
+          acceptedCount += 1;
+        }
+      }
+      if (acceptedCount > 0) {
+        pbdbChildTaxaCount = acceptedCount;
+      }
+    }
+
+    const enrichmentDraft: TaxonEnrichmentMetadata = {
+      ...(wikiExtractForEnrichment !== undefined
+        ? { wikiExtract: wikiExtractForEnrichment }
+        : {}),
+      ...(wikiShortDescription !== undefined ? { wikiShortDescription } : {}),
+      ...(wikipediaUrl !== undefined ? { wikipediaUrl } : {}),
+      ...(inatId !== null && inatId > 0 ? { inatId } : {}),
+      ...(inatObservationCount !== undefined ? { inatObservationCount } : {}),
+      ...(gbifKey !== null && gbifKey > 0 ? { gbifKey } : {}),
+      ...(gbifDescendantCount !== undefined ? { gbifDescendantCount } : {}),
+      ...(gbifThreatStatuses !== undefined ? { gbifThreatStatuses } : {}),
+      ...(gbifHabitats !== undefined ? { gbifHabitats } : {}),
+      ...(pbdbOccurrenceCount !== undefined ? { pbdbOccurrenceCount } : {}),
+      ...(pbdbChildTaxaCount !== undefined ? { pbdbChildTaxaCount } : {}),
+      ...(pbdbEarlyInterval !== undefined ? { pbdbEarlyInterval } : {}),
+      ...(pbdbLateInterval !== undefined ? { pbdbLateInterval } : {}),
+    };
+    const hasEnrichment = Object.keys(enrichmentDraft).length > 0;
+
     const resolvedTaxon = this.db.normalizeTaxonExtinction(
       {
         ...taxon,
@@ -2193,6 +2280,8 @@ export class OnlineTaxonomyService implements OnlineTaxonomyRepositoryContract {
         parentId: resolvedParentId,
         childrenIds: descendantIds,
         ancestorPathIds: finalTaxonAncestorPath,
+        ...(resolvedPbdbTaxonNo !== undefined ? { pbdbTaxonNo: resolvedPbdbTaxonNo } : {}),
+        ...(hasEnrichment ? { enrichment: enrichmentDraft } : {}),
       },
       hierarchyNames,
     );

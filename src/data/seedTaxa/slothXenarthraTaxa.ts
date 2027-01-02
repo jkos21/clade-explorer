@@ -938,7 +938,8 @@ export const SLOTH_XENARTHRA_TAXA: readonly TaxonNode[] = [
     geologicalPeriod: 'Oligocene to Middle Holocene',
     synapomorphy:
       'Enlarged triangular caniniform anterior tooth separated by a diastema, broad plantigrade/pedolateral hindfeet',
-    description: 'Diverse family of ground sloths that colonized North America and the Caribbean islands.',
+    description:
+      'An extinct xenarthran family that dispersed northward into North America during the Great American Biotic Interchange and across the Caribbean islands via overwater rafting. Some insular species survived until roughly 4,700 years ago, outlasting mainland ground sloths by millennia.',
     habitat: 'Boreal forests, temperate woodlands, and Caribbean tropical islands',
     dietOrMetabolism: 'Herbivorous browser',
     imageUrl: GROUND_SLOTH_IMAGE_URL,

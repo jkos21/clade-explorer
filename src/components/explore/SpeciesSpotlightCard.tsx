@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { ReactElement } from 'react';
 import type { TaxonNode } from '../../domain/contracts.ts';
+import { buildTaxonDossier } from '../../domain/taxonDossier.ts';
 import {
   getRankLabel,
   getTaxonShortName,
@@ -13,6 +14,7 @@ import { SpotlightMediaGallery } from './SpotlightMediaGallery.tsx';
 export interface SpeciesSpotlightCardProps {
   taxon: TaxonNode;
   stepCountToLuca: number;
+  directChildrenCount?: number;
   isBookmarked: boolean;
   isLoadingDetails: boolean;
   canNavigateBack: boolean;
@@ -33,6 +35,7 @@ export function SpeciesSpotlightCard(props: SpeciesSpotlightCardProps): ReactEle
   const {
     taxon,
     stepCountToLuca,
+    directChildrenCount,
     isBookmarked,
     isLoadingDetails,
     canNavigateBack,
@@ -49,12 +52,9 @@ export function SpeciesSpotlightCard(props: SpeciesSpotlightCardProps): ReactEle
     onSelectTaxon,
   } = props;
 
-  const [isDescriptionExpanded, setIsDescriptionExpanded] = useState(false);
   const [showHistoryTrail, setShowHistoryTrail] = useState(false);
 
-  useEffect(() => {
-    setIsDescriptionExpanded(false);
-  }, [taxon.id]);
+  const dossier = useMemo(() => buildTaxonDossier(taxon), [taxon]);
 
   const previousTaxon =
     navigationHistory.length >= 2
@@ -66,8 +66,8 @@ export function SpeciesSpotlightCard(props: SpeciesSpotlightCardProps): ReactEle
     .filter(Boolean);
   const eraText = eraParts.join(' • ');
 
-  const trimmedDescription = taxon.description.trim();
-  const isLongDescription = trimmedDescription.length > 140;
+  const leadSummary = dossier.leadSummary;
+  const resolvedChildrenCount = directChildrenCount ?? taxon.childrenIds.length;
   const cleanCommonName = sanitizeVernacularCommonName(taxon.commonName);
   const showDistinctCommonName =
     cleanCommonName !== null &&
@@ -352,7 +352,7 @@ export function SpeciesSpotlightCard(props: SpeciesSpotlightCardProps): ReactEle
         </div>
       ) : null}
 
-      {trimmedDescription.length > 0 ? (
+      {leadSummary.length > 0 ? (
         <section className="natural-history-card" aria-label="Natural history and ecology">
           <div className="natural-history-header">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
@@ -361,27 +361,354 @@ export function SpeciesSpotlightCard(props: SpeciesSpotlightCardProps): ReactEle
             </svg>
             <span>NATURAL HISTORY &amp; ECOLOGY</span>
           </div>
-          <p
-            className={`natural-history-body${
-              isLongDescription && !isDescriptionExpanded ? ' is-clamped' : ''
-            }`}
-          >
-            {trimmedDescription}
-          </p>
-          {isLongDescription ? (
-            <button
-              type="button"
-              className="natural-history-toggle-btn"
-              aria-expanded={isDescriptionExpanded}
-              onClick={() => setIsDescriptionExpanded((prev) => !prev)}
-            >
-              <span>
-                {isDescriptionExpanded ? 'Show less' : 'Read full natural history'}
-              </span>
-              <span aria-hidden="true">{isDescriptionExpanded ? '▲' : '▼'}</span>
-            </button>
-          ) : null}
+          <p className="natural-history-body">{leadSummary}</p>
         </section>
+      ) : null}
+
+      {(dossier.extendedOverview ||
+        dossier.deepTime ||
+        dossier.traitsAndBiodiversity ||
+        dossier.externalLinks.length > 0) ? (
+        <div
+          key={taxon.id}
+          className="spotlight-details-accordion"
+          role="group"
+          aria-label="In-depth taxon details"
+          data-testid="spotlight_details_accordion"
+        >
+          {dossier.extendedOverview ? (
+            <details
+              className="spotlight-detail-disclosure"
+              data-testid="spotlight_accordion_overview"
+            >
+              <summary className="spotlight-detail-summary">
+                <span className="spotlight-detail-summary-label">
+                  Extended Overview &amp; Context
+                </span>
+                <span className="spotlight-detail-summary-badge">
+                  {dossier.extendedOverview.wikiExtract
+                    ? 'Wikipedia'
+                    : dossier.extendedOverview.leap
+                      ? 'Leap'
+                      : 'Field Note'}
+                </span>
+              </summary>
+              <div className="spotlight-detail-body">
+                {dossier.extendedOverview.extraDescription ? (
+                  <p className="dossier-prose">{dossier.extendedOverview.extraDescription}</p>
+                ) : null}
+
+                {dossier.extendedOverview.wikiExtract ? (
+                  <div className="dossier-subcard">
+                    <div className="dossier-subkicker">Wikipedia Summary (CC BY-SA)</div>
+                    <p className="dossier-prose">{dossier.extendedOverview.wikiExtract}</p>
+                  </div>
+                ) : null}
+
+                {dossier.extendedOverview.leap ? (
+                  <div className="dossier-subcard dossier-subcard--accent">
+                    <div className="dossier-subkicker">
+                      Evolutionary Leap · {dossier.extendedOverview.leap.timeAgo}
+                    </div>
+                    <p className="dossier-strong-line">{dossier.extendedOverview.leap.title}</p>
+                    <p className="dossier-prose">{dossier.extendedOverview.leap.summary}</p>
+                    <p className="dossier-prose-muted">
+                      <strong>Impact:</strong> {dossier.extendedOverview.leap.impactOnLife}
+                    </p>
+                  </div>
+                ) : null}
+
+                {dossier.extendedOverview.journeyNotes.map((note, idx) => (
+                  <div key={`${note.journeyTitle}-${idx}`} className="dossier-subcard">
+                    <div className="dossier-subkicker">
+                      Journey · {note.journeyTitle}
+                    </div>
+                    <p className="dossier-strong-line">{note.stopTitle}</p>
+                    <p className="dossier-prose">{note.narrative}</p>
+                    {note.highlightQuestion ? (
+                      <p className="dossier-prose-muted">{note.highlightQuestion}</p>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            </details>
+          ) : null}
+
+          {dossier.deepTime ? (
+            <details
+              className="spotlight-detail-disclosure"
+              data-testid="spotlight_accordion_stratigraphy"
+            >
+              <summary className="spotlight-detail-summary">
+                <span className="spotlight-detail-summary-label">
+                  Deep-Time &amp; Fossil Record
+                </span>
+                <span className="spotlight-detail-summary-badge">
+                  {dossier.deepTime.stratigraphy?.stage ||
+                    dossier.deepTime.ageSpanLabel ||
+                    'Stratigraphy'}
+                </span>
+              </summary>
+              <div className="spotlight-detail-body">
+                {dossier.deepTime.stratigraphy ? (
+                  <div className="ics-strat-card">
+                    <span
+                      className="ics-strat-swatch"
+                      style={{ backgroundColor: dossier.deepTime.stratigraphy.icsColorHex }}
+                      aria-hidden="true"
+                    />
+                    <div className="ics-strat-meta">
+                      <div className="dossier-subkicker">ICS Chronostratigraphy</div>
+                      <p className="dossier-strong-line">
+                        {[
+                          dossier.deepTime.stratigraphy.era,
+                          dossier.deepTime.stratigraphy.period,
+                          dossier.deepTime.stratigraphy.epoch,
+                          dossier.deepTime.stratigraphy.stage,
+                        ]
+                          .filter((part, idx, arr) => part && arr.indexOf(part) === idx)
+                          .join(' · ')}
+                      </p>
+                      {dossier.deepTime.ageSpanLabel ? (
+                        <p className="dossier-prose-muted">{dossier.deepTime.ageSpanLabel}</p>
+                      ) : null}
+                    </div>
+                  </div>
+                ) : null}
+
+                {(dossier.deepTime.pbdbOccurrenceCount !== null ||
+                  dossier.deepTime.pbdbChildTaxaCount !== null ||
+                  dossier.deepTime.pbdbIntervalSpan !== null) ? (
+                  <div className="dossier-stat-grid">
+                    {dossier.deepTime.pbdbOccurrenceCount !== null ? (
+                      <div className="dossier-stat-tile">
+                        <span className="dossier-stat-value">
+                          {dossier.deepTime.pbdbOccurrenceCount.toLocaleString('en-US')}
+                        </span>
+                        <span className="dossier-stat-label">PBDB Occurrences</span>
+                      </div>
+                    ) : null}
+                    {dossier.deepTime.pbdbChildTaxaCount !== null ? (
+                      <div className="dossier-stat-tile">
+                        <span className="dossier-stat-value">
+                          {dossier.deepTime.pbdbChildTaxaCount.toLocaleString('en-US')}
+                        </span>
+                        <span className="dossier-stat-label">PBDB Subclades</span>
+                      </div>
+                    ) : null}
+                    {dossier.deepTime.pbdbIntervalSpan ? (
+                      <div className="dossier-stat-tile">
+                        <span className="dossier-stat-value dossier-stat-value--text">
+                          {dossier.deepTime.pbdbIntervalSpan}
+                        </span>
+                        <span className="dossier-stat-label">PBDB Interval Span</span>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                {dossier.deepTime.extinctionTime ? (
+                  <div className="dossier-subcard">
+                    <div className="dossier-subkicker">Extinction Horizon</div>
+                    <p className="dossier-prose">{dossier.deepTime.extinctionTime}</p>
+                  </div>
+                ) : null}
+
+                {dossier.deepTime.paleogeographySummary ? (
+                  <div className="dossier-subcard">
+                    <div className="dossier-subkicker">Paleogeographic Range</div>
+                    <p className="dossier-prose">{dossier.deepTime.paleogeographySummary}</p>
+                  </div>
+                ) : null}
+
+                {dossier.deepTime.discoveryLocation ? (
+                  <div className="dossier-subcard">
+                    <div className="dossier-subkicker">Key Fossil Regions</div>
+                    <p className="dossier-prose">{dossier.deepTime.discoveryLocation}</p>
+                  </div>
+                ) : null}
+
+                {dossier.deepTime.localities.length > 0 ? (
+                  <div className="dossier-subcard">
+                    <div className="dossier-subkicker">Reference Fossil Formations</div>
+                    <ul className="dossier-trait-list">
+                      {dossier.deepTime.localities.map((loc) => (
+                        <li key={`${loc.formation}-${loc.ageMa}`}>
+                          <strong>{loc.formation}</strong>
+                          {loc.paleoContinent ? ` · ${loc.paleoContinent}` : ''}
+                          {loc.ageMa > 0 ? ` (~${loc.ageMa >= 100 ? Math.round(loc.ageMa) : loc.ageMa} Ma)` : ''}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+
+                {onOpenPaleoMapSheet ? (
+                  <button
+                    type="button"
+                    className="dossier-action-btn"
+                    onClick={onOpenPaleoMapSheet}
+                  >
+                    Open in PaleoMap
+                  </button>
+                ) : null}
+              </div>
+            </details>
+          ) : null}
+
+          {dossier.traitsAndBiodiversity ? (
+            <details
+              className="spotlight-detail-disclosure"
+              data-testid="spotlight_accordion_traits"
+            >
+              <summary className="spotlight-detail-summary">
+                <span className="spotlight-detail-summary-label">
+                  Traits, Ecology &amp; Biodiversity
+                </span>
+                <span className="spotlight-detail-summary-badge">
+                  {dossier.traitsAndBiodiversity.diagnosticTraits.length > 0
+                    ? `${dossier.traitsAndBiodiversity.diagnosticTraits.length} ${
+                        dossier.traitsAndBiodiversity.diagnosticTraits.length === 1 ? 'trait' : 'traits'
+                      }`
+                    : 'Metrics'}
+                </span>
+              </summary>
+              <div className="spotlight-detail-body">
+                {dossier.traitsAndBiodiversity.diagnosticTraits.length > 0 ? (
+                  <div className="dossier-subcard">
+                    <div className="dossier-subkicker">Additional Diagnostic Traits</div>
+                    <ul className="dossier-trait-list">
+                      {dossier.traitsAndBiodiversity.diagnosticTraits.map((trait) => (
+                        <li key={trait}>{trait}</li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+
+                {dossier.traitsAndBiodiversity.splitContext ? (
+                  <div className="dossier-subcard">
+                    <div className="dossier-subkicker">
+                      Major Evolutionary Fork · ~{dossier.traitsAndBiodiversity.splitContext.divergenceAgeMa} Ma
+                    </div>
+                    <p className="dossier-strong-line">
+                      {dossier.traitsAndBiodiversity.splitContext.title}
+                    </p>
+                    <p className="dossier-prose">
+                      {dossier.traitsAndBiodiversity.splitContext.geologicalContext}
+                    </p>
+                    <p className="dossier-prose-muted">
+                      <strong>Living descendants:</strong>{' '}
+                      {dossier.traitsAndBiodiversity.splitContext.livingDescendants}
+                    </p>
+                  </div>
+                ) : null}
+
+                <div className="dossier-stat-grid">
+                  <div className="dossier-stat-tile">
+                    <span className="dossier-stat-value">
+                      {taxon.id === 'luca' || stepCountToLuca === 0 ? '0' : stepCountToLuca}
+                    </span>
+                    <span className="dossier-stat-label">Steps from LUCA</span>
+                  </div>
+                  <div className="dossier-stat-tile">
+                    <span className="dossier-stat-value">{resolvedChildrenCount}</span>
+                    <span className="dossier-stat-label">Immediate Subclades</span>
+                  </div>
+                  {dossier.traitsAndBiodiversity.gbifDescendantCount !== null ? (
+                    <div className="dossier-stat-tile">
+                      <span className="dossier-stat-value">
+                        {dossier.traitsAndBiodiversity.gbifDescendantCount.toLocaleString('en-US')}
+                      </span>
+                      <span className="dossier-stat-label">GBIF Cataloged Taxa</span>
+                    </div>
+                  ) : null}
+                  {dossier.traitsAndBiodiversity.inatObservationCount !== null ? (
+                    <div className="dossier-stat-tile">
+                      <span className="dossier-stat-value">
+                        {dossier.traitsAndBiodiversity.inatObservationCount.toLocaleString('en-US')}
+                      </span>
+                      <span className="dossier-stat-label">iNaturalist Observations</span>
+                    </div>
+                  ) : null}
+                </div>
+
+                {(dossier.traitsAndBiodiversity.threatStatusLabels.length > 0 ||
+                  dossier.traitsAndBiodiversity.habitatBiomes.length > 0) ? (
+                  <div className="dossier-chip-row">
+                    {dossier.traitsAndBiodiversity.threatStatusLabels.map((status) => (
+                      <span key={status} className="dossier-info-chip dossier-info-chip--status">
+                        {status}
+                      </span>
+                    ))}
+                    {dossier.traitsAndBiodiversity.habitatBiomes.map((biome) => (
+                      <span key={biome} className="dossier-info-chip">
+                        {biome}
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
+
+                <button
+                  type="button"
+                  className="dossier-action-btn"
+                  onClick={onOpenLineageSheet}
+                >
+                  View Full LUCA Cladogram
+                </button>
+              </div>
+            </details>
+          ) : null}
+
+          {dossier.externalLinks.length > 0 ? (
+            <details
+              className="spotlight-detail-disclosure"
+              data-testid="spotlight_accordion_sources"
+            >
+              <summary className="spotlight-detail-summary">
+                <span className="spotlight-detail-summary-label">
+                  Scientific Sources &amp; Databases
+                </span>
+                <span className="spotlight-detail-summary-badge">
+                  {dossier.externalLinks.length}{' '}
+                  {dossier.externalLinks.length === 1 ? 'link' : 'links'}
+                </span>
+              </summary>
+              <div className="spotlight-detail-body">
+                <div className="dossier-source-links">
+                  {dossier.externalLinks.map((link) => (
+                    <a
+                      key={link.id}
+                      className="dossier-source-link-card"
+                      href={link.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      <span className="dossier-source-link-text">
+                        <strong>{link.label}</strong>
+                        <span>{link.subtitle}</span>
+                      </span>
+                      <svg
+                        width="16"
+                        height="16"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2.2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M15 3h6v6" />
+                        <path d="M10 14 21 3" />
+                        <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+                      </svg>
+                    </a>
+                  ))}
+                </div>
+              </div>
+            </details>
+          ) : null}
+        </div>
       ) : null}
     </article>
   );

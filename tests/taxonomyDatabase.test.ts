@@ -14,6 +14,7 @@ import {
   KNOWN_EXTINCT_CLADES_AND_GENERA,
   KNOWN_EXTINCT_SPECIES_NAMES,
 } from '../src/domain/extinctionInference.ts';
+import { buildTaxonDossier } from '../src/domain/taxonDossier.ts';
 import {
   createTaxonomyDatabase,
   DOMAIN_META,
@@ -1088,5 +1089,140 @@ describe('WS-2 TaxonomyDatabase & Extinction Inference', () => {
     assert.equal(upgraded.geologicalPeriod, 'Triassic (Carnian)');
     assert.equal(upgraded.temporalRange, '~237 – 227.3 Ma');
     assert.ok(upgraded.description.includes('Chinle Formation'));
+  });
+
+  it('buildTaxonDossier aggregates stratigraphy, paleogeography, traits, IUCN status, and grounded links', () => {
+    const therapsida = taxonomyDatabase.getTaxonById('therapsida');
+    assert.ok(therapsida);
+    const therapsidaDossier = buildTaxonDossier(therapsida);
+    assert.ok(therapsidaDossier.leadSummary.length >= 120);
+    assert.ok(therapsidaDossier.leadSummary.toLowerCase().includes('pangaea'));
+    assert.ok(therapsidaDossier.deepTime);
+    assert.equal(therapsidaDossier.deepTime.stratigraphy?.stage, 'Roadian');
+    assert.ok(therapsidaDossier.deepTime.paleogeographySummary?.includes('Karoo Basin'));
+    assert.ok(therapsidaDossier.deepTime.discoveryLocation?.includes('Karoo Supergroup'));
+    assert.ok(
+      therapsidaDossier.traitsAndBiodiversity?.diagnosticTraits.some((t) =>
+        t.toLowerCase().includes('secondary palate'),
+      ),
+    );
+    assert.ok(therapsidaDossier.externalLinks.some((l) => l.id === 'wikipedia'));
+    assert.ok(therapsidaDossier.externalLinks.some((l) => l.id === 'pbdb'));
+
+    const trex = taxonomyDatabase.getTaxonById('tyrannosaurus-rex');
+    assert.ok(trex);
+    const trexDossier = buildTaxonDossier(trex);
+    assert.ok(trexDossier.deepTime?.localities.some((l) => l.formation.includes('Hell Creek')));
+    assert.ok(trexDossier.externalLinks.some((l) => l.id === 'pbdb'));
+
+    const human = taxonomyDatabase.getTaxonById('homo-sapiens');
+    assert.ok(human);
+    const humanDossier = buildTaxonDossier(human);
+    assert.ok(humanDossier.externalLinks.some((l) => l.url.includes('Homo_sapiens')));
+
+    // Fixture online taxon with long multi-sentence description + live enrichment
+    const onlineTaxon = makeTaxon({
+      id: 'online-987654',
+      scientificName: 'Exampleus testicus',
+      commonName: 'Example Species',
+      isExtinct: false,
+      synapomorphy: 'Distinctive dorsal crest',
+      description:
+        'Exampleus testicus is a medium-sized herbivore of temperate valleys and riparian meadows. It grazes seasonally in cohesive family groups across upland corridors. Fossil teeth suggest its lineage arose during the early Pliocene and diversified across coastal basins before retreating to upland refugia.',
+      enrichment: {
+        wikiExtract:
+          'Exampleus testicus is a medium-sized herbivore of temperate valleys. Additional Wikipedia ecological context covers migration routes.',
+        wikipediaUrl: 'https://en.wikipedia.org/wiki/Exampleus_testicus',
+        inatId: 554433,
+        inatObservationCount: 12345,
+        gbifKey: 987654,
+        gbifDescendantCount: 14,
+        gbifThreatStatuses: ['VU', 'LC'],
+        gbifHabitats: ['TERRESTRIAL', 'FRESHWATER'],
+        pbdbOccurrenceCount: 28,
+        pbdbChildTaxaCount: 3,
+        pbdbEarlyInterval: 'Zanclean',
+        pbdbLateInterval: 'Holocene',
+      },
+    });
+    const onlineDossier = buildTaxonDossier(onlineTaxon);
+    assert.ok(onlineDossier.leadSummary.length <= 260);
+    assert.ok(onlineDossier.extendedOverview?.extraDescription?.includes('early Pliocene'));
+    assert.ok(onlineDossier.extendedOverview?.wikiExtract?.includes('migration routes'));
+    assert.equal(onlineDossier.deepTime?.pbdbOccurrenceCount, 28);
+    assert.equal(onlineDossier.deepTime?.pbdbChildTaxaCount, 3);
+    assert.equal(onlineDossier.deepTime?.pbdbIntervalSpan, 'Zanclean – Holocene');
+    assert.deepEqual(onlineDossier.traitsAndBiodiversity?.threatStatusLabels, [
+      'Vulnerable (VU)',
+      'Least Concern (LC)',
+    ]);
+    assert.deepEqual(onlineDossier.traitsAndBiodiversity?.habitatBiomes, [
+      'Terrestrial',
+      'Freshwater',
+    ]);
+    assert.ok(onlineDossier.externalLinks.some((l) => l.id === 'gbif'));
+    assert.ok(onlineDossier.externalLinks.some((l) => l.id === 'inaturalist'));
+  });
+
+  it('absorbTaxa and hydrateAbsorbedCache persist enrichment on seed taxa without clobbering curated fields', () => {
+    const db = createTaxonomyDatabase(SEED_TAXA);
+    const seedTherapsida = db.getTaxonById('therapsida');
+    const seedHuman = db.getTaxonById('homo-sapiens');
+    assert.ok(seedTherapsida && seedHuman);
+
+    const incomingTherapsida: TaxonNode = {
+      ...seedTherapsida,
+      description: 'Overwritten description should be ignored for seed',
+      isExtinct: true,
+      enrichment: {
+        wikiExtract: 'Therapsida is a major clade of eupelycosaurian synapsids.',
+        wikipediaUrl: 'https://en.wikipedia.org/wiki/Therapsida',
+        pbdbOccurrenceCount: 1500,
+      },
+      pbdbTaxonNo: 38939,
+    };
+
+    const report = db.absorbTaxa([incomingTherapsida]);
+    assert.ok(report.updatedCacheCount >= 1);
+
+    const absorbed = db.getTaxonById('therapsida');
+    assert.ok(absorbed);
+    assert.equal(absorbed.isExtinct, seedTherapsida.isExtinct);
+    assert.equal(absorbed.description, seedTherapsida.description);
+    assert.equal(absorbed.pbdbTaxonNo, 38939);
+    assert.equal(absorbed.enrichment?.pbdbOccurrenceCount, 1500);
+    assert.equal(absorbed.enrichment?.wikipediaUrl, 'https://en.wikipedia.org/wiki/Therapsida');
+
+    const db2 = createTaxonomyDatabase(SEED_TAXA);
+    db2.hydrateAbsorbedCache({
+      version: 1,
+      taxa: [
+        {
+          ...absorbed,
+          description: 'Stale cached description must not shadow compiled seed prose',
+          imageUrl: null,
+        },
+        {
+          ...seedHuman,
+          imageUrl: 'https://upload.wikimedia.org/stale.jpg',
+          enrichment: {
+            inatObservationCount: 42000,
+          },
+        },
+      ],
+      queries: {},
+      dynamicChildren: {},
+    });
+
+    const rehydratedTherapsida = db2.getTaxonById('therapsida');
+    assert.ok(rehydratedTherapsida);
+    assert.equal(rehydratedTherapsida.description, seedTherapsida.description);
+    assert.equal(rehydratedTherapsida.enrichment?.pbdbOccurrenceCount, 1500);
+    assert.equal(rehydratedTherapsida.pbdbTaxonNo, 38939);
+
+    const rehydratedHuman = db2.getTaxonById('homo-sapiens');
+    assert.ok(rehydratedHuman);
+    assert.equal(rehydratedHuman.imageUrl, seedHuman.imageUrl);
+    assert.equal(rehydratedHuman.enrichment?.inatObservationCount, 42000);
   });
 });

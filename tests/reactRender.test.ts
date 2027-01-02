@@ -927,4 +927,64 @@ describe('PaleoMapSheet dynamic 2D atlas SSR rendering', () => {
     assert.ok(stickyMatch[1]!.includes('position: sticky;'));
     assert.ok(stickyMatch[1]!.includes('top: 0;'));
   });
+
+  test('SpeciesSpotlightCard keeps high-level prose visible and puts rich scientific detail inside closed native <details> disclosures', () => {
+    const therapsida = SEED_TAXA_BY_ID['therapsida']!;
+    const enrichedTherapsida = {
+      ...therapsida,
+      enrichment: {
+        wikiExtract:
+          'Therapsida is a major group of synapsids that includes mammals and their extinct Permian–Triassic relatives.',
+        wikipediaUrl: 'https://en.wikipedia.org/wiki/Therapsida',
+        inatObservationCount: 54321,
+        gbifDescendantCount: 6500,
+        pbdbOccurrenceCount: 4210,
+      },
+    };
+    const html = renderToStaticMarkup(
+      createElement(SpeciesSpotlightCard, {
+        taxon: enrichedTherapsida,
+        stepCountToLuca: taxonomyDatabase.getAncestryToLuca(therapsida.id).length - 1,
+        directChildrenCount: 4,
+        isBookmarked: false,
+        isLoadingDetails: false,
+        canNavigateBack: false,
+        navigationHistory: [enrichedTherapsida],
+        onNavigateBack: noop,
+        onSelectFromHistory: noop,
+        onToggleBookmark: noop,
+        onOpenSearchSheet: noop,
+        onOpenCompareModal: noop,
+        onOpenLineageSheet: noop,
+        onOpenPaleoMapSheet: noop,
+        onOpenAboutSheet: noop,
+        onSelectRandomTaxon: noop,
+      }),
+    );
+
+    // High-level summary stays visible
+    assert.ok(html.includes('Permian radiation of synapsids'));
+    assert.ok(html.includes('data-testid="spotlight_details_accordion"'));
+
+    // Every <details> panel is closed by default
+    const detailsOpenMatches = html.match(/<details[^>]*\bopen(?:\s|=|>)/g);
+    assert.equal(detailsOpenMatches, null);
+
+    // No headings inside <summary>
+    const summaries = [...html.matchAll(/<summary[^>]*>([\s\S]*?)<\/summary>/g)].map((m) => m[1]!);
+    assert.ok(summaries.length >= 3);
+    for (const summary of summaries) {
+      assert.equal(/<h[1-6]\b/i.test(summary), false, 'Do not place heading tags inside <summary>');
+    }
+
+    // Searchable rich scientific details are present in closed <details>
+    assert.ok(html.includes('eupelycosaurian') || html.includes('Permian–Triassic relatives'));
+    assert.ok(html.includes('Roadian'));
+    assert.ok(html.includes('Karoo Basin'));
+    assert.ok(html.includes('Secondary palate') || html.includes('secondary palate'));
+    assert.ok(html.includes('4,210'));
+    assert.ok(html.includes('54,321'));
+    assert.ok(html.includes('https://en.wikipedia.org/wiki/Therapsida'));
+    assert.ok(html.includes('https://paleobiodb.org/classic/checkTaxonInfo?taxon_name=Therapsida'));
+  });
 });

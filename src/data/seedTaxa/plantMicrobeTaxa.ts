@@ -557,7 +557,8 @@ export const PLANT_MICROBE_TAXA: readonly TaxonNode[] = [
     geologicalPeriod: 'Neoproterozoic to Present',
     synapomorphy:
       'Chlorophyll-b pigment, thylakoids stacked in grana, starch stored inside plastids, cellulose cell wall',
-    description: 'The kingdom of green plants containing green algae and all embryophyte land plants.',
+    description:
+      'The green plant kingdom uniting diverse aquatic green algae with all terrestrial embryophytes. By colonizing continents and expanding global primary productivity, Viridiplantae oxygenated habitats, stabilized soils, and built the foundations of land food webs.',
     habitat: 'Terrestrial surfaces and fresh/marine waters worldwide',
     dietOrMetabolism: 'Oxygenic photosynthesis',
     imageUrl: null,
@@ -876,7 +877,8 @@ export const PLANT_MICROBE_TAXA: readonly TaxonNode[] = [
     geologicalPeriod: 'Early Cretaceous to Present',
     synapomorphy:
       'Flowers with reproductive carpels enclosing ovules, double fertilization forming triploid endosperm, fruit development',
-    description: 'The most dominant land plant group on modern Earth, co-evolving alongside pollinating insects.',
+    description:
+      'Flowering plants account for roughly 90% of all living land plant species, spanning grasses, wildflowers, broadleaf trees, and aquatic flora. Since radiating in the Early Cretaceous, their mutualisms with insect, bird, and mammal pollinators have transformed terrestrial ecosystems.',
     habitat: 'Worldwide terrestrial and freshwater habitats',
     dietOrMetabolism: 'Photoautotrophic',
     imageUrl: null,
@@ -959,7 +961,8 @@ export const PLANT_MICROBE_TAXA: readonly TaxonNode[] = [
     temporalRange: '~1.2 Ga – Present',
     geologicalPeriod: 'Mesoproterozoic to Present',
     synapomorphy: 'Cell walls reinforced with chitin, absorptive nutrition using extracellular hydrolytic enzymes',
-    description: 'Clade separating true fungi from the animal (holozoan) branch of opisthokonts.',
+    description:
+      'The fungal-line sister clade to animal-line Holozoa within Opisthokonta, uniting true fungi with their closest single-celled nucleariid relatives. Holomycots pioneered terrestrial decomposition and symbiotic partnerships with early land plants.',
     habitat: 'Soils, aquatic sediments, and rotting organic matter worldwide',
     dietOrMetabolism: 'Absorptive heterotrophy',
     imageUrl: null,

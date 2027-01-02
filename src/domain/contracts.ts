@@ -78,6 +78,22 @@ export interface TaxonGalleryMediaItem extends TaxonMediaAttribution {
 
 export type TaxonStratigraphy = StratigraphicInterval;
 
+export interface TaxonEnrichmentMetadata {
+  readonly wikiExtract?: string;
+  readonly wikiShortDescription?: string;
+  readonly wikipediaUrl?: string;
+  readonly inatId?: number;
+  readonly inatObservationCount?: number;
+  readonly gbifKey?: number;
+  readonly gbifDescendantCount?: number;
+  readonly gbifThreatStatuses?: readonly string[];
+  readonly gbifHabitats?: readonly string[];
+  readonly pbdbOccurrenceCount?: number;
+  readonly pbdbChildTaxaCount?: number;
+  readonly pbdbEarlyInterval?: string;
+  readonly pbdbLateInterval?: string;
+}
+
 export interface TaxonNode {
   readonly id: string;
   readonly scientificName: string;
@@ -101,6 +117,7 @@ export interface TaxonNode {
   readonly stratigraphy?: TaxonStratigraphy;
   readonly pbdbTaxonNo?: number;
   readonly ottId?: number;
+  readonly enrichment?: TaxonEnrichmentMetadata;
 }
 
 export interface AncestryStep {

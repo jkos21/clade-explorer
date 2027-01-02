@@ -49,7 +49,8 @@ export const CORE_ANIMAL_TAXA: readonly TaxonNode[] = [
     temporalRange: '3.8 Ga – Present',
     geologicalPeriod: 'Archean to Present',
     synapomorphy: 'Compartmentalized cellular metabolism, semipermeable membrane',
-    description: 'The domain of all life consisting of self-contained biological cells.',
+    description:
+      'Encompassing Bacteria, Archaea, and Eukaryota, cellular life encompasses every membrane-bound organism that replicates via DNA and synthesizes proteins using ribosomes. Descended from LUCA, these three lineages reshaped Earth’s atmosphere, oceans, and crust.',
     habitat: 'Global biosphere',
     dietOrMetabolism: 'Autotrophic and Heterotrophic',
     imageUrl: null,
@@ -119,7 +120,8 @@ export const CORE_ANIMAL_TAXA: readonly TaxonNode[] = [
     temporalRange: '~1.5 Ga – Present',
     geologicalPeriod: 'Mesoproterozoic to Present',
     synapomorphy: 'Single emergent cilium/flagellum, triple gene fusion for pyrimidine biosynthesis',
-    description: 'Major eukaryotic supergroup containing animals, fungi, and amoebozoans.',
+    description:
+      'A foundational eukaryotic supergroup uniting animals, fungi, and amoebozoans. Early amorpheans diversified across Proterozoic oceans before independent lineages evolved complex multicellularity on land and in the sea.',
     habitat: 'Marine and terrestrial environments worldwide',
     dietOrMetabolism: 'Heterotrophic phagocytosis and absorption',
     imageUrl: null,
@@ -241,7 +243,7 @@ export const CORE_ANIMAL_TAXA: readonly TaxonNode[] = [
     synapomorphy:
       'Bilateral symmetry, triploblastic tissue layers (ectoderm, mesoderm, endoderm), cephalization',
     description:
-      'Animals having bilateral symmetry with an anterior head end, a posterior tail, and a central nervous system.',
+      'Animals exhibiting front-to-back orientation and three embryonic germ layers, enabling active burrowing, swimming, and sensory navigation. Bilaterians split early into Protostomia and Deuterostomia and account for the vast majority of living animal diversity.',
     habitat: 'Marine, freshwater, and terrestrial habitats',
     dietOrMetabolism: 'Active heterotrophic predation, grazing, scavenging',
     imageUrl: null,
@@ -361,7 +363,7 @@ export const CORE_ANIMAL_TAXA: readonly TaxonNode[] = [
     geologicalPeriod: 'Early Cambrian to Present',
     synapomorphy: 'Vertebral column, distinct cranium (skull) protecting the brain, neural crest cells',
     description:
-      'Chordates with a segmented backbone (vertebrae) and an elaborate skull protecting a tripartite brain.',
+      'Backboned chordates that originated in Early Cambrian seas and diversified into fishes, amphibians, reptiles, birds, and mammals. Their mineralized skeleton and neural-crest tissues unlocked active predation and large body sizes across every major biome.',
     habitat: 'Global oceans, skies, and lands',
     dietOrMetabolism: 'Carnivorous, herbivorous, omnivorous',
     imageUrl: null,
@@ -404,7 +406,7 @@ export const CORE_ANIMAL_TAXA: readonly TaxonNode[] = [
     synapomorphy:
       'Opposable hinged jaws derived from anterior gill arches, paired fins/limbs, adaptive immune system',
     description:
-      'Vertebrates featuring hinged jaws that revolutionized feeding, biting, and predatory niches.',
+      'Jawed vertebrates encompassing cartilaginous fishes (Chondrichthyes) and bony vertebrates (Osteichthyes), including all land tetrapods. Originating in the Silurian–Devonian "Age of Fishes," they quickly became the dominant large predators in aquatic and later terrestrial ecosystems.',
     habitat: 'Global water bodies and terrestrial biomes',
     dietOrMetabolism: 'Active biting predation and diverse diets',
     imageUrl: null,
@@ -584,7 +586,7 @@ export const CORE_ANIMAL_TAXA: readonly TaxonNode[] = [
     synapomorphy:
       'Four weight-bearing limbs with discrete digits (fingers and toes), modified hip and shoulder girdles',
     description:
-      'Vertebrates equipped with four distinct limbs ending in digits, capable of moving across subaerial terrestrial terrain.',
+      'Four-limbed vertebrates that evolved from lobe-finned fish ancestors in Late Devonian deltas and floodplains. They radiated into amphibians and amniotes, repeatedly transitioning between land, freshwater, air, and open ocean across 375 million years.',
     habitat: 'Global continents and landmasses',
     dietOrMetabolism: 'Carnivorous, herbivorous, omnivorous',
     imageUrl: null,
@@ -632,7 +634,7 @@ export const CORE_ANIMAL_TAXA: readonly TaxonNode[] = [
     synapomorphy:
       'Amniotic egg with protective embryonic membranes (amnion, chorion, allantois), keratinized skin',
     description:
-      'Animals whose embryos develop within an egg equipped with amnion fluids, freeing reproduction from returning to open water bodies.',
+      'Tetrapods whose embryos develop inside fluid-filled protective membranes, liberating reproduction from standing water. Early amniotes arose in Carboniferous coal swamps before splitting into two enduring branches: Synapsida (mammals) and Sauropsida (reptiles and birds).',
     habitat: 'Global terrestrial environments including arid deserts',
     dietOrMetabolism: 'Diverse heterotrophic diets',
     imageUrl: null,
@@ -681,7 +683,7 @@ export const CORE_ANIMAL_TAXA: readonly TaxonNode[] = [
     synapomorphy:
       'Single temporal fenestra on each side of the skull behind the eye socket for jaw muscle anchoring',
     description:
-      'The amniote lineage leading directly to mammals, characterized by a single opening behind the eye socket.',
+      'The amniote lineage leading to living mammals, which dominated Permian land ecosystems through sail-backed pelycosaurs like Dimetrodon and early therapsids. Following the 252 Ma Permian–Triassic extinction, surviving cynodont synapsids gave rise to true mammals.',
     habitat: 'Worldwide terrestrial lands',
     dietOrMetabolism: 'Carnivorous and herbivorous',
     imageUrl: null,
@@ -730,7 +732,7 @@ export const CORE_ANIMAL_TAXA: readonly TaxonNode[] = [
     geologicalPeriod: 'Permian to Present',
     synapomorphy: 'More upright limb posture, differentiated dentition (incisors, canines, molars)',
     description:
-      'Advanced synapsids with specialized differentiated teeth and upright legs beneath their torso.',
+      'A major Permian radiation of synapsids that swept across temperate and high-latitude Pangaea—from saber-toothed gorgonopsians like Inostrancevia to burrowing herbivores and cynodonts. Although most branches vanished at the end-Permian extinction, their surviving mammal descendants thrive worldwide today.',
     habitat: 'Permian terrestrial forests and plains',
     dietOrMetabolism: 'Predatory and herbivorous',
     imageUrl: null,
@@ -757,7 +759,7 @@ export const CORE_ANIMAL_TAXA: readonly TaxonNode[] = [
       'synapsida',
       'therapsida',
     ],
-    fossilOrDiscoveryLocation: null,
+    fossilOrDiscoveryLocation: 'Karoo Supergroup (South Africa), Perm Basin (Russia) & China',
     stratigraphy: {
       era: 'Paleozoic',
       period: 'Permian',
@@ -781,7 +783,7 @@ export const CORE_ANIMAL_TAXA: readonly TaxonNode[] = [
     synapomorphy:
       'Secondary bony palate (enabling simultaneous breathing and chewing), whiskers/fur hair, warm-bloodedness',
     description:
-      'Dog-toothed therapsids that evolved warm-blooded metabolism, fur coats, and secondary palates.',
+      'The therapsid lineage that bridged Permian stem-mammals and Mesozoic mammals across the 252 Ma extinction boundary. Small, often nocturnal and burrowing, early cynodonts evolved elevated metabolic rates and refined chewing mechanics that laid the groundwork for Mammalia.',
     habitat: 'Terrestrial burrows and forests',
     dietOrMetabolism: 'Carnivorous, insectivorous, omnivorous',
     imageUrl: null,
@@ -885,7 +887,8 @@ export const CORE_ANIMAL_TAXA: readonly TaxonNode[] = [
     geologicalPeriod: 'Late Jurassic to Present',
     synapomorphy:
       'Live birth without eggshells, coiled cochlea for high-frequency hearing, external ears (pinnae)',
-    description: 'Subclass of mammals giving live birth, comprising placentals and marsupials.',
+    description:
+      'Crown subclass uniting placental mammals (Eutheria) and marsupials (Metatheria), representing nearly all living mammal species. Emerging in the Jurassic, therians diversified rapidly into terrestrial, arboreal, flying, and marine niches after the Cretaceous–Paleogene extinction.',
     habitat: 'Global terrestrial and marine habitats',
     dietOrMetabolism: 'Varied heterotrophic diets',
     imageUrl: null,
@@ -938,7 +941,8 @@ export const CORE_ANIMAL_TAXA: readonly TaxonNode[] = [
     geologicalPeriod: 'Early Cretaceous to Present',
     synapomorphy:
       'Chorioallantoic placenta, absence of epipubic bones allowing abdominal expansion during pregnancy',
-    description: 'Mammalian clade containing placental mammals and their close extinct relatives.',
+    description:
+      'The stem-and-crown lineage comprising living placental mammals and their extinct Cretaceous relatives. Early eutherians were mostly small insectivorous climbers and ground-dwellers alongside non-avian dinosaurs before giving rise to modern placental orders.',
     habitat: 'Global habitats',
     dietOrMetabolism: 'Diverse heterotrophy',
     imageUrl: null,
@@ -993,7 +997,7 @@ export const CORE_ANIMAL_TAXA: readonly TaxonNode[] = [
     synapomorphy:
       'Long gestational development supported by a nutrient-exchanging placenta, corpus callosum linking cerebral hemispheres',
     description:
-      'Crown placental mammals that give birth to well-developed offspring supported by a vascular placenta.',
+      'The crown radiation of placental mammals, uniting Boreoeutheria, Afrotheria, and Xenarthra. Over the past 66 million years, placentals expanded into bats, whales, sloths, carnivores, elephants, rodents, and primates on every continent and ocean.',
     habitat: 'Worldwide across land, air, and sea',
     dietOrMetabolism: 'Diverse diets',
     imageUrl: null,
@@ -1103,7 +1107,8 @@ export const CORE_ANIMAL_TAXA: readonly TaxonNode[] = [
     temporalRange: '~75 Ma – Present',
     geologicalPeriod: 'Late Cretaceous to Present',
     synapomorphy: 'Molecular sequence synapomorphies in nuclear and mitochondrial DNA',
-    description: 'Superorder uniting primates, treeshrews, colugos, rodents, and rabbits.',
+    description:
+      'A major placental superorder uniting primates, treeshrews, and colugos (Euarchonta) with rodents and lagomorphs (Glires). It represents one of the two primary branches of Boreoeutheria, encompassing the world’s most abundant small mammals and all apes.',
     habitat: 'Forests, plains, and burrows worldwide',
     dietOrMetabolism: 'Frugivorous, herbivorous, omnivorous',
     imageUrl: null,
@@ -1277,7 +1282,8 @@ export const CORE_ANIMAL_TAXA: readonly TaxonNode[] = [
     temporalRange: '~40 Ma – Present',
     geologicalPeriod: 'Middle Eocene to Present',
     synapomorphy: 'Complete bony eye socket (postorbital closure), fused mandibular symphysis',
-    description: 'Infraorder uniting New World monkeys, Old World monkeys, and apes.',
+    description:
+      'The anthropoid primate infraorder uniting New World monkeys (Platyrrhini) with Old World monkeys and apes (Catarrhini). Originating in the Eocene, simians evolved enhanced color vision, social complexity, and enlarged brains relative to body size.',
     habitat: 'Global forests, savannas, and modern settlements',
     dietOrMetabolism: 'Frugivorous and omnivorous',
     imageUrl: null,
@@ -1337,7 +1343,8 @@ export const CORE_ANIMAL_TAXA: readonly TaxonNode[] = [
     geologicalPeriod: 'Oligocene to Present',
     synapomorphy:
       'Downward-pointing narrow nostrils separated by a thin septum, 2 premolars per quadrant (2-1-2-3 dental formula)',
-    description: 'Anthropoid primates native to Africa and Eurasia, with downward-pointing nostrils.',
+    description:
+      'The Old World branch of simian primates encompassing macaques, baboons, and colobus monkeys (Cercopithecoidea) alongside all apes (Hominoidea). Originating in Africa, catarrhines expanded widely across Eurasia and diversified into savanna and canopy specialists.',
     habitat: 'Old World forests, savannahs, and urban centers',
     dietOrMetabolism: 'Herbivorous and omnivorous',
     imageUrl: null,
@@ -1461,7 +1468,8 @@ export const CORE_ANIMAL_TAXA: readonly TaxonNode[] = [
     geologicalPeriod: 'Middle Miocene to Present',
     synapomorphy:
       'Large body size, robust cranium with expanded neocortex, sophisticated tool use and self-recognition',
-    description: 'Family of great apes including orangutans, gorillas, chimpanzees, bonobos, and humans.',
+    description:
+      'The great ape family uniting Asian orangutans (Ponginae) with African gorillas, chimpanzees, bonobos, and humans (Homininae). Known for prolonged parental care, complex vocal and social behavior, and flexible tool use, hominids emerged in Miocene forests.',
     habitat: 'Equatorial rainforests, savannah woodlands, and all terrestrial biomes',
     dietOrMetabolism: 'Omnivorous, frugivorous, and herbivorous',
     imageUrl: null,
@@ -1523,7 +1531,8 @@ export const CORE_ANIMAL_TAXA: readonly TaxonNode[] = [
     temporalRange: '~8 Ma – Present',
     geologicalPeriod: 'Late Miocene to Present',
     synapomorphy: 'Shared genomic sequence homology >98%, pronounced sexual dimorphism reduction trend',
-    description: 'Subfamily uniting gorillas, chimpanzees, bonobos, and humans.',
+    description:
+      'The African great ape subfamily uniting gorillas (Gorillini) with the human–chimpanzee tribe (Hominini). Diverging from Asian orangutans during the Miocene, hominines diversified across equatorial African forests before humans dispersed worldwide.',
     habitat: 'Africa and globally via humans',
     dietOrMetabolism: 'Omnivorous and herbivorous',
     imageUrl: null,
@@ -1587,7 +1596,8 @@ export const CORE_ANIMAL_TAXA: readonly TaxonNode[] = [
     geologicalPeriod: 'Latest Miocene to Present',
     synapomorphy:
       'Obligate or habitual bipedal locomotion, non-honing canine chewing apparatus, anterior placement of foramen magnum',
-    description: 'Tribe comprising humans, chimpanzees, and our extinct bipedal ancestors.',
+    description:
+      'The tribe uniting the human lineage (Homo and extinct bipedal relatives such as Australopithecus) with chimpanzees and bonobos (Pan). Originating in Late Miocene Africa, early hominins adapted to mosaic woodland-savanna habitats before Homo expanded globally.',
     habitat: 'African savannah woodlands, later spreading globally',
     dietOrMetabolism: 'Omnivorous hunter-gatherers and frugivores',
     imageUrl: null,
@@ -3108,7 +3118,7 @@ export const CORE_ANIMAL_TAXA: readonly TaxonNode[] = [
     geologicalPeriod: 'Late Carboniferous to Present',
     synapomorphy: 'Beta-keratin in scales/feathers, uric acid nitrogen excretion, suborbital fenestra',
     description:
-      'The sister lineage to synapsids, comprising all modern and extinct reptiles, dinosaurs, and birds.',
+      'The amniote sister lineage to synapsids, encompassing living lizards, snakes, turtles, crocodilians, and birds alongside extinct marine reptiles, pterosaurs, and non-avian dinosaurs. Sauropsids dominated Mesozoic lands, seas, and skies and remain represented by over 11,000 bird species.',
     habitat: 'Worldwide terrestrial, aerial, and marine environments',
     dietOrMetabolism: 'Carnivorous, herbivorous, omnivorous',
     imageUrl: null,
