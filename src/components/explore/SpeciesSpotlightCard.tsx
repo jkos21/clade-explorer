@@ -1,7 +1,11 @@
 import { useEffect, useState } from 'react';
 import type { ReactElement } from 'react';
 import type { TaxonNode } from '../../domain/contracts.ts';
-import { getRankLabel, getTaxonShortName } from '../../domain/taxonomyDatabase.ts';
+import {
+  getRankLabel,
+  getTaxonShortName,
+  sanitizeVernacularCommonName,
+} from '../../domain/taxonomyDatabase.ts';
 import { DomainBadge } from '../common/DomainBadge.tsx';
 import { ExtinctionBadge } from '../common/ExtinctionBadge.tsx';
 import { SpotlightMediaGallery } from './SpotlightMediaGallery.tsx';
@@ -64,6 +68,10 @@ export function SpeciesSpotlightCard(props: SpeciesSpotlightCardProps): ReactEle
 
   const trimmedDescription = taxon.description.trim();
   const isLongDescription = trimmedDescription.length > 140;
+  const cleanCommonName = sanitizeVernacularCommonName(taxon.commonName);
+  const showDistinctCommonName =
+    cleanCommonName !== null &&
+    cleanCommonName.toLowerCase() !== taxon.scientificName.trim().toLowerCase();
 
   return (
     <article
@@ -274,8 +282,8 @@ export function SpeciesSpotlightCard(props: SpeciesSpotlightCardProps): ReactEle
             </div>
 
             <h1 className="spotlight-sci-name">{taxon.scientificName}</h1>
-            {taxon.commonName && taxon.commonName.trim().length > 0 ? (
-              <p className="spotlight-common-name">{taxon.commonName}</p>
+            {showDistinctCommonName ? (
+              <p className="spotlight-common-name">{cleanCommonName}</p>
             ) : null}
           </div>
         </div>

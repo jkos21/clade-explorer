@@ -778,4 +778,68 @@ describe('PaleoMapSheet dynamic 2D atlas SSR rendering', () => {
     assert.ok(zoomedLightboxHtml.includes('translate3d(0px, 0px, 0) scale(2.4)'));
     assert.ok(zoomedLightboxHtml.includes('2.4× ↺'));
   });
+
+  test('SpatialCrossroadsView renders semantic two-line focal timelapse pill with aria-current="step"', () => {
+    const human = SEED_TAXA_BY_ID['homo-sapiens']!;
+    const humanSteps = taxonomyDatabase.getAncestryToLuca(human.id);
+    const humanCrossroadsHtml = renderToStaticMarkup(
+      createElement(SpatialCrossroadsView, {
+        selectedTaxon: human,
+        parentTaxon: taxonomyDatabase.getParentTaxon(human.id),
+        directChildren: [],
+        sisterTaxa: [],
+        ancestrySteps: humanSteps,
+        isLoadingDetails: false,
+        onSelectTaxon: noop,
+        onOpenLineageSheet: noop,
+        onOpenCompareWith: noop,
+      }),
+    );
+
+    assert.ok(humanCrossroadsHtml.includes('<nav aria-label="Evolutionary lineage steps">'));
+    assert.ok(humanCrossroadsHtml.includes('<ol class="timelapse-ribbon">'));
+    assert.ok(humanCrossroadsHtml.includes('aria-current="step"'));
+    assert.ok(humanCrossroadsHtml.includes('<em class="timelapse-current-sci">Homo sapiens</em>'));
+    assert.ok(humanCrossroadsHtml.includes('<span class="timelapse-current-rank">SPECIES</span>'));
+    assert.ok(humanCrossroadsHtml.includes('<span>Modern Human</span>'));
+
+    const pachySpecies = {
+      ...human,
+      id: 'online-pachy-wyomingensis',
+      scientificName: 'Pachycephalosaurus wyomingensis',
+      commonName: 'Species of pachycephalosaurid dinosaurs',
+      rank: 'species' as const,
+      isExtinct: true,
+    };
+    const pachySteps = [
+      ...humanSteps.slice(0, 2),
+      {
+        stepIndex: 2,
+        totalSteps: 3,
+        taxon: pachySpecies,
+        divergenceAge: 'Late Cretaceous',
+        isRoot: false,
+        isTarget: true,
+      },
+    ];
+    const pachyCrossroadsHtml = renderToStaticMarkup(
+      createElement(SpatialCrossroadsView, {
+        selectedTaxon: pachySpecies,
+        parentTaxon: humanSteps[1]!.taxon,
+        directChildren: [],
+        sisterTaxa: [],
+        ancestrySteps: pachySteps,
+        isLoadingDetails: false,
+        onSelectTaxon: noop,
+        onOpenLineageSheet: noop,
+        onOpenCompareWith: noop,
+      }),
+    );
+
+    assert.ok(pachyCrossroadsHtml.includes('aria-current="step"'));
+    assert.ok(pachyCrossroadsHtml.includes('<span>Pachycephalosaurus wyomingensis</span>'));
+    assert.ok(pachyCrossroadsHtml.includes('<span class="timelapse-current-tag">Selected</span>'));
+    assert.ok(pachyCrossroadsHtml.includes('<span class="timelapse-current-rank">SPECIES</span>'));
+    assert.equal(pachyCrossroadsHtml.includes('Species of pachycephalosaurid dinosaurs'), false);
+  });
 });

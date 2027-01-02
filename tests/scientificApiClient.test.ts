@@ -776,6 +776,52 @@ describe('OnlineTaxonomyService 3-source extinction reconciliation & hygiene', (
     assert.equal(lunensis.isExtinct, true);
     assert.equal(lunensis.temporalRange, '~3.55 – 0.774 Ma');
   });
+
+  test('OnlineTaxonomyService does not assign Wikipedia description blurb to commonName while preserving extinction inference', async () => {
+    const db = createTaxonomyDatabase();
+    const service = new OnlineTaxonomyService(db);
+
+    const pachyTaxon = {
+      id: 'online-pachy-test',
+      scientificName: 'Pachycephalosaurus',
+      commonName: null,
+      domain: 'ANIMAL' as const,
+      rank: 'genus' as const,
+      isExtinct: false,
+      extinctionTime: null,
+      temporalRange: 'Late Cretaceous',
+      geologicalPeriod: 'Cretaceous',
+      synapomorphy: 'Thickened skull dome',
+      description: 'Online biodiversity record.',
+      habitat: 'Global',
+      dietOrMetabolism: 'Herbivore',
+      imageUrl: null,
+      parentId: 'dinosauria',
+      childrenIds: [],
+      ancestorPathIds: ['luca', 'dinosauria', 'online-pachy-test'],
+      fossilOrDiscoveryLocation: null,
+    };
+
+    installMockFetch((url) => {
+      const json = (body: unknown) =>
+        new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      if (url.includes('en.wikipedia.org/api/rest_v1/page/summary/Pachycephalosaurus')) {
+        return json({
+          title: 'Pachycephalosaurus',
+          description: 'extinct genus of pachycephalosaurid dinosaurs',
+          extract: 'Pachycephalosaurus is a genus of pachycephalosaurid ornithischian dinosaur.',
+        });
+      }
+      return json({ results: [], records: [] });
+    });
+
+    const result = await service.resolveTaxonDetails(pachyTaxon);
+    assert.equal(result.resolvedTaxon.commonName, null);
+    assert.equal(result.resolvedTaxon.isExtinct, true);
+  });
 });
 
 describe('GPlates full-feature reconstruction, PBDB horizon & Macrostrat intervals', () => {

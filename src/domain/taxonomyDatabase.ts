@@ -136,16 +136,46 @@ export function getRankLevel(rank: TaxonRankId): number {
   return TAXON_RANK_META[rank].level;
 }
 
+const GENERIC_TAXONOMIC_DESCRIPTION_RE =
+  /^(?:(?:a|an|the)\s+)?(?:(?:extinct|living|extant|fossil|prehistoric|monotypic|basal|early|late|enigmatic|putative|dubious|proposed|candidate|unranked|informal|crown|stem)\s+)*(?:species|subspecies|genus|subgenus|nothospecies|nothogenus|section|series|tribe|subtribe|subfamily|family|superfamily|parvorder|infraorder|suborder|order|superorder|magnorder|infraclass|subclass|class|superclass|subphylum|phylum|superphylum|infrakingdom|subkingdom|kingdom|domain|superkingdom|clade|grade|group|lineage|taxon|taxa|assemblage|member|members)\s+(?:of|in|within|belonging\s+to)\b/i;
+
+const SYNTHETIC_PLACEHOLDER_COMMON_NAME_RE =
+  /\((?:gbif resolved|pbdb live)\)$|^(?:taxon|root|domain|kingdom|phylum|subphylum|superclass|class|clade|superorder|order|suborder|infraorder|superfamily|family|subfamily|tribe|genus|species|subspecies)\s*\([^)]+\)$/i;
+
+export function isGenericTaxonomicDescription(
+  value: string | null | undefined,
+): boolean {
+  if (!value) return false;
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return false;
+  return (
+    GENERIC_TAXONOMIC_DESCRIPTION_RE.test(trimmed) ||
+    SYNTHETIC_PLACEHOLDER_COMMON_NAME_RE.test(trimmed)
+  );
+}
+
+export function sanitizeVernacularCommonName(
+  commonName: string | null | undefined,
+): string | null {
+  if (!commonName) return null;
+  const trimmed = commonName.trim();
+  if (trimmed.length === 0 || isGenericTaxonomicDescription(trimmed)) {
+    return null;
+  }
+  return trimmed;
+}
+
 export function getTaxonDisplayName(taxon: TaxonNode): string {
-  return taxon.commonName && taxon.commonName.trim().length > 0
-    ? `${taxon.scientificName} (${taxon.commonName})`
+  const cleanCommon = sanitizeVernacularCommonName(taxon.commonName);
+  return cleanCommon &&
+    cleanCommon.toLowerCase() !== taxon.scientificName.trim().toLowerCase()
+    ? `${taxon.scientificName} (${cleanCommon})`
     : taxon.scientificName;
 }
 
 export function getTaxonShortName(taxon: TaxonNode): string {
-  return taxon.commonName && taxon.commonName.trim().length > 0
-    ? taxon.commonName
-    : taxon.scientificName;
+  const cleanCommon = sanitizeVernacularCommonName(taxon.commonName);
+  return cleanCommon ?? taxon.scientificName;
 }
 
 export function getTaxonExtinctionSummary(taxon: TaxonNode): string {
@@ -983,6 +1013,7 @@ export function createTaxonomyDatabase(
         }
       }
 
+      const incomingCommon = sanitizeVernacularCommonName(incoming.commonName);
       let merged: TaxonNode;
       if (!existingEntry) {
         const safeParentId =
@@ -995,6 +1026,7 @@ export function createTaxonomyDatabase(
         merged = normalizeTaxonExtinction({
           ...incoming,
           id: canonicalId,
+          commonName: incomingCommon,
           imageUrl: isPlaceholderImageUrl(incoming.imageUrl) ? null : incoming.imageUrl,
           parentId: safeParentId,
           childrenIds: safeChildrenIds,
@@ -1098,9 +1130,13 @@ export function createTaxonomyDatabase(
         const bestPbdbTaxonNo = existingEntry.pbdbTaxonNo ?? incoming.pbdbTaxonNo;
         const bestOttId = existingEntry.ottId ?? incoming.ottId;
 
+        const existingCommon = seedTaxa.has(canonicalId)
+          ? existingEntry.commonName
+          : sanitizeVernacularCommonName(existingEntry.commonName);
+
         const candidateNode: TaxonNode = {
           ...existingEntry,
-          commonName: existingEntry.commonName ?? incoming.commonName,
+          commonName: existingCommon ?? incomingCommon,
           imageUrl: bestImageUrl,
           isExtinct: existingEntry.isExtinct || incoming.isExtinct,
           extinctionTime: existingEntry.extinctionTime ?? incoming.extinctionTime,
@@ -1748,8 +1784,16 @@ export function createTaxonomyDatabase(
         ? seedNode!.media
         : normalizedRawMedia ?? (normalizedRawImageUrl === null ? seedNode?.media : undefined);
 
+      const sanitizedRawCommon = sanitizeVernacularCommonName(
+        typeof rawNode.commonName === 'string' ? rawNode.commonName : null,
+      );
+      const resolvedCommonName = seedNode
+        ? (seedNode.commonName ?? sanitizedRawCommon)
+        : sanitizedRawCommon;
+
       const cleanedNode: TaxonNode = {
         ...rawNode,
+        commonName: resolvedCommonName,
         imageUrl: resolvedImageUrl,
         ...(resolvedMedia ? { media: resolvedMedia } : { media: undefined }),
         childrenIds: cleanedChildrenIds,

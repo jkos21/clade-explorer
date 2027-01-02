@@ -1,6 +1,10 @@
 import { useEffect, useId, useRef, type ReactElement } from 'react';
 import type { AncestryStep, TaxonNode } from '../../domain/contracts.ts';
-import { getRankLabel, getTaxonShortName } from '../../domain/taxonomyDatabase.ts';
+import {
+  getRankLabel,
+  getTaxonShortName,
+  sanitizeVernacularCommonName,
+} from '../../domain/taxonomyDatabase.ts';
 import { DomainBadge } from '../common/DomainBadge.tsx';
 import { ExtinctionBadge } from '../common/ExtinctionBadge.tsx';
 import { SpeciesImage } from '../common/SpeciesImage.tsx';
@@ -184,11 +188,15 @@ export function LineageCladogramSheet(props: LineageCladogramSheetProps): ReactE
                         <div style={{ fontWeight: 800, fontSize: '0.96rem' }}>
                           {taxon.scientificName}
                         </div>
-                        {taxon.commonName && taxon.commonName.trim().length > 0 ? (
-                          <div style={{ fontSize: '0.8rem', fontStyle: 'italic', opacity: 0.85 }}>
-                            {taxon.commonName}
-                          </div>
-                        ) : null}
+                        {(() => {
+                          const cleanCommon = sanitizeVernacularCommonName(taxon.commonName);
+                          return cleanCommon &&
+                            cleanCommon.toLowerCase() !== taxon.scientificName.trim().toLowerCase() ? (
+                            <div style={{ fontSize: '0.8rem', fontStyle: 'italic', opacity: 0.85 }}>
+                              {cleanCommon}
+                            </div>
+                          ) : null;
+                        })()}
                       </div>
                     </div>
 

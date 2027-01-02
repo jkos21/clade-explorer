@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import type { AncestryStep, TaxonNode } from '../../domain/contracts.ts';
 import {
@@ -46,10 +46,17 @@ export function SpatialCrossroadsView(props: SpatialCrossroadsViewProps): ReactE
   const [expandedChildIds, setExpandedChildIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
+  const ribbonRef = useRef<HTMLOListElement | null>(null);
 
   useEffect(() => {
     setExpandedChildIds(new Set());
   }, [selectedTaxon.id]);
+
+  useEffect(() => {
+    const container = ribbonRef.current;
+    if (!container) return;
+    container.scrollLeft = container.scrollWidth;
+  }, [selectedTaxon.id, ancestrySteps.length]);
 
   const resolveChildNodes =
     getChildNodes ?? ((taxonId: string) => taxonomyDatabase.getChildren(taxonId));
@@ -335,30 +342,58 @@ export function SpatialCrossroadsView(props: SpatialCrossroadsViewProps): ReactE
           </h2>
 
           {ancestrySteps.length > 0 ? (
-            <div className="timelapse-ribbon">
-              {ancestrySteps.map((step, idx) => {
-                const isCurrent = step.taxon.id === selectedTaxon.id;
-                return (
-                  <span
-                    key={`${step.taxon.id}-${idx}`}
-                    style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
-                  >
-                    <button
-                      type="button"
-                      className={`timelapse-step-btn${isCurrent ? ' is-current' : ''}`}
-                      data-testid={`ancestry_step_${step.taxon.id}`}
-                      onClick={() => onSelectTaxon(step.taxon)}
+            <nav aria-label="Evolutionary lineage steps">
+              <ol ref={ribbonRef} className="timelapse-ribbon">
+                {ancestrySteps.map((step, idx) => {
+                  const isCurrent = step.taxon.id === selectedTaxon.id;
+                  const shortName = getTaxonShortName(step.taxon);
+                  const sciName = step.taxon.scientificName.trim();
+                  const hasDistinctSciName =
+                    shortName.trim().toLowerCase() !== sciName.toLowerCase();
+                  const rankLabel = getRankLabel(step.taxon.rank).toUpperCase();
+                  return (
+                    <li
+                      key={`${step.taxon.id}-${idx}`}
+                      className="timelapse-step-item"
                     >
-                      <span>{idx + 1}.</span>
-                      <span>{getTaxonShortName(step.taxon)}</span>
-                    </button>
-                    {idx < ancestrySteps.length - 1 ? (
-                      <span className="timelapse-arrow" aria-hidden="true">→</span>
-                    ) : null}
-                  </span>
-                );
-              })}
-            </div>
+                      <button
+                        type="button"
+                        className={`timelapse-step-btn${isCurrent ? ' is-current' : ''}`}
+                        data-testid={`ancestry_step_${step.taxon.id}`}
+                        aria-current={isCurrent ? 'step' : undefined}
+                        onClick={() => onSelectTaxon(step.taxon)}
+                      >
+                        {isCurrent ? (
+                          <>
+                            <span className="timelapse-current-primary">
+                              <span>{idx + 1}.</span>
+                              <span>{shortName}</span>
+                            </span>
+                            <span className="timelapse-current-sub">
+                              {hasDistinctSciName ? (
+                                <em className="timelapse-current-sci">{sciName}</em>
+                              ) : (
+                                <span className="timelapse-current-tag">Selected</span>
+                              )}
+                              <span aria-hidden="true">·</span>
+                              <span className="timelapse-current-rank">{rankLabel}</span>
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <span>{idx + 1}.</span>
+                            <span>{shortName}</span>
+                          </>
+                        )}
+                      </button>
+                      {idx < ancestrySteps.length - 1 ? (
+                        <span className="timelapse-arrow" aria-hidden="true">→</span>
+                      ) : null}
+                    </li>
+                  );
+                })}
+              </ol>
+            </nav>
           ) : null}
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>

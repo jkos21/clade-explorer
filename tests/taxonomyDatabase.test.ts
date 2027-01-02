@@ -23,8 +23,10 @@ import {
   getTaxonDisplayName,
   getTaxonExtinctionSummary,
   getTaxonShortName,
+  isGenericTaxonomicDescription,
   MAX_ABSORBED_TAXA_CACHE,
   NON_ROOT_DOMAINS,
+  sanitizeVernacularCommonName,
   TAXON_RANK_META,
   taxonomyDatabase,
 } from '../src/domain/taxonomyDatabase.ts';
@@ -931,5 +933,79 @@ describe('WS-2 TaxonomyDatabase & Extinction Inference', () => {
     const erectus = db.getTaxonById('online-4827564');
     assert.ok(erectus);
     assert.equal(erectus.isExtinct, true);
+  });
+
+  it('sanitizes generic taxonomic descriptions out of commonName without affecting curated seed names', () => {
+    const genericExamples = [
+      'Genus of pachycephalosaurid dinosaurs',
+      'Extinct genus of dinosaurs',
+      'A species of flowering plant',
+      'Taxon (PBDB Live)',
+      'Amtocephale (GBIF Resolved)',
+    ];
+
+    for (const sample of genericExamples) {
+      assert.equal(
+        isGenericTaxonomicDescription(sample),
+        true,
+        `Expected generic description match for "${sample}"`,
+      );
+      assert.equal(sanitizeVernacularCommonName(sample), null);
+    }
+
+    for (const seed of SEED_TAXA) {
+      assert.equal(
+        seed.commonName === null ? null : sanitizeVernacularCommonName(seed.commonName),
+        seed.commonName,
+        `Curated seed commonName for "${seed.id}" should not be sanitized: "${seed.commonName}"`,
+      );
+    }
+
+    const db = createTaxonomyDatabase(SEED_TAXA);
+    db.hydrateAbsorbedCache({
+      version: 1,
+      taxa: [
+        makeTaxon({
+          id: 'online-pachy',
+          scientificName: 'Pachycephalosaurus',
+          commonName: 'Genus of pachycephalosaurid dinosaurs',
+          rank: 'genus',
+          isExtinct: true,
+        }),
+        makeTaxon({
+          id: 'online-amto',
+          scientificName: 'Amtocephale',
+          commonName: 'Extinct genus of dinosaurs',
+          rank: 'genus',
+          isExtinct: true,
+        }),
+      ],
+      queries: {},
+      dynamicChildren: {},
+    });
+
+    const pachy = db.getTaxonById('online-pachy');
+    const amto = db.getTaxonById('online-amto');
+    assert.ok(pachy);
+    assert.ok(amto);
+    assert.equal(pachy.commonName, null);
+    assert.equal(amto.commonName, null);
+    assert.equal(getTaxonShortName(pachy), 'Pachycephalosaurus');
+    assert.equal(getTaxonShortName(amto), 'Amtocephale');
+    assert.equal(getTaxonDisplayName(pachy), 'Pachycephalosaurus');
+
+    db.absorbTaxa([
+      makeTaxon({
+        id: 'online-absorbed-generic',
+        scientificName: 'Stygimoloch',
+        commonName: 'Extinct genus of dinosaurs',
+        rank: 'genus',
+        isExtinct: true,
+      }),
+    ]);
+    const styg = db.getTaxonById('online-absorbed-generic');
+    assert.ok(styg);
+    assert.equal(styg.commonName, null);
+    assert.equal(getTaxonShortName(styg), 'Stygimoloch');
   });
 });

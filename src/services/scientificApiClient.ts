@@ -7,7 +7,10 @@ import {
   projectGeoToSvg,
   toSvgY,
 } from '../domain/paleoProjection.ts';
-import { taxonomyDatabase } from '../domain/taxonomyDatabase.ts';
+import {
+  sanitizeVernacularCommonName,
+  taxonomyDatabase,
+} from '../domain/taxonomyDatabase.ts';
 import type {
   CladeNode,
   PaleoLocality,
@@ -502,7 +505,7 @@ export async function fetchAndGraftPbdbTaxon(taxonQuery: string): Promise<CladeN
     const gbifNode: CladeNode = {
       id: nodeId,
       scientificName: gbifHint.scientificName,
-      commonName: gbifHint.commonName || `${rawClean} (GBIF Resolved)`,
+      commonName: sanitizeVernacularCommonName(gbifHint.commonName) ?? gbifHint.scientificName,
       rank: (gbifHint.rank as TaxonomicRank) || 'species',
       parentId: matchedParentId,
       sisterCladeIds: [],
@@ -569,9 +572,9 @@ export async function fetchAndGraftPbdbTaxon(taxonQuery: string): Promise<CladeN
     id: nodeId,
     scientificName: primary.taxon_name,
     commonName:
-      primary.common_name ||
-      gbifHint?.commonName ||
-      `${primary.taxon_rank ?? 'Taxon'} (${primary.family ?? primary.order ?? 'PBDB Live'})`,
+      sanitizeVernacularCommonName(primary.common_name) ??
+      sanitizeVernacularCommonName(gbifHint?.commonName) ??
+      primary.taxon_name,
     rank: mappedRank,
     parentId: matchedParentId,
     sisterCladeIds: [],
@@ -629,7 +632,7 @@ export async function fetchAndGraftPbdbTaxon(taxonQuery: string): Promise<CladeN
         const childNode: CladeNode = {
           id: chId,
           scientificName: ch.taxon_name,
-          commonName: ch.common_name || `${ch.taxon_rank ?? 'Member'} of ${primary.taxon_name}`,
+          commonName: sanitizeVernacularCommonName(ch.common_name) ?? ch.taxon_name,
           rank: (ch.taxon_rank && validRanks.has(ch.taxon_rank as TaxonomicRank)
             ? ch.taxon_rank
             : 'species') as TaxonomicRank,

@@ -10,6 +10,7 @@ import {
 } from '../domain/extinctionInference.ts';
 import {
   getRankLabel,
+  sanitizeVernacularCommonName,
   type TaxonomyDatabaseInstance,
   taxonomyDatabase,
 } from '../domain/taxonomyDatabase.ts';
@@ -1146,11 +1147,12 @@ export class OnlineTaxonomyService implements OnlineTaxonomyRepositoryContract {
 
       const preferredCommon = item.preferred_common_name?.trim() ?? '';
       const matchedTerm = item.matched_term?.trim() ?? '';
-      const commonName = preferredCommon
+      const rawCommonName = preferredCommon
         ? formatTitleCase(preferredCommon)
         : matchedTerm && matchedTerm.toLowerCase() !== sciName.toLowerCase()
           ? formatTitleCase(matchedTerm)
           : null;
+      const commonName = sanitizeVernacularCommonName(rawCommonName);
 
       const isExtinct = item.extinct === true;
       const rank = mapRank(item.rank ?? 'SPECIES');
@@ -1274,7 +1276,9 @@ export class OnlineTaxonomyService implements OnlineTaxonomyRepositoryContract {
       const domain = mapKingdomToDomain(kingdom);
       const rank = mapRank(item.rank ?? 'SPECIES');
       const isExtinct = extractGbifExtinctStatus(item);
-      const vernacular = extractBestVernacularName(item, lowerQuery);
+      const vernacular = sanitizeVernacularCommonName(
+        extractBestVernacularName(item, lowerQuery),
+      );
 
       const existingNode = this.db.findTaxonByScientificName(canonicalName);
       const nodeId = existingNode?.id ?? `online-${key}`;
@@ -1383,7 +1387,9 @@ export class OnlineTaxonomyService implements OnlineTaxonomyRepositoryContract {
       this.db.findSeedByScientificName(taxon.scientificName)?.id === taxon.id;
 
     const scientificName = taxon.scientificName;
-    let commonName = taxon.commonName;
+    let commonName = isSeedNode
+      ? taxon.commonName
+      : sanitizeVernacularCommonName(taxon.commonName);
     let domain = taxon.domain;
     let rank = taxon.rank;
     let isExtinct = taxon.isExtinct;
@@ -1642,9 +1648,6 @@ export class OnlineTaxonomyService implements OnlineTaxonomyRepositoryContract {
         const wikiExtract = wikiObj.extract?.trim() ?? '';
         if (wikiExtract) description = wikiExtract;
         const wikiDesc = wikiObj.description?.trim() ?? '';
-        if (wikiDesc && !commonName) {
-          commonName = wikiDesc.charAt(0).toUpperCase() + wikiDesc.slice(1);
-        }
         if (
           this.db.inferIsExtinct({
             scientificName,
@@ -2754,9 +2757,11 @@ export class OnlineTaxonomyService implements OnlineTaxonomyRepositoryContract {
 
       inatAcceptedNames.add(normKey);
 
-      const cCommon = cObj.preferred_common_name?.trim()
-        ? formatTitleCase(cObj.preferred_common_name)
-        : null;
+      const cCommon = sanitizeVernacularCommonName(
+        cObj.preferred_common_name?.trim()
+          ? formatTitleCase(cObj.preferred_common_name)
+          : null,
+      );
       const pbdbInfo = pbdbChildren?.get(normKey);
       const cExtinct =
         cObj.extinct === true || parentIsExtinct || pbdbInfo?.isExtinct === true;
@@ -2890,9 +2895,11 @@ export class OnlineTaxonomyService implements OnlineTaxonomyRepositoryContract {
         }
       }
 
-      const cCommon = cObj.vernacularName?.trim()
-        ? formatTitleCase(cObj.vernacularName)
-        : null;
+      const cCommon = sanitizeVernacularCommonName(
+        cObj.vernacularName?.trim()
+          ? formatTitleCase(cObj.vernacularName)
+          : null,
+      );
       const cExtinct =
         extractGbifExtinctStatus(cObj) ||
         parentIsExtinct ||
